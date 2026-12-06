@@ -33,7 +33,7 @@ const getUsers = asyncHandler(async (req, res) => {
 
   const [users, total] = await Promise.all([
     User.find(query)
-      .select('email fullName role phone address createdAt')
+      .select('email fullName role phone address isBanned bannedReason bannedAt createdAt')
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(parseInt(limit))
@@ -60,7 +60,7 @@ const getUsers = asyncHandler(async (req, res) => {
 // @access  Private/Admin
 const getUserById = asyncHandler(async (req, res) => {
   const user = await User.findById(req.params.id)
-    .select('email fullName role phone address createdAt')
+    .select('email fullName role phone address isBanned bannedReason bannedAt createdAt')
     .lean();
 
   if (!user) {
@@ -94,10 +94,10 @@ const updateUserRole = asyncHandler(async (req, res) => {
   const { role } = req.body;
   const { id } = req.params;
 
-  const validRoles = ['USER', 'ADMIN'];
+  const validRoles = ['USER', 'VENDOR', 'DELIVERY_AGENT', 'FORWARDER', 'ADMIN'];
   if (!validRoles.includes(role)) {
     res.status(400);
-    throw new Error('Rôle invalide. Les rôles autorisés sont: USER, ADMIN');
+    throw new Error('Rôle invalide. Les rôles autorisés sont: USER, VENDOR, DELIVERY_AGENT, FORWARDER, ADMIN');
   }
 
   const user = await User.findById(id);
@@ -115,9 +115,63 @@ const updateUserRole = asyncHandler(async (req, res) => {
   user.role = role;
   await user.save();
 
+  const roleLabels = {
+    ADMIN: 'Administrateur',
+    VENDOR: 'Vendeur',
+    DELIVERY_AGENT: 'Livreur',
+    FORWARDER: 'Transitaire',
+    USER: 'Client'
+  };
+
   res.json({
-    message: `Le rôle de ${user.fullName} a été changé en ${role === 'ADMIN' ? 'Administrateur' : 'Client'}`,
+    message: `Le rôle de ${user.fullName} a été changé en ${roleLabels[role] || role}`,
     user: { id: user._id, email: user.email, fullName: user.fullName, role: user.role }
+  });
+});
+
+// @desc    Ban / Unban user (Admin only)
+// @route   PUT /api/users/:id/ban
+// @access  Private/Admin
+const toggleBanUser = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const { isBanned, reason } = req.body;
+
+  const user = await User.findById(id);
+
+  if (!user) {
+    res.status(404);
+    throw new Error('Utilisateur non trouvé');
+  }
+
+  if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
+    res.status(403);
+    throw new Error('Impossible de bannir un administrateur');
+  }
+
+  if (user._id.toString() === req.user._id.toString()) {
+    res.status(403);
+    throw new Error('Vous ne pouvez pas vous bannir vous-même');
+  }
+
+  const nextBanned = typeof isBanned === 'boolean' ? isBanned : !user.isBanned;
+  user.isBanned = nextBanned;
+  user.bannedReason = nextBanned ? (reason || 'Violation des conditions d\'utilisation') : '';
+  user.bannedAt = nextBanned ? new Date() : null;
+  await user.save();
+
+  res.json({
+    message: nextBanned
+      ? `L'utilisateur ${user.fullName} a été banni`
+      : `L'utilisateur ${user.fullName} a été réactivé`,
+    user: {
+      id: user._id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      isBanned: user.isBanned,
+      bannedReason: user.bannedReason,
+      bannedAt: user.bannedAt
+    }
   });
 });
 
@@ -134,9 +188,9 @@ const deleteUser = asyncHandler(async (req, res) => {
     throw new Error('Utilisateur non trouvé');
   }
 
-  if (user.role === 'ADMIN') {
+  if (user.role === 'SUPER_ADMIN') {
     res.status(403);
-    throw new Error('Impossible de supprimer un autre administrateur');
+    throw new Error('Impossible de supprimer le Super Administrateur');
   }
 
   if (user._id.toString() === req.user._id.toString()) {
@@ -148,6 +202,10 @@ const deleteUser = asyncHandler(async (req, res) => {
   await Review.deleteMany({ user: id });
   await Order.deleteMany({ user: id });
   await AdminRequest.deleteMany({ user: id });
+  if (user.vendor) {
+    await Vendor.findByIdAndDelete(user.vendor);
+  }
+  await Vendor.deleteMany({ user: id });
   await User.findByIdAndDelete(id);
 
   res.json({
@@ -161,16 +219,22 @@ const deleteUser = asyncHandler(async (req, res) => {
 const getUserStats = asyncHandler(async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   
-  const [totalUsers, admins, clients] = await Promise.all([
+  const [totalUsers, admins, clients, vendors, deliveryAgents, bannedUsers] = await Promise.all([
     User.countDocuments(),
-    User.countDocuments({ role: 'ADMIN' }),
-    User.countDocuments({ role: 'USER' })
+    User.countDocuments({ role: { $in: ['ADMIN', 'SUPER_ADMIN'] } }),
+    User.countDocuments({ role: 'USER' }),
+    User.countDocuments({ role: 'VENDOR' }),
+    User.countDocuments({ role: 'DELIVERY_AGENT' }),
+    User.countDocuments({ isBanned: true })
   ]);
 
   res.json({
     total: totalUsers,
     admins,
-    clients
+    clients,
+    vendors,
+    deliveryAgents,
+    bannedUsers
   });
 });
 
@@ -281,6 +345,7 @@ module.exports = {
   getUsers,
   getUserById,
   updateUserRole,
+  toggleBanUser,
   deleteUser,
   getUserStats,
   getProfile,

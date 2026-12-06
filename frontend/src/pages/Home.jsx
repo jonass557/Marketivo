@@ -65,6 +65,30 @@ const Home = () => {
 
   const [partners, setPartners] = useState([]);
   const [topVendors, setTopVendors] = useState([]);
+  const [banners, setBanners] = useState([
+    {
+      id: 1,
+      image: 'https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=1200&h=400&fit=crop',
+      title: 'Ventes Flash',
+      subtitle: 'Jusqu\'à -50% sur l\'électronique',
+      link: '/shop?sale=true'
+    },
+    {
+      id: 2,
+      image: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=1200&h=400&fit=crop',
+      title: 'Produits Digitaux & Formations',
+      subtitle: 'Ebooks, templates & cours livrés instantanément',
+      link: '/shop?type=DIGITAL'
+    },
+    {
+      id: 3,
+      image: 'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=1200&h=400&fit=crop',
+      title: 'Livraison Gratuite',
+      subtitle: 'Sur toutes les commandes +50,000 XAF',
+      link: '/shop'
+    }
+  ]);
+  const [productTypeTab, setProductTypeTab] = useState('ALL'); // ALL | DIGITAL | PHYSICAL
   const [currentPage, setCurrentPage] = useState(1);
   const [heroVisible, setHeroVisible] = useState(false);
   const productsPerPage = 12;
@@ -84,7 +108,8 @@ const Home = () => {
           axios.get(`${API_URL}/api/categories`),
           axios.get(`${API_URL}/api/products`),
           axios.get(`${API_URL}/api/partners`),
-          axios.get(`${API_URL}/api/vendors/top?limit=8`)
+          axios.get(`${API_URL}/api/vendors/top?limit=8`),
+          axios.get(`${API_URL}/api/banners?active=true`)
         ]);
 
         if (!isMounted) return;
@@ -118,6 +143,20 @@ const Home = () => {
         if (results[4].status === 'fulfilled' && Array.isArray(results[4].value?.data)) {
           setTopVendors(results[4].value.data);
         }
+
+        // Bannières configurées par l'admin
+        if (results[5].status === 'fulfilled' && Array.isArray(results[5].value?.data)) {
+          const activeBanners = results[5].value.data.filter(b => b.active !== false);
+          if (activeBanners.length > 0) {
+            setBanners(activeBanners.map((b, idx) => ({
+              id: b._id || b.id || idx + 1,
+              image: b.imageUrl || b.image || 'https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=1200&h=400&fit=crop',
+              title: b.title || 'Offre Spéciale',
+              subtitle: b.subtitle || 'Découvrez nos offres sur Marketivo',
+              link: b.link || '/shop'
+            })));
+          }
+        }
       } catch (error) {
         console.warn('Erreur chargement background:', error);
       }
@@ -126,39 +165,24 @@ const Home = () => {
     return () => { isMounted = false; };
   }, [location.key]);
 
-  // Données de démonstration pour les bannières
-  const banners = [
-    {
-      id: 1,
-      image: 'https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?w=1200&h=400&fit=crop',
-      title: 'Ventes Flash',
-      subtitle: 'Jusqu\'à -50% sur l\'électronique',
-      link: '/shop?sale=true'
-    },
-    {
-      id: 2,
-      image: 'https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=1200&h=400&fit=crop',
-      title: 'Nouvelle Collection',
-      subtitle: 'Découvrez les tendances 2024',
-      link: '/shop?new=true'
-    },
-    {
-      id: 3,
-      image: 'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?w=1200&h=400&fit=crop',
-      title: 'Livraison Gratuite',
-      subtitle: 'Sur toutes les commandes +50,000 XAF',
-      link: '/shop'
-    }
-  ];
-
-  // Séparer les produits populaires et les produits en promotion
+  // Séparer les produits digitaux, populaires et en promotion
+  const realDigitalProducts = products.filter(p => p.productType === 'DIGITAL');
+  const digitalProducts = (realDigitalProducts.length > 0
+    ? realDigitalProducts
+    : DEFAULT_PRODUCTS.filter(p => p.productType === 'DIGITAL')).slice(0, 6);
   const flashProducts = products.filter(p => p.isPopular).slice(0, 6);
   const popularProducts = products.slice(0, 6);
 
+  const filteredHomeProducts = productTypeTab === 'ALL'
+    ? products
+    : productTypeTab === 'DIGITAL'
+      ? (realDigitalProducts.length > 0 ? realDigitalProducts : DEFAULT_PRODUCTS.filter(p => p.productType === 'DIGITAL'))
+      : products.filter(p => p.productType !== 'DIGITAL');
+
   // Pagination pour tous les produits
-  const totalPages = Math.ceil(products.length / productsPerPage);
+  const totalPages = Math.max(1, Math.ceil(filteredHomeProducts.length / productsPerPage));
   const startIndex = (currentPage - 1) * productsPerPage;
-  const paginatedProducts = products.slice(startIndex, startIndex + productsPerPage);
+  const paginatedProducts = filteredHomeProducts.slice(startIndex, startIndex + productsPerPage);
 
   // Auto-slide pour le carousel
   useEffect(() => {
@@ -318,6 +342,32 @@ const Home = () => {
         </section>
       )}
 
+      {/* ========== PRODUITS DIGITAUX (LIVRAISON INSTANTANÉE) ========== */}
+      {digitalProducts.length > 0 && (
+        <section className="container mx-auto px-4 py-4">
+          <div className="bg-gradient-to-br from-purple-50 via-white to-indigo-50 rounded-xl shadow-sm border border-purple-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-4 border-b border-purple-100">
+              <div className="flex items-center gap-2">
+                <div className="w-1 h-5 bg-purple-600 rounded-full" />
+                <Sparkles className="text-purple-600 w-5 h-5" />
+                <h2 className="text-base sm:text-lg font-bold text-gray-900">Produits Digitaux & Formations</h2>
+                <span className="bg-purple-600 text-white text-[10px] px-2.5 py-0.5 rounded-full font-bold">
+                  Livraison Instantanée
+                </span>
+              </div>
+              <Link to="/shop?type=DIGITAL" className="text-purple-600 hover:underline text-xs sm:text-sm font-semibold">
+                Tout le catalogue digital →
+              </Link>
+            </div>
+            <div className="p-3 sm:p-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-4">
+                {digitalProducts.map((p) => <ProductCard key={p.id || p._id} product={p} />)}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* ========== VENTES FLASH ========== */}
       {flashProducts.length > 0 && (
         <section className="container mx-auto px-4 py-4">
@@ -453,21 +503,40 @@ const Home = () => {
       {/* ========== TOUS LES PRODUITS ========== */}
       <section className="container mx-auto px-4 py-4">
         <div className="bg-white rounded-xl shadow-sm border border-gray-100">
-          <div className="flex items-center justify-between p-4 border-b">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b">
             <div className="flex items-center gap-2">
               <div className="w-1 h-5 bg-orange-500 rounded-full" />
               <h2 className="text-base sm:text-lg font-bold">Tous les Produits</h2>
-              <span className="text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">{products.length}</span>
+              <span className="text-xs text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">{filteredHomeProducts.length}</span>
+            </div>
+            <div className="flex items-center gap-1.5 bg-gray-100 p-1 rounded-lg">
+              {[
+                { key: 'ALL', label: 'Tous' },
+                { key: 'DIGITAL', label: 'Digitaux' },
+                { key: 'PHYSICAL', label: 'Physiques' }
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => { setProductTypeTab(tab.key); setCurrentPage(1); }}
+                  className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
+                    productTypeTab === tab.key
+                      ? 'bg-white text-orange-600 shadow-sm'
+                      : 'text-gray-600 hover:text-gray-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
           </div>
           <div className="p-3 sm:p-4">
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-4">
-              {paginatedProducts.map((p) => <ProductCard key={p.id} product={p} />)}
+              {paginatedProducts.map((p) => <ProductCard key={p.id || p._id} product={p} />)}
             </div>
             {totalPages > 1 && (
               <div className="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t">
                 <p className="text-sm text-gray-500">
-                  {startIndex + 1}–{Math.min(startIndex + productsPerPage, products.length)} sur {products.length}
+                  {startIndex + 1}–{Math.min(startIndex + productsPerPage, filteredHomeProducts.length)} sur {filteredHomeProducts.length}
                 </p>
                 <div className="flex items-center gap-2">
                   <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1}

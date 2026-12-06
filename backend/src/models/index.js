@@ -20,6 +20,10 @@ const SupportTicket = require('./SupportTicket');
 const ActivityLog = require('./ActivityLog');
 const Forwarder = require('./Forwarder');
 const ShipmentFolder = require('./ShipmentFolder');
+const WithdrawalFeeRule = require('./WithdrawalFeeRule');
+const AdminWallet = require('./AdminWallet');
+const WalletTransaction = require('./WalletTransaction');
+const StaticPage = require('./StaticPage');
 
 module.exports = {
   User,
@@ -43,5 +47,9 @@ module.exports = {
   SupportTicket,
   ActivityLog,
   Forwarder,
-  ShipmentFolder
+  ShipmentFolder,
+  WithdrawalFeeRule,
+  AdminWallet,
+  WalletTransaction,
+  StaticPage
 };

@@ -44,6 +44,15 @@ const userSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Product'
   }],
+  isBanned: {
+    type: Boolean,
+    default: false
+  },
+  bannedReason: {
+    type: String,
+    default: ''
+  },
+  bannedAt: Date,
   resetToken: String,
   resetTokenExpiry: Date
 }, {

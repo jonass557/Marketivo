@@ -190,6 +190,29 @@ const Checkout = () => {
   useEffect(() => {
     fetchPaymentMethods();
     fetchForwardersList();
+
+    // Vérifier si on revient d'une redirection payment_link iKeepay (Wave / Orange)
+    try {
+      const pendingRaw = localStorage.getItem('pendingIkeepayOrder');
+      if (pendingRaw) {
+        const pending = JSON.parse(pendingRaw);
+        if (pending?.reference) {
+          const config = user?.token ? { headers: { Authorization: `Bearer ${user.token}` } } : {};
+          axios.get(`${API_URL}/api/payments/ikeepay/verify/${pending.reference}`, config)
+            .then(({ data }) => {
+              if (data.isPaid || data.status === 'completed' || data.status === 'success') {
+                localStorage.removeItem('pendingIkeepayOrder');
+                setCreatedOrderId(data.orderId || pending.orderId);
+                setOrderSuccess({ order: { id: data.orderId || pending.orderId } });
+                toast.success('Paiement Mobile Money confirmé avec succès !');
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    } catch (e) {
+      console.error('Erreur vérification retour iKeepay:', e);
+    }
   }, []);
 
   const fetchForwardersList = async () => {
@@ -458,6 +481,10 @@ const Checkout = () => {
       const phoneToUse = (ikeepayDetails.phone || formData.phone || '').trim();
       if (!phoneToUse) {
         throw new Error('Veuillez saisir votre numéro de téléphone Mobile Money');
+      }
+
+      if ((ikeepayDetails.country || 'CI') === 'BF' && Number(amount) % 100 !== 0) {
+        throw new Error('Pour le Burkina Faso (BF), le montant de paiement doit être un multiple de 100.');
       }
 
       const { data } = await axios.post(`${API_URL}/api/payments/ikeepay/payin`, {
@@ -1448,6 +1475,11 @@ const Checkout = () => {
                         placeholder="Code OTP si demandé par votre opérateur"
                         className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-orange-500"
                       />
+                      {ikeepayDetails.country === 'BF' && (
+                        <p className="text-[11px] text-amber-700 mt-1">
+                          ⚠️ Pour le Burkina Faso (BF), le code OTP est requis pour Orange Money et le montant doit être un multiple de 100.
+                        </p>
+                      )}
                     </div>
                   </div>
                 )}

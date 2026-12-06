@@ -2,7 +2,7 @@ import React, { useState, useContext, useEffect } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import {
   LayoutDashboard, Package, ShoppingCart, MessageCircle, BarChart3,
-  CreditCard, Settings, LogOut, Menu, X, Bell, Store, Plus, ChevronDown, Home
+  CreditCard, Settings, LogOut, Menu, X, Bell, Store, Plus, ChevronDown, Home, Wallet
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -43,6 +43,7 @@ const VendorLayout = () => {
     { path: '/vendor/dashboard', icon: LayoutDashboard, label: 'Tableau de bord', exact: true },
     { path: '/vendor/dashboard/products', icon: Package, label: 'Produits' },
     { path: '/vendor/dashboard/orders', icon: ShoppingCart, label: 'Commandes' },
+    { path: '/vendor/dashboard/wallet', icon: Wallet, label: 'Portefeuille & Retraits' },
     { path: '/vendor/dashboard/messages', icon: MessageCircle, label: 'Messages' },
     { path: '/vendor/dashboard/subscription', icon: CreditCard, label: 'Abonnement' },
     { path: '/vendor/dashboard/settings', icon: Settings, label: 'Paramètres' },

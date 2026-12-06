@@ -235,6 +235,9 @@ const Header = () => {
                       {user.role === 'VENDOR' && (
                         <Link to="/vendor/dashboard" className="block px-4 py-2 hover:bg-gray-100 text-blue-600">Ma Boutique</Link>
                       )}
+                      {(user.role === 'DELIVERY_AGENT' || user.role === 'FORWARDER') && (
+                        <Link to="/delivery/dashboard" className="block px-4 py-2 hover:bg-emerald-50 text-emerald-700 font-semibold">🚚 Espace Livreur</Link>
+                      )}
                       {(user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') && (
                         <Link to="/admin" className="block px-4 py-2 hover:bg-gray-100 text-orange-600">Dashboard Admin</Link>
                       )}

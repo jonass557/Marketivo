@@ -19,7 +19,8 @@ import {
   MessageSquare,
   ShieldAlert,
   CreditCard,
-  Handshake
+  Handshake,
+  Wallet
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -104,17 +105,20 @@ const AdminLayout = () => {
 
   const menuItems = [
     { path: '/admin', icon: LayoutDashboard, label: 'Dashboard', exact: true },
-    { path: '/admin/vendors', icon: Store, label: 'Vendeurs' },
+    { path: '/admin/wallet', icon: Wallet, label: 'Portefeuille & Retraits' },
+    { path: '/admin/vendors', icon: Store, label: 'Vendeurs & KYC' },
     { path: '/admin/subscriptions', icon: CreditCard, label: 'Abonnements' },
     { path: '/admin/products', icon: Package, label: 'Produits' },
     { path: '/admin/categories', icon: FolderTree, label: 'Catégories' },
     { path: '/admin/orders', icon: ShoppingCart, label: 'Commandes' },
+    { path: '/admin/disputes', icon: ShieldAlert, label: 'Litiges & Remb.' },
     { path: '/admin/users', icon: Users, label: 'Utilisateurs' },
     { path: '/admin/reviews', icon: MessageSquare, label: 'Avis clients' },
     { path: '/admin/chat', icon: MessageSquare, label: 'Modération Chat' },
     { path: '/admin/partners', icon: Handshake, label: 'Partenaires' },
     { path: '/admin/banners', icon: Image, label: 'Bannières' },
     { path: '/admin/blogs', icon: FileText, label: 'Blog' },
+    { path: '/admin/pages', icon: FileText, label: 'Pages Statiques' },
     { path: '/admin/settings', icon: Settings, label: 'Paramètres' },
   ];
 

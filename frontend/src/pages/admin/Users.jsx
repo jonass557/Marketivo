@@ -1,6 +1,6 @@
 ﻿import React, { useState, useEffect, useContext } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Search, ChevronLeft, ChevronRight, Mail, Phone, Shield, ShieldOff, Trash2, Eye, Loader, AlertTriangle } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, Mail, Phone, Shield, ShieldOff, Trash2, Eye, Loader, AlertTriangle, Ban, UserCheck } from 'lucide-react';
 import { useToast } from '../../context/ToastContext';
 import AuthContext from '../../context/AuthContext';
 import axios from 'axios';
@@ -87,8 +87,41 @@ const Users = () => {
         return { label: 'Super Admin', class: 'bg-purple-100 text-purple-700' };
       case 'ADMIN':
         return { label: 'Administrateur', class: 'bg-orange-100 text-orange-700' };
+      case 'VENDOR':
+        return { label: 'Vendeur', class: 'bg-blue-100 text-blue-700' };
+      case 'DELIVERY_AGENT':
+        return { label: 'Livreur', class: 'bg-emerald-100 text-emerald-700' };
+      case 'FORWARDER':
+        return { label: 'Transitaire', class: 'bg-cyan-100 text-cyan-700' };
       default:
         return { label: 'Client', class: 'bg-gray-100 text-gray-700' };
+    }
+  };
+
+  const toggleBanUser = async (userId, isCurrentlyBanned) => {
+    if (!isAdmin) {
+      toast.error('Seul un administrateur peut bannir des utilisateurs');
+      return;
+    }
+    let reason = '';
+    if (!isCurrentlyBanned) {
+      reason = window.prompt('Motif du bannissement (optionnel) :', 'Violation des conditions d\'utilisation') || '';
+    }
+    try {
+      setActionLoading(userId);
+      const config = { headers: { Authorization: `Bearer ${currentUser.token}` } };
+      const { data } = await axios.put(
+        `${API_URL}/api/users/${userId}/ban`,
+        { isBanned: !isCurrentlyBanned, reason },
+        config
+      );
+      toast.success(data.message);
+      fetchUsers();
+      fetchStats();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Erreur lors de la mise à jour du statut');
+    } finally {
+      setActionLoading(null);
     }
   };
 
@@ -166,7 +199,7 @@ const Users = () => {
       )}
 
       {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-xl shadow-sm p-4">
           <p className="text-gray-500 text-sm">Total utilisateurs</p>
           <p className="text-2xl font-bold">{stats.total}</p>
@@ -178,6 +211,10 @@ const Users = () => {
         <div className="bg-white rounded-xl shadow-sm p-4">
           <p className="text-gray-500 text-sm">Administrateurs</p>
           <p className="text-2xl font-bold text-orange-600">{stats.admins}</p>
+        </div>
+        <div className="bg-white rounded-xl shadow-sm p-4">
+          <p className="text-gray-500 text-sm">Comptes bannis</p>
+          <p className="text-2xl font-bold text-red-600">{stats.bannedUsers || 0}</p>
         </div>
       </div>
 
@@ -202,6 +239,9 @@ const Users = () => {
           >
             <option value="">Tous les rôles</option>
             <option value="USER">Clients</option>
+            <option value="VENDOR">Vendeurs</option>
+            <option value="DELIVERY_AGENT">Livreurs</option>
+            <option value="FORWARDER">Transitaires</option>
             <option value="ADMIN">Administrateurs</option>
           </select>
         </div>
@@ -238,18 +278,26 @@ const Users = () => {
                     users.map((user) => {
                       const roleBadge = getRoleBadge(user.role);
                       const canModify = isAdmin && user.id !== currentUser.id;
-                      const canDelete = isAdmin && user.role !== 'ADMIN' && user.id !== currentUser.id;
+                      const canDelete = isAdmin && user.role !== 'SUPER_ADMIN' && user.id !== currentUser.id;
+                      const canBan = isAdmin && user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN' && user.id !== currentUser.id;
                       
                       return (
-                        <tr key={user.id} className="border-t hover:bg-gray-50">
+                        <tr key={user.id} className={`border-t hover:bg-gray-50 ${user.isBanned ? 'bg-red-50/40' : ''}`}>
                           <td className="px-6 py-4">
                             <div className="flex items-center gap-3">
                               <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-bold ${
-                                user.role === 'ADMIN' ? 'bg-orange-500' : 'bg-gray-400'
+                                user.isBanned ? 'bg-red-500' : user.role === 'ADMIN' ? 'bg-orange-500' : 'bg-gray-400'
                               }`}>
                                 {user.fullName?.charAt(0).toUpperCase()}
                               </div>
-                              <span className="font-medium">{user.fullName}</span>
+                              <div>
+                                <span className="font-medium block">{user.fullName}</span>
+                                {user.isBanned && (
+                                  <span className="inline-block text-[10px] font-bold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">
+                                    Banni
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </td>
                           <td className="px-6 py-4">
@@ -303,7 +351,23 @@ const Users = () => {
                                 </button>
                               )}
                               
-                              {/* Bouton supprimer - uniquement pour les clients */}
+                              {/* Bouton bannir / réactiver */}
+                              {canBan && (
+                                <button
+                                  onClick={() => toggleBanUser(user.id, user.isBanned)}
+                                  disabled={actionLoading === user.id}
+                                  className={`p-2 rounded disabled:opacity-50 ${
+                                    user.isBanned
+                                      ? 'hover:bg-emerald-50 text-emerald-600'
+                                      : 'hover:bg-amber-50 text-amber-600'
+                                  }`}
+                                  title={user.isBanned ? 'Réactiver (Débannir)' : 'Bannir l\'utilisateur'}
+                                >
+                                  {user.isBanned ? <UserCheck size={18} /> : <Ban size={18} />}
+                                </button>
+                              )}
+
+                              {/* Bouton supprimer */}
                               {canDelete && (
                                 <button
                                   onClick={() => setConfirmDelete(user)}

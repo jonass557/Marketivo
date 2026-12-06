@@ -1,10 +1,21 @@
 const mongoose = require('mongoose');
 
 const withdrawalSchema = new mongoose.Schema({
+  ownerType: {
+    type: String,
+    enum: ['VENDOR', 'ADMIN', 'FORWARDER'],
+    default: 'VENDOR',
+    index: true
+  },
+  user: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
   vendor: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Vendor',
-    required: true,
+    default: null,
     index: true
   },
   amount: {
@@ -12,14 +23,31 @@ const withdrawalSchema = new mongoose.Schema({
     required: true,
     min: 500
   },
+  feePercentage: {
+    type: Number,
+    default: 0
+  },
+  feeAmount: {
+    type: Number,
+    default: 0
+  },
+  netAmount: {
+    type: Number,
+    default: 0
+  },
   currency: {
     type: String,
     default: 'XAF',
     uppercase: true
   },
+  country: {
+    type: String,
+    default: 'CM',
+    uppercase: true
+  },
   operator: {
     type: String,
-    enum: ['ORANGE', 'MTN', 'WAVE', 'MOOV', 'AIRTEL', 'MOBICASH', 'BANK_TRANSFER'],
+    enum: ['ORANGE', 'MTN', 'WAVE', 'MOOV', 'AIRTEL', 'MOBICASH', 'VODACOM', 'BANK_TRANSFER'],
     required: true
   },
   phoneNumber: {

@@ -27,6 +27,11 @@ const loginUser = asyncHandler(async (req, res) => {
   }
 
   if (user && passwordMatch) {
+    if (user.isBanned) {
+      res.status(403);
+      throw new Error(`Compte banni${user.bannedReason ? ` : ${user.bannedReason}` : '. Contactez le support.'}`);
+    }
+
     const response = {
       id: user._id,
       fullName: user.fullName,

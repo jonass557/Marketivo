@@ -162,6 +162,15 @@ const vendorSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // Portefeuille vendeur (ventes digitales + physiques et retraits)
+  wallet: {
+    balance: { type: Number, default: 0 },
+    pendingBalance: { type: Number, default: 0 },
+    digitalEarnings: { type: Number, default: 0 },
+    physicalEarnings: { type: Number, default: 0 },
+    totalEarned: { type: Number, default: 0 },
+    totalWithdrawn: { type: Number, default: 0 }
+  },
   // Badges
   badges: [{
     type: String,

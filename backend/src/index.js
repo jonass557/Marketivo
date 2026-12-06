@@ -39,6 +39,9 @@ const couponRoutes = require('./routes/couponRoutes');
 const downloadRoutes = require('./routes/downloadRoutes');
 const forwarderRoutes = require('./routes/forwarderRoutes');
 const shipmentRoutes = require('./routes/shipmentRoutes');
+const walletRoutes = require('./routes/walletRoutes');
+const disputeRoutes = require('./routes/disputeRoutes');
+const staticPageRoutes = require('./routes/staticPageRoutes');
 
 const app = express();
 const server = http.createServer(app);
@@ -214,8 +217,13 @@ app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/admin/login', authLimiter);
 app.use('/api/vendors/register', authLimiter);
 
-// Body parser avec limite de taille pour éviter les payloads trop gros
-app.use(express.json({ limit: '10mb' }));
+// Body parser avec limite de taille et capture du corps brut (rawBody) pour vérification HMAC webhooks (iKeepay, Stripe)
+app.use(express.json({
+  limit: '10mb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 app.use(morgan('dev'));
@@ -243,6 +251,9 @@ app.use('/api/coupons', couponRoutes);
 app.use('/api/downloads', downloadRoutes);
 app.use('/api/forwarders', forwarderRoutes);
 app.use('/api/shipments', shipmentRoutes);
+app.use('/api/wallet', walletRoutes);
+app.use('/api/disputes', disputeRoutes);
+app.use('/api/pages', staticPageRoutes);
 
 app.get('/', (req, res) => {
   res.send('API MyShop Marketplace est en ligne');

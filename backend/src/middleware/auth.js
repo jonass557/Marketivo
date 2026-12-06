@@ -12,10 +12,16 @@ const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-      const user = await User.findById(decoded.id).select('email role fullName vendor forwarder');
+      const user = await User.findById(decoded.id).select('email role fullName vendor forwarder isBanned bannedReason');
 
       if (!user) {
         return res.status(401).json({ message: 'Utilisateur non trouvé' });
+      }
+
+      if (user.isBanned) {
+        return res.status(403).json({
+          message: `Votre compte a été suspendu${user.bannedReason ? ` (${user.bannedReason})` : ''}.`
+        });
       }
 
       req.user = {
@@ -91,6 +97,14 @@ const forwarder = (req, res, next) => {
   }
 };
 
+const deliveryAgent = (req, res, next) => {
+  if (req.user && (req.user.role === 'DELIVERY_AGENT' || req.user.role === 'FORWARDER' || req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN')) {
+    next();
+  } else {
+    res.status(403).json({ message: 'Accès livreur requis' });
+  }
+};
+
 const vendorOrAdmin = (req, res, next) => {
   if (req.user && (req.user.role === 'VENDOR' || req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN')) {
     next();
@@ -99,4 +113,4 @@ const vendorOrAdmin = (req, res, next) => {
   }
 };
 
-module.exports = { protect, optionalProtect, admin, vendor, forwarder, vendorOrAdmin };
+module.exports = { protect, optionalProtect, admin, vendor, forwarder, deliveryAgent, vendorOrAdmin };

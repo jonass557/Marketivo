@@ -5,6 +5,7 @@ const {
   getUsers,
   getUserById,
   updateUserRole,
+  toggleBanUser,
   deleteUser,
   getUserStats,
   getProfile,
@@ -22,8 +23,9 @@ router.get('/', protect, admin, getUsers);
 router.get('/stats', protect, admin, getUserStats);
 router.get('/:id', protect, admin, getUserById);
 
-// Gestion des rôles et suppression (admin uniquement)
+// Gestion des rôles, bannissement et suppression (admin uniquement)
 router.put('/:id/role', protect, admin, updateUserRole);
+router.put('/:id/ban', protect, admin, toggleBanUser);
 router.delete('/:id', protect, admin, deleteUser);
 
 module.exports = router;

@@ -622,11 +622,12 @@ const getKYCStatus = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Admin update vendor KYC status (Approve / Reject)
+// @desc    Admin update vendor KYC status (Approve / Reject) or toggle payout block
 // @route   PUT /api/vendors/admin/:id/kyc
 // @access  Private/Admin
 const adminUpdateKYC = asyncHandler(async (req, res) => {
-  const { status, rejectionReason } = req.body;
+  const { status, kycStatus, payoutsBlocked, rejectionReason } = req.body;
+  const targetKycStatus = status || kycStatus;
   const vendor = await Vendor.findById(req.params.id);
 
   if (!vendor) {
@@ -634,7 +635,24 @@ const adminUpdateKYC = asyncHandler(async (req, res) => {
     throw new Error('Vendeur non trouvé');
   }
 
-  if (status === 'VERIFIED') {
+  // Permettre uniquement de bloquer/débloquer les retraits sans changer le statut KYC
+  if (!targetKycStatus && payoutsBlocked !== undefined) {
+    vendor.payoutsBlocked = Boolean(payoutsBlocked);
+    await vendor.save();
+    return res.json({
+      success: true,
+      message: vendor.payoutsBlocked ? 'Retraits vendeur bloqués' : 'Retraits vendeur débloqués',
+      vendor: {
+        id: vendor._id,
+        shopName: vendor.shopName,
+        kycStatus: vendor.kycStatus,
+        payoutsBlocked: vendor.payoutsBlocked,
+        kycRejectionReason: vendor.kycRejectionReason
+      }
+    });
+  }
+
+  if (targetKycStatus === 'VERIFIED') {
     vendor.kycStatus = 'VERIFIED';
     vendor.isVerified = true;
     vendor.payoutsBlocked = false; // Débloque les retraits !
@@ -643,7 +661,7 @@ const adminUpdateKYC = asyncHandler(async (req, res) => {
     if (!vendor.badges.includes('VERIFIED')) {
       vendor.badges.push('VERIFIED');
     }
-  } else if (status === 'REJECTED') {
+  } else if (targetKycStatus === 'REJECTED') {
     vendor.kycStatus = 'REJECTED';
     vendor.isVerified = false;
     vendor.payoutsBlocked = true;
@@ -658,7 +676,7 @@ const adminUpdateKYC = asyncHandler(async (req, res) => {
 
   res.json({
     success: true,
-    message: status === 'VERIFIED' ? 'KYC validé, retraits débloqués' : 'KYC rejeté',
+    message: targetKycStatus === 'VERIFIED' ? 'KYC validé, retraits débloqués' : 'KYC rejeté',
     vendor: {
       id: vendor._id,
       shopName: vendor.shopName,

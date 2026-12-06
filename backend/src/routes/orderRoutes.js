@@ -10,9 +10,11 @@ const {
   getOrderById,
   getAllOrders,
   updateOrderStatus,
-  deleteOrder
+  deleteOrder,
+  getDeliveryOrders,
+  updateDeliveryOrderStatus
 } = require('../controllers/orderController');
-const { protect, optionalProtect, admin } = require('../middleware/auth');
+const { protect, optionalProtect, admin, deliveryAgent } = require('../middleware/auth');
 
 // Création de commande (supporte client connecté ou mode invité pour le digital)
 router.post('/', optionalProtect, createOrder);
@@ -20,6 +22,10 @@ router.post('/', optionalProtect, createOrder);
 // Espace client
 router.get('/myorders', protect, getMyOrders);
 router.get('/my-digital-downloads', protect, getMyDigitalDownloads);
+
+// Espace livreur
+router.get('/delivery/list', protect, deliveryAgent, getDeliveryOrders);
+router.put('/:id/delivery-status', protect, deliveryAgent, updateDeliveryOrderStatus);
 
 // Facture / reçu de commande
 router.get('/:id/invoice', optionalProtect, getOrderInvoice);

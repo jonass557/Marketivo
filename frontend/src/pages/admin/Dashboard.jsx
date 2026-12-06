@@ -13,7 +13,13 @@ import {
   Bell,
   Search,
   X,
-  Trash2
+  Trash2,
+  Users,
+  Store,
+  Wallet,
+  Percent,
+  ShieldAlert,
+  FileWarning
 } from 'lucide-react';
 import AuthContext from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
@@ -417,47 +423,113 @@ const Dashboard = () => {
 
       {/* Stats Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white rounded-xl shadow-sm p-4 sm:p-6">
-          <div className="flex items-center justify-between mb-3 sm:mb-4">
-            <div className="bg-green-500 p-2 sm:p-3 rounded-lg text-white">
-              <DollarSign size={20} className="sm:w-6 sm:h-6" />
+        <Link to="/admin/users" className="bg-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition border border-gray-100">
+          <div className="flex items-center justify-between mb-3">
+            <div className="bg-indigo-500 p-2.5 rounded-lg text-white">
+              <Users size={20} />
             </div>
-          </div>
-          <h3 className="text-gray-500 text-xs sm:text-sm">Revenus totaux</h3>
-          <p className="text-lg sm:text-2xl font-bold text-gray-800 mt-1 truncate">{formatPrice(stats.totalRevenue)}</p>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm p-4 sm:p-6">
-          <div className="flex items-center justify-between mb-3 sm:mb-4">
-            <div className="bg-blue-500 p-2 sm:p-3 rounded-lg text-white">
-              <ShoppingCart size={20} className="sm:w-6 sm:h-6" />
-            </div>
-          </div>
-          <h3 className="text-gray-500 text-xs sm:text-sm">Commandes</h3>
-          <p className="text-lg sm:text-2xl font-bold text-gray-800 mt-1">{stats.ordersCount}</p>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm p-4 sm:p-6">
-          <div className="flex items-center justify-between mb-3 sm:mb-4">
-            <div className="bg-yellow-500 p-2 sm:p-3 rounded-lg text-white">
-              <Clock size={20} className="sm:w-6 sm:h-6" />
-            </div>
-            {stats.pendingOrders > 0 && (
-              <span className="bg-yellow-100 text-yellow-700 text-[10px] sm:text-xs font-medium px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full">
-                Action
+            {(stats.bannedUsersCount || 0) > 0 && (
+              <span className="bg-red-100 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                {stats.bannedUsersCount} banni(s)
               </span>
             )}
           </div>
-          <h3 className="text-gray-500 text-xs sm:text-sm">En attente</h3>
-          <p className="text-lg sm:text-2xl font-bold text-yellow-600 mt-1">{stats.pendingOrders}</p>
-        </div>
-        <div className="bg-white rounded-xl shadow-sm p-4 sm:p-6">
-          <div className="flex items-center justify-between mb-3 sm:mb-4">
-            <div className="bg-orange-500 p-2 sm:p-3 rounded-lg text-white">
-              <Package size={20} className="sm:w-6 sm:h-6" />
+          <h3 className="text-gray-500 text-xs sm:text-sm">Utilisateurs (Clients)</h3>
+          <p className="text-lg sm:text-2xl font-bold text-gray-800 mt-1">{stats.usersCount || 0}</p>
+        </Link>
+
+        <Link to="/admin/vendors" className="bg-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition border border-gray-100">
+          <div className="flex items-center justify-between mb-3">
+            <div className="bg-purple-500 p-2.5 rounded-lg text-white">
+              <Store size={20} />
+            </div>
+            {((stats.pendingVendorsCount || 0) + (stats.pendingKycCount || 0)) > 0 && (
+              <span className="bg-amber-100 text-amber-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                {stats.pendingVendorsCount || 0} boutique • {stats.pendingKycCount || 0} KYC
+              </span>
+            )}
+          </div>
+          <h3 className="text-gray-500 text-xs sm:text-sm">Vendeurs</h3>
+          <p className="text-lg sm:text-2xl font-bold text-gray-800 mt-1">{stats.vendorsCount || 0}</p>
+        </Link>
+
+        <Link to="/admin/orders" className="bg-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition border border-gray-100">
+          <div className="flex items-center justify-between mb-3">
+            <div className="bg-blue-500 p-2.5 rounded-lg text-white">
+              <ShoppingCart size={20} />
+            </div>
+            {stats.pendingOrders > 0 && (
+              <span className="bg-yellow-100 text-yellow-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                {stats.pendingOrders} en attente
+              </span>
+            )}
+          </div>
+          <h3 className="text-gray-500 text-xs sm:text-sm">Commandes</h3>
+          <p className="text-lg sm:text-2xl font-bold text-gray-800 mt-1">{stats.ordersCount || 0}</p>
+        </Link>
+
+        <div className="bg-white rounded-xl shadow-sm p-4 sm:p-5 border border-gray-100">
+          <div className="flex items-center justify-between mb-3">
+            <div className="bg-green-500 p-2.5 rounded-lg text-white">
+              <DollarSign size={20} />
             </div>
           </div>
-          <h3 className="text-gray-500 text-xs sm:text-sm">Produits</h3>
-          <p className="text-lg sm:text-2xl font-bold text-gray-800 mt-1">{stats.productsCount}</p>
+          <h3 className="text-gray-500 text-xs sm:text-sm">Chiffre d'affaires</h3>
+          <p className="text-lg sm:text-2xl font-bold text-gray-800 mt-1 truncate">{formatPrice(stats.totalRevenue)}</p>
         </div>
+
+        <div className="bg-white rounded-xl shadow-sm p-4 sm:p-5 border border-gray-100">
+          <div className="flex items-center justify-between mb-3">
+            <div className="bg-amber-500 p-2.5 rounded-lg text-white">
+              <Percent size={20} />
+            </div>
+          </div>
+          <h3 className="text-gray-500 text-xs sm:text-sm">Commissions ({period})</h3>
+          <p className="text-lg sm:text-2xl font-bold text-amber-600 mt-1 truncate">{formatPrice(stats.totalCommissions || 0)}</p>
+        </div>
+
+        <Link to="/admin/products" className="bg-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition border border-gray-100">
+          <div className="flex items-center justify-between mb-3">
+            <div className="bg-orange-500 p-2.5 rounded-lg text-white">
+              <Package size={20} />
+            </div>
+            {(stats.pendingProductsCount || 0) > 0 && (
+              <span className="bg-orange-100 text-orange-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                {stats.pendingProductsCount} en attente
+              </span>
+            )}
+          </div>
+          <h3 className="text-gray-500 text-xs sm:text-sm">Produits en attente / Total</h3>
+          <p className="text-lg sm:text-2xl font-bold text-gray-800 mt-1">
+            {stats.pendingProductsCount || 0} <span className="text-sm font-normal text-gray-400">/ {stats.productsCount || 0}</span>
+          </p>
+        </Link>
+
+        <Link to="/admin/wallet" className="bg-gradient-to-br from-emerald-600 to-teal-700 text-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition">
+          <div className="flex items-center justify-between mb-3">
+            <div className="bg-white/20 p-2.5 rounded-lg text-white">
+              <Wallet size={20} />
+            </div>
+            <ArrowUpRight size={18} className="text-emerald-100" />
+          </div>
+          <h3 className="text-emerald-100 text-xs sm:text-sm">Portefeuille Admin</h3>
+          <p className="text-lg sm:text-2xl font-bold mt-1 truncate">{formatPrice(stats.adminWalletBalance || 0)}</p>
+        </Link>
+
+        <Link to="/admin/disputes" className="bg-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition border border-gray-100">
+          <div className="flex items-center justify-between mb-3">
+            <div className="bg-red-500 p-2.5 rounded-lg text-white">
+              <ShieldAlert size={20} />
+            </div>
+            {(stats.openDisputesCount || 0) > 0 && (
+              <span className="bg-red-100 text-red-700 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                À traiter
+              </span>
+            )}
+          </div>
+          <h3 className="text-gray-500 text-xs sm:text-sm">Litiges ouverts</h3>
+          <p className="text-lg sm:text-2xl font-bold text-red-600 mt-1">{stats.openDisputesCount || 0}</p>
+        </Link>
       </div>
 
       {/* Chart des ventes */}

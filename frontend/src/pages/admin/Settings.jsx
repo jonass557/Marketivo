@@ -25,6 +25,22 @@ const Settings = () => {
   const [isChangingIkeepayKey, setIsChangingIkeepayKey] = useState(false);
   const [newIkeepayKey, setNewIkeepayKey] = useState('');
 
+  // Outils Admin iKeepay (Payout & Verify H2H)
+  const [showIkeepayTools, setShowIkeepayTools] = useState(false);
+  const [payoutForm, setPayoutForm] = useState({
+    amount: '',
+    currency: 'XOF',
+    country: 'CI',
+    operator: 'ORANGE',
+    phoneNumber: '',
+    reference: ''
+  });
+  const [payoutLoading, setPayoutLoading] = useState(false);
+  const [payoutResult, setPayoutResult] = useState(null);
+  const [verifyRefInput, setVerifyRefInput] = useState('');
+  const [verifyLoading, setVerifyLoading] = useState(false);
+  const [verifyResult, setVerifyResult] = useState(null);
+
   const [settings, setSettings] = useState({
     storeName: '',
     storeLogo: '',
@@ -212,23 +228,31 @@ const Settings = () => {
     toast.success(`Devise ${newCurrency.code} ajoutée !`);
   };
 
-  const handleSave = async (overrideSettings = null) => {
+  const handleSave = async (overrideSettings = null, customSuccessMsg = null) => {
     try {
       setSaving(true);
       const config = { headers: { Authorization: `Bearer ${user.token}` } };
-      
-      const payload = { ...(overrideSettings || settings) };
-      if (isChangingIkeepayKey && newIkeepayKey) {
+
+      const isValidOverride =
+        overrideSettings &&
+        typeof overrideSettings === 'object' &&
+        !overrideSettings.nativeEvent &&
+        !overrideSettings._reactName;
+
+      const payload = { ...(isValidOverride ? overrideSettings : settings) };
+      if (isChangingIkeepayKey && newIkeepayKey.trim()) {
         payload.ikeepaySecretKey = newIkeepayKey.trim();
       }
 
       const { data } = await axios.put(`${API_URL}/api/settings`, payload, config);
-      toast.success('Paramètres enregistrés avec succès !');
+      toast.success(customSuccessMsg || 'Paramètres enregistrés avec succès !');
       
       if (data?.settings) {
         setSettings(prev => ({ ...prev, ...data.settings }));
-        setIsChangingIkeepayKey(false);
-        setNewIkeepayKey('');
+        if (payload.ikeepaySecretKey && !payload.ikeepaySecretKey.includes('•••')) {
+          setIsChangingIkeepayKey(false);
+          setNewIkeepayKey('');
+        }
       }
 
       // Rafraîchir les paramètres globaux (devise, thème, etc.)
@@ -237,6 +261,55 @@ const Settings = () => {
       toast.error(error.response?.data?.message || 'Erreur lors de l\'enregistrement');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleToggleIkeepay = async (enabled) => {
+    const updated = { ...settings, enableIkeepay: enabled };
+    setSettings(updated);
+    await handleSave(
+      updated,
+      enabled ? 'Passerelle iKeepay activée !' : 'Passerelle iKeepay désactivée !'
+    );
+  };
+
+  const handleAdminIkeepayPayout = async (e) => {
+    e.preventDefault();
+    try {
+      setPayoutLoading(true);
+      setPayoutResult(null);
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.post(`${API_URL}/api/payments/ikeepay/payout`, payoutForm, config);
+      setPayoutResult({ ok: true, data });
+      toast.success(`Retrait iKeepay initié (${data.external_reference})`);
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Erreur lors du retrait iKeepay';
+      setPayoutResult({ ok: false, error: msg });
+      toast.error(msg);
+    } finally {
+      setPayoutLoading(false);
+    }
+  };
+
+  const handleAdminIkeepayVerify = async (e) => {
+    e.preventDefault();
+    if (!verifyRefInput.trim()) return;
+    try {
+      setVerifyLoading(true);
+      setVerifyResult(null);
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.get(
+        `${API_URL}/api/payments/ikeepay/verify/${encodeURIComponent(verifyRefInput.trim())}`,
+        config
+      );
+      setVerifyResult({ ok: true, data });
+      toast.success(`Statut vérifié : ${data.status || 'OK'}`);
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Transaction introuvable';
+      setVerifyResult({ ok: false, error: msg });
+      toast.error(msg);
+    } finally {
+      setVerifyLoading(false);
     }
   };
 
@@ -268,7 +341,7 @@ const Settings = () => {
           <p className="text-gray-500">Configurez votre boutique en ligne</p>
         </div>
         <button
-          onClick={handleSave}
+          onClick={() => handleSave()}
           disabled={saving}
           className="flex items-center gap-2 px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 disabled:opacity-50"
         >
@@ -923,6 +996,93 @@ const Settings = () => {
                   </p>
                 </div>
               </div>
+
+              {/* Zones de livraison configurables */}
+              <div className="border-t pt-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-bold text-base text-gray-800">📍 Zones & Tarifs de Livraison</h3>
+                    <p className="text-xs text-gray-500">Définissez les tarifs par ville / quartier (Douala, Yaoundé, autres villes...)</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleChange('deliveryZones', [
+                      ...(settings.deliveryZones || []),
+                      { city: 'Douala', quarter: 'Tous les quartiers', fee: 1500, estimatedDays: '24h' }
+                    ])}
+                    className="px-3 py-1.5 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-xs font-bold"
+                  >
+                    + Ajouter une zone
+                  </button>
+                </div>
+
+                {(!settings.deliveryZones || settings.deliveryZones.length === 0) ? (
+                  <p className="text-xs text-gray-400 italic p-4 bg-gray-50 rounded-xl">
+                    Aucune zone spécifique ajoutée. Les frais par défaut ({settings.defaultShippingFee} {settings.currencySymbol}) s'appliquent.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {settings.deliveryZones.map((zone, idx) => (
+                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-5 gap-2 p-3 bg-gray-50 rounded-xl border items-center">
+                        <input
+                          type="text"
+                          value={zone.city || ''}
+                          onChange={(e) => {
+                            const next = [...settings.deliveryZones];
+                            next[idx] = { ...next[idx], city: e.target.value };
+                            handleChange('deliveryZones', next);
+                          }}
+                          placeholder="Ville (ex: Douala)"
+                          className="px-3 py-1.5 border rounded-lg text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          value={zone.quarter || ''}
+                          onChange={(e) => {
+                            const next = [...settings.deliveryZones];
+                            next[idx] = { ...next[idx], quarter: e.target.value };
+                            handleChange('deliveryZones', next);
+                          }}
+                          placeholder="Quartier"
+                          className="px-3 py-1.5 border rounded-lg text-xs bg-white"
+                        />
+                        <input
+                          type="number"
+                          value={zone.fee ?? 0}
+                          onChange={(e) => {
+                            const next = [...settings.deliveryZones];
+                            next[idx] = { ...next[idx], fee: Number(e.target.value) || 0 };
+                            handleChange('deliveryZones', next);
+                          }}
+                          placeholder="Tarif"
+                          className="px-3 py-1.5 border rounded-lg text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          value={zone.estimatedDays || ''}
+                          onChange={(e) => {
+                            const next = [...settings.deliveryZones];
+                            next[idx] = { ...next[idx], estimatedDays: e.target.value };
+                            handleChange('deliveryZones', next);
+                          }}
+                          placeholder="Délai (ex: 24-48h)"
+                          className="px-3 py-1.5 border rounded-lg text-xs bg-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = settings.deliveryZones.filter((_, i) => i !== idx);
+                            handleChange('deliveryZones', next);
+                          }}
+                          className="px-3 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg text-xs font-bold"
+                        >
+                          Supprimer
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -1181,169 +1341,323 @@ const Settings = () => {
 
               {/* iKeepay Mobile Money (H2H) */}
               <div className="bg-white rounded-xl shadow-sm p-6 space-y-4 border border-orange-100">
-                <div className="flex items-center justify-between border-b pb-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
                   <div className="flex items-center gap-3">
                     <div className="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center text-orange-600">
                       <Smartphone size={24} />
                     </div>
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <h2 className="font-bold text-lg text-gray-900">iKeepay Mobile Money (H2H)</h2>
-                        <span className="text-xs bg-orange-100 text-orange-700 px-2.5 py-0.5 rounded-full font-semibold">Direct & Sécurisé</span>
+                        <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
+                          settings.enableIkeepay
+                            ? 'bg-emerald-100 text-emerald-700'
+                            : 'bg-gray-100 text-gray-600'
+                        }`}>
+                          {settings.enableIkeepay ? '● Activée' : '○ Désactivée'}
+                        </span>
                       </div>
-                      <p className="text-sm text-gray-500">Paiements directs Orange, MTN, Wave, Moov, Airtel, Mobicash...</p>
+                      <p className="text-sm text-gray-500">Paiements directs Orange, MTN, Wave, Moov, Airtel, Mobicash, Vodacom...</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 self-end sm:self-auto">
                     <a href="https://ikeepay.com" target="_blank" rel="noopener noreferrer"
                       className="text-orange-600 hover:text-orange-700 text-sm flex items-center gap-1 font-medium">
                       Site iKeepay <ExternalLink size={14} />
                     </a>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input type="checkbox" checked={settings.enableIkeepay}
-                        onChange={(e) => handleChange('enableIkeepay', e.target.checked)} className="sr-only peer" />
+                    <button
+                      type="button"
+                      onClick={() => handleToggleIkeepay(!settings.enableIkeepay)}
+                      disabled={saving}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                        settings.enableIkeepay
+                          ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                    >
+                      {settings.enableIkeepay ? 'Désactiver' : 'Activer'}
+                    </button>
+                    <label className="relative inline-flex items-center cursor-pointer" title={settings.enableIkeepay ? 'Désactiver la passerelle' : 'Activer la passerelle'}>
+                      <input type="checkbox" checked={!!settings.enableIkeepay}
+                        onChange={(e) => handleToggleIkeepay(e.target.checked)} className="sr-only peer" />
                       <div className="w-11 h-6 bg-gray-200 peer-focus:ring-4 peer-focus:ring-orange-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-orange-500"></div>
                     </label>
                   </div>
                 </div>
 
-                {settings.enableIkeepay && (
-                  <div className="space-y-4 pt-2">
-                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2">
-                      <AlertCircle className="text-amber-600 flex-shrink-0 mt-0.5" size={16} />
-                      <div className="text-sm text-amber-900 space-y-1">
-                        <p><strong>Intégration H2H iKeepay :</strong> Endpoint Live : <code className="bg-amber-100 px-1 py-0.5 rounded text-xs">https://api.ikeepay.com</code></p>
-                        <p className="text-xs text-amber-700">Encaissement automatique par Push USSD direct sur le mobile du client ou lien Wave/Orange.</p>
-                      </div>
-                    </div>
+                {!settings.enableIkeepay && (
+                  <div className="p-3 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-600 flex items-center gap-2">
+                    <AlertCircle className="text-gray-500 flex-shrink-0" size={16} />
+                    <span>La passerelle iKeepay est actuellement <strong>désactivée</strong> pour les clients. Vous pouvez insérer ou modifier votre clé API ci-dessous, puis cliquer sur <strong>Activer</strong>.</span>
+                  </div>
+                )}
 
-                    {/* URL de Webhook pour iKeepay */}
-                    <div className="bg-gray-50 border border-gray-200 rounded-lg p-3">
-                      <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
+                <div className="space-y-4 pt-2">
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-2">
+                    <AlertCircle className="text-amber-600 flex-shrink-0 mt-0.5" size={16} />
+                    <div className="text-sm text-amber-900 space-y-1">
+                      <p><strong>Intégration H2H iKeepay :</strong> Endpoint Live : <code className="bg-amber-100 px-1 py-0.5 rounded text-xs">https://api.ikeepay.com</code></p>
+                      <p className="text-xs text-amber-700">Payin (<code className="bg-amber-100 px-1 rounded">/h2h-payin</code>), Payout (<code className="bg-amber-100 px-1 rounded">/h2h-payout</code>), Vérification (<code className="bg-amber-100 px-1 rounded">/h2h-verify/:reference</code>) & Vérification Webhook HMAC SHA-256 (<code className="bg-amber-100 px-1 rounded">X-Ikeepay-Signature</code>).</p>
+                    </div>
+                  </div>
+
+                  {/* URL de Webhook pour iKeepay */}
+                  <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-semibold text-gray-700 uppercase">
                         URL de Notification Webhook (à copier dans votre console iKeepay)
                       </label>
+                      <span className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded font-medium flex items-center gap-1">
+                        <ShieldCheck size={12} /> HMAC SHA-256 actif
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={`${API_URL}/api/payments/ikeepay/webhook`}
+                        className="w-full text-xs bg-white text-gray-700 font-mono px-3 py-2 border rounded select-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(`${API_URL}/api/payments/ikeepay/webhook`);
+                          toast.success('URL Webhook copiée !');
+                        }}
+                        className="px-3 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded text-xs flex items-center gap-1 font-medium whitespace-nowrap"
+                      >
+                        <Copy size={13} /> Copier
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Clé API Secrète - Sécurisée : modifiable / remplaçable uniquement, non copiable */}
+                  <div className="border border-gray-200 rounded-xl p-4 bg-gray-50 space-y-3">
+                    <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          readOnly
-                          value={`${API_URL}/api/payments/ikeepay/webhook`}
-                          className="w-full text-xs bg-white text-gray-700 font-mono px-3 py-2 border rounded select-all"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(`${API_URL}/api/payments/ikeepay/webhook`);
-                            toast.success('URL Webhook copiée !');
-                          }}
-                          className="px-3 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded text-xs flex items-center gap-1 font-medium whitespace-nowrap"
-                        >
-                          <Copy size={13} /> Copier
-                        </button>
+                        <Lock size={16} className="text-gray-600" />
+                        <label className="block text-sm font-semibold text-gray-800">
+                          Clé API Secrète (<span className="font-mono text-xs text-orange-600">x-api-key: SECRET_KEY</span>)
+                        </label>
                       </div>
+                      {settings.hasIkeepaySecretKey ? (
+                        <span className="flex items-center gap-1 text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-medium">
+                          <ShieldCheck size={14} /> Clé active & protégée
+                        </span>
+                      ) : (
+                        <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-medium">
+                          Aucune clé enregistrée
+                        </span>
+                      )}
                     </div>
 
-                    {/* Clé API Secrète - Sécurisée : modifiable / remplaçable uniquement, non copiable */}
-                    <div className="border border-gray-200 rounded-xl p-4 bg-gray-50 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <Lock size={16} className="text-gray-600" />
-                          <label className="block text-sm font-semibold text-gray-800">
-                            Clé API Secrète (<span className="font-mono text-xs text-orange-600">x-api-key: SECRET_KEY</span>)
-                          </label>
-                        </div>
-                        {settings.hasIkeepaySecretKey && (
-                          <span className="flex items-center gap-1 text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-medium">
-                            <ShieldCheck size={14} /> Clé active & protégée
-                          </span>
-                        )}
-                      </div>
-
-                      {settings.hasIkeepaySecretKey && !isChangingIkeepayKey ? (
-                        <div className="space-y-2">
-                          <div className="relative">
-                            <input
-                              type="password"
-                              readOnly
-                              value="••••••••••••••••••••••••••••••••"
-                              onCopy={(e) => {
-                                e.preventDefault();
-                                toast.warning("Pour des raisons de sécurité, la clé secrète ne peut pas être copiée.");
-                              }}
-                              onContextMenu={(e) => e.preventDefault()}
-                              className="w-full px-4 py-2 bg-gray-100 border border-gray-300 rounded-lg text-gray-500 font-mono select-none cursor-not-allowed"
-                            />
-                            <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-gray-400">
-                              <Lock size={16} />
-                            </div>
+                    {settings.hasIkeepaySecretKey && !isChangingIkeepayKey ? (
+                      <div className="space-y-2">
+                        <div className="relative">
+                          <input
+                            type="password"
+                            readOnly
+                            value="••••••••••••••••••••••••••••••••"
+                            onCopy={(e) => {
+                              e.preventDefault();
+                              toast.warning("Pour des raisons de sécurité, la clé secrète ne peut pas être copiée.");
+                            }}
+                            onContextMenu={(e) => e.preventDefault()}
+                            className="w-full px-4 py-2 bg-gray-100 border border-gray-300 rounded-lg text-gray-500 font-mono select-none cursor-not-allowed"
+                          />
+                          <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-gray-400">
+                            <Lock size={16} />
                           </div>
-                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-gray-500 pt-1">
-                            <p>🔒 Cette clé est protégée. Elle ne peut ni être visualisée ni copiée ; vous pouvez uniquement la remplacer.</p>
+                        </div>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-gray-500 pt-1">
+                          <p>🔒 Cette clé est protégée. Elle ne peut ni être visualisée ni copiée ; vous pouvez uniquement la remplacer.</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsChangingIkeepayKey(true);
+                              setNewIkeepayKey('');
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-gray-300 text-gray-700 hover:text-orange-600 hover:border-orange-500 rounded-lg font-medium shadow-sm transition-colors whitespace-nowrap self-start sm:self-auto"
+                          >
+                            <RefreshCw size={12} /> Changer la clé API
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div>
+                          <input
+                            type="password"
+                            value={isChangingIkeepayKey ? newIkeepayKey : (settings.ikeepaySecretKey || '')}
+                            onChange={(e) => {
+                              if (isChangingIkeepayKey) {
+                                setNewIkeepayKey(e.target.value);
+                              } else {
+                                handleChange('ikeepaySecretKey', e.target.value);
+                              }
+                            }}
+                            placeholder="Collez ici votre clé secrète iKeepay (SECRET_KEY)..."
+                            className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 font-mono text-sm bg-white"
+                            autoFocus={isChangingIkeepayKey}
+                          />
+                          <p className="text-xs text-gray-500 mt-1">
+                            {isChangingIkeepayKey 
+                              ? '⚠️ Saisissez votre nouvelle clé API. Une fois enregistrée, elle remplacera l\'ancienne et sera immédiatement verrouillée.' 
+                              : 'Collez votre clé d\'authentification x-api-key fournie par iKeepay puis enregistrez.'}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={saving || !(isChangingIkeepayKey ? newIkeepayKey.trim() : (settings.ikeepaySecretKey || '').trim())}
+                            onClick={async () => {
+                              const keyToSave = (isChangingIkeepayKey ? newIkeepayKey : settings.ikeepaySecretKey || '').trim();
+                              if (!keyToSave) return;
+                              await handleSave({ ...settings, ikeepaySecretKey: keyToSave }, 'Clé API iKeepay enregistrée et sécurisée !');
+                            }}
+                            className="px-4 py-1.5 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-semibold disabled:opacity-50 flex items-center gap-1"
+                          >
+                            <Check size={14} /> {isChangingIkeepayKey ? 'Enregistrer la nouvelle clé' : 'Enregistrer la clé API'}
+                          </button>
+                          {isChangingIkeepayKey && (
                             <button
                               type="button"
                               onClick={() => {
-                                setIsChangingIkeepayKey(true);
+                                setIsChangingIkeepayKey(false);
                                 setNewIkeepayKey('');
                               }}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-gray-300 text-gray-700 hover:text-orange-600 hover:border-orange-500 rounded-lg font-medium shadow-sm transition-colors whitespace-nowrap self-start sm:self-auto"
+                              className="px-3 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg text-xs font-medium"
                             >
-                              <RefreshCw size={12} /> Changer la clé API
+                              Annuler
                             </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="space-y-3">
-                          <div>
-                            <input
-                              type="password"
-                              value={isChangingIkeepayKey ? newIkeepayKey : (settings.ikeepaySecretKey || '')}
-                              onChange={(e) => {
-                                if (isChangingIkeepayKey) {
-                                  setNewIkeepayKey(e.target.value);
-                                } else {
-                                  handleChange('ikeepaySecretKey', e.target.value);
-                                }
-                              }}
-                              placeholder="Collez ici votre clé secrète iKeepay (SECRET_KEY)..."
-                              className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 font-mono text-sm bg-white"
-                              autoFocus={isChangingIkeepayKey}
-                            />
-                            <p className="text-xs text-gray-500 mt-1">
-                              {isChangingIkeepayKey 
-                                ? '⚠️ Saisissez votre nouvelle clé API. Une fois enregistrée, elle remplacera l\'ancienne et sera immédiatement verrouillée.' 
-                                : 'Collez votre clé d\'authentification x-api-key fournie par iKeepay.'}
-                            </p>
-                          </div>
-
-                          {isChangingIkeepayKey && (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                disabled={!newIkeepayKey.trim()}
-                                onClick={async () => {
-                                  if (!newIkeepayKey.trim()) return;
-                                  await handleSave({ ...settings, ikeepaySecretKey: newIkeepayKey.trim() });
-                                }}
-                                className="px-4 py-1.5 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-semibold disabled:opacity-50 flex items-center gap-1"
-                              >
-                                <Check size={14} /> Enregistrer la nouvelle clé
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setIsChangingIkeepayKey(false);
-                                  setNewIkeepayKey('');
-                                }}
-                                className="px-3 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg text-xs font-medium"
-                              >
-                                Annuler
-                              </button>
-                            </div>
                           )}
                         </div>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
-                )}
+
+                  {/* Outils Admin iKeepay : Payout & Vérification */}
+                  <div className="border border-gray-200 rounded-xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowIkeepayTools(!showIkeepayTools)}
+                      className="w-full px-4 py-3 bg-gray-50 hover:bg-gray-100 flex items-center justify-between text-sm font-semibold text-gray-800 transition-colors"
+                    >
+                      <span>⚡ Opérations H2H Administrateur (Retrait Payout & Vérification de transaction)</span>
+                      <span className="text-xs text-orange-600">{showIkeepayTools ? 'Masquer ▲' : 'Afficher ▼'}</span>
+                    </button>
+
+                    {showIkeepayTools && (
+                      <div className="p-4 bg-white border-t grid grid-cols-1 lg:grid-cols-2 gap-6">
+                        {/* Payout H2H */}
+                        <form onSubmit={handleAdminIkeepayPayout} className="space-y-3 border rounded-xl p-4 bg-gray-50">
+                          <h4 className="font-bold text-sm text-gray-800">💸 Envoyer un Retrait (POST /h2h-payout)</h4>
+                          <div className="grid grid-cols-2 gap-2">
+                            <input
+                              type="number"
+                              required
+                              min="1"
+                              placeholder="Montant (ex: 500)"
+                              value={payoutForm.amount}
+                              onChange={(e) => setPayoutForm({ ...payoutForm, amount: e.target.value })}
+                              className="px-3 py-2 border rounded-lg text-xs bg-white"
+                            />
+                            <select
+                              value={payoutForm.currency}
+                              onChange={(e) => setPayoutForm({ ...payoutForm, currency: e.target.value })}
+                              className="px-3 py-2 border rounded-lg text-xs bg-white"
+                            >
+                              <option value="XOF">XOF (UEMOA)</option>
+                              <option value="XAF">XAF (CEMAC)</option>
+                            </select>
+                            <select
+                              value={payoutForm.country}
+                              onChange={(e) => setPayoutForm({ ...payoutForm, country: e.target.value })}
+                              className="px-3 py-2 border rounded-lg text-xs bg-white"
+                            >
+                              <option value="CI">CI (Côte d'Ivoire)</option>
+                              <option value="CM">CM (Cameroun)</option>
+                              <option value="SN">SN (Sénégal)</option>
+                              <option value="BF">BF (Burkina Faso)</option>
+                              <option value="BJ">BJ (Bénin)</option>
+                              <option value="ML">ML (Mali)</option>
+                              <option value="TG">TG (Togo)</option>
+                            </select>
+                            <select
+                              value={payoutForm.operator}
+                              onChange={(e) => setPayoutForm({ ...payoutForm, operator: e.target.value })}
+                              className="px-3 py-2 border rounded-lg text-xs bg-white"
+                            >
+                              <option value="ORANGE">ORANGE</option>
+                              <option value="MTN">MTN</option>
+                              <option value="WAVE">WAVE</option>
+                              <option value="MOOV">MOOV</option>
+                              <option value="MOBICASH">MOBICASH</option>
+                              <option value="AIRTEL">AIRTEL</option>
+                              <option value="VODACOM">VODACOM</option>
+                            </select>
+                          </div>
+                          <input
+                            type="tel"
+                            required
+                            placeholder="Numéro bénéficiaire (ex: 2250700000000)"
+                            value={payoutForm.phoneNumber}
+                            onChange={(e) => setPayoutForm({ ...payoutForm, phoneNumber: e.target.value })}
+                            className="w-full px-3 py-2 border rounded-lg text-xs bg-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Référence externe (optionnel)"
+                            value={payoutForm.reference}
+                            onChange={(e) => setPayoutForm({ ...payoutForm, reference: e.target.value })}
+                            className="w-full px-3 py-2 border rounded-lg text-xs bg-white"
+                          />
+                          <button
+                            type="submit"
+                            disabled={payoutLoading || !settings.enableIkeepay || !settings.hasIkeepaySecretKey}
+                            className="w-full py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                          >
+                            {payoutLoading ? 'Envoi en cours...' : 'Exécuter le Payout iKeepay'}
+                          </button>
+                          {payoutResult && (
+                            <pre className={`text-[11px] p-2 rounded border overflow-x-auto ${payoutResult.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-red-50 border-red-200 text-red-800'}`}>
+                              {JSON.stringify(payoutResult.ok ? payoutResult.data : payoutResult.error, null, 2)}
+                            </pre>
+                          )}
+                        </form>
+
+                        {/* Verify H2H */}
+                        <form onSubmit={handleAdminIkeepayVerify} className="space-y-3 border rounded-xl p-4 bg-gray-50">
+                          <h4 className="font-bold text-sm text-gray-800">🔍 Vérifier une transaction (GET /h2h-verify/:ref)</h4>
+                          <p className="text-xs text-gray-500">
+                            Entrez votre <code className="bg-gray-200 px-1 rounded">external_reference</code> (ex: REF_...) ou <code className="bg-gray-200 px-1 rounded">provider_reference</code> (ex: IKP-H2H-...).
+                          </p>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Référence transaction..."
+                            value={verifyRefInput}
+                            onChange={(e) => setVerifyRefInput(e.target.value)}
+                            className="w-full px-3 py-2 border rounded-lg text-xs bg-white font-mono"
+                          />
+                          <button
+                            type="submit"
+                            disabled={verifyLoading || !settings.enableIkeepay || !settings.hasIkeepaySecretKey}
+                            className="w-full py-2 bg-gray-800 hover:bg-gray-900 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                          >
+                            {verifyLoading ? 'Vérification...' : 'Vérifier le statut'}
+                          </button>
+                          {verifyResult && (
+                            <pre className={`text-[11px] p-2 rounded border overflow-x-auto ${verifyResult.ok ? 'bg-blue-50 border-blue-200 text-blue-900' : 'bg-red-50 border-red-200 text-red-800'}`}>
+                              {JSON.stringify(verifyResult.ok ? verifyResult.data : verifyResult.error, null, 2)}
+                            </pre>
+                          )}
+                        </form>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
           )}

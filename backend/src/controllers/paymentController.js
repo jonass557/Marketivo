@@ -1,7 +1,11 @@
 const asyncHandler = require('express-async-handler');
+const crypto = require('crypto');
 const Settings = require('../models/Settings');
 const Order = require('../models/Order');
 const Vendor = require('../models/Vendor');
+const Withdrawal = require('../models/Withdrawal');
+const { createNotification } = require('./notificationController');
+const { creditOrderWallets } = require('../services/walletService');
 const axios = require('axios');
 
 // ============================================
@@ -52,11 +56,15 @@ const confirmStripePayment = asyncHandler(async (req, res) => {
 
   if (paymentIntent.status === 'succeeded') {
     // Mettre à jour la commande
-    await Order.findByIdAndUpdate(orderId, {
+    const updatedOrder = await Order.findByIdAndUpdate(orderId, {
       paymentStatus: 'PAID',
       paymentMethod: 'STRIPE',
       paymentId: paymentIntentId
-    });
+    }, { new: true });
+
+    if (updatedOrder && updatedOrder.hasDigitalItems) {
+      await creditOrderWallets(updatedOrder, { digitalOnly: true });
+    }
 
     res.json({ success: true, message: 'Paiement confirmé' });
   } else {
@@ -86,11 +94,15 @@ const stripeWebhook = asyncHandler(async (req, res) => {
     const paymentIntent = event.data.object;
     const orderId = paymentIntent.metadata.orderId;
 
-    await Order.findByIdAndUpdate(orderId, {
+    const updatedOrder = await Order.findByIdAndUpdate(orderId, {
       paymentStatus: 'PAID',
       paymentMethod: 'STRIPE',
       paymentId: paymentIntent.id
-    });
+    }, { new: true });
+
+    if (updatedOrder && updatedOrder.hasDigitalItems) {
+      await creditOrderWallets(updatedOrder, { digitalOnly: true });
+    }
   }
 
   res.json({ received: true });
@@ -203,11 +215,15 @@ const capturePayPalPayment = asyncHandler(async (req, res) => {
   );
 
   if (response.data.status === 'COMPLETED') {
-    await Order.findByIdAndUpdate(orderId, {
+    const updatedOrder = await Order.findByIdAndUpdate(orderId, {
       paymentStatus: 'PAID',
       paymentMethod: 'PAYPAL',
       paymentId: paypalOrderId
-    });
+    }, { new: true });
+
+    if (updatedOrder && updatedOrder.hasDigitalItems) {
+      await creditOrderWallets(updatedOrder, { digitalOnly: true });
+    }
 
     res.json({ success: true, message: 'Paiement PayPal confirmé' });
   } else {
@@ -305,10 +321,14 @@ const cinetPayNotify = asyncHandler(async (req, res) => {
   if (status === 'ACCEPTED') {
     const parsedMetadata = JSON.parse(metadata);
     
-    await Order.findByIdAndUpdate(parsedMetadata.orderId, {
+    const updatedOrder = await Order.findByIdAndUpdate(parsedMetadata.orderId, {
       paymentStatus: 'PAID',
       paymentMethod: 'CINETPAY'
-    });
+    }, { new: true });
+
+    if (updatedOrder && updatedOrder.hasDigitalItems) {
+      await creditOrderWallets(updatedOrder, { digitalOnly: true });
+    }
   }
 
   res.json({ success: true });
@@ -346,9 +366,108 @@ const checkCinetPayStatus = asyncHandler(async (req, res) => {
 // https://api.ikeepay.com
 // ============================================
 
+const IKEEPAY_BASE_URL = 'https://api.ikeepay.com';
+
+const findOrderByIkeepayRef = async (externalRef, providerRef) => {
+  const conditions = [];
+  if (externalRef) conditions.push({ paymentReference: externalRef });
+  if (providerRef) conditions.push({ providerReference: providerRef });
+  if (externalRef) conditions.push({ providerReference: externalRef });
+
+  let order = conditions.length > 0 ? await Order.findOne({ $or: conditions }) : null;
+
+  if (!order && externalRef && externalRef.includes('_')) {
+    const parts = externalRef.split('_');
+    const suffix = parts[parts.length - 1];
+    if (suffix && suffix.length === 6 && /^[0-9a-fA-F]{6}$/.test(suffix)) {
+      order = await Order.findOne({ _id: { $regex: suffix + '$' } });
+    }
+  }
+  return order;
+};
+
+const applyIkeepayOrderStatus = async (order, txStatus, providerReference, io) => {
+  if (!order) return;
+  const normalized = (txStatus || '').toLowerCase();
+
+  if ((normalized === 'completed' || normalized === 'success') && order.paymentStatus !== 'PAID') {
+    order.paymentStatus = 'PAID';
+    if (order.status === 'PENDING') {
+      order.status = 'CONFIRMED';
+    }
+    order.paymentMethod = 'ikeepay';
+    if (providerReference) {
+      order.providerReference = providerReference;
+    }
+    await order.save();
+
+    // Créditer immédiatement le portefeuille vendeur pour les ventes digitales payées
+    if (order.hasDigitalItems) {
+      try {
+        await creditOrderWallets(order, { digitalOnly: true });
+      } catch (wErr) {
+        console.error('Erreur crédit digital iKeepay:', wErr);
+      }
+    }
+
+    if (io) {
+      const orderData = { ...order.toObject(), id: order._id };
+      if (order.user) io.to(`user_${order.user}`).emit('orderUpdated', orderData);
+      io.to('admin').emit('orderUpdated', orderData);
+    }
+
+    if (order.user) {
+      await createNotification(
+        'ORDER',
+        'Paiement Mobile Money confirmé !',
+        `Votre paiement pour la commande #${order.orderNumber || order._id.toString().slice(-8).toUpperCase()} a été validé.`,
+        order._id,
+        order.user
+      );
+    }
+  } else if (normalized === 'failed' && order.paymentStatus !== 'PAID') {
+    order.paymentStatus = 'FAILED';
+    if (providerReference) {
+      order.providerReference = providerReference;
+    }
+    await order.save();
+
+    if (io) {
+      const orderData = { ...order.toObject(), id: order._id };
+      if (order.user) io.to(`user_${order.user}`).emit('orderUpdated', orderData);
+      io.to('admin').emit('orderUpdated', orderData);
+    }
+  }
+};
+
+const applyIkeepayPayoutStatus = async (externalRef, providerRef, txStatus) => {
+  const conditions = [];
+  if (externalRef) conditions.push({ externalReference: externalRef });
+  if (providerRef) conditions.push({ providerReference: providerRef });
+  if (conditions.length === 0) return null;
+
+  const withdrawal = await Withdrawal.findOne({ $or: conditions });
+  if (!withdrawal) return null;
+
+  const normalized = (txStatus || '').toLowerCase();
+  if (normalized === 'completed' || normalized === 'success') {
+    withdrawal.status = 'COMPLETED';
+    withdrawal.processedAt = withdrawal.processedAt || new Date();
+  } else if (normalized === 'failed') {
+    withdrawal.status = 'FAILED';
+  } else if (normalized === 'pending') {
+    withdrawal.status = 'PROCESSING';
+  }
+  if (providerRef) {
+    withdrawal.providerReference = providerRef;
+  }
+  await withdrawal.save();
+  return withdrawal;
+};
+
 // @desc    Initiate iKeepay payin (encaissement)
 // @route   POST /api/payments/ikeepay/payin
-// @access  Private
+// @access  Public / Private (optionalProtect)
 const initiateIkeepayPayment = asyncHandler(async (req, res) => {
   const {
     orderId,
@@ -383,6 +502,17 @@ const initiateIkeepayPayment = asyncHandler(async (req, res) => {
   const cleanCountry = (country || 'CI').toUpperCase().trim();
   const payCurrency = (currency || settings.currency || 'XOF').toUpperCase().trim();
   const payAmount = Number(amount || order.totalAmount);
+
+  if (!Number.isFinite(payAmount) || payAmount <= 0) {
+    res.status(400);
+    throw new Error('Montant de paiement invalide');
+  }
+
+  // Règle documentation iKeepay : montant multiple de 100 pour le Burkina Faso uniquement
+  if (cleanCountry === 'BF' && payAmount % 100 !== 0) {
+    res.status(400);
+    throw new Error('Pour le Burkina Faso (BF), le montant doit être un multiple de 100.');
+  }
   
   // Référence unique de transaction
   const externalReference = `REF_${Date.now()}_${order._id.toString().slice(-6)}`;
@@ -394,7 +524,7 @@ const initiateIkeepayPayment = asyncHandler(async (req, res) => {
     phoneNumber: cleanPhone,
     operator: cleanOperator,
     external_reference: externalReference,
-    customer_email: req.user?.email || order.user?.email || 'customer@marketivo.com'
+    customer_email: req.user?.email || order.user?.email || order.guestCheckout?.email || 'customer@marketivo.com'
   };
 
   if (otp && String(otp).trim()) {
@@ -402,7 +532,7 @@ const initiateIkeepayPayment = asyncHandler(async (req, res) => {
   }
 
   try {
-    const response = await axios.post('https://api.ikeepay.com/h2h-payin', payload, {
+    const response = await axios.post(`${IKEEPAY_BASE_URL}/h2h-payin`, payload, {
       headers: {
         'x-api-key': settings.ikeepaySecretKey,
         'Content-Type': 'application/json'
@@ -411,19 +541,22 @@ const initiateIkeepayPayment = asyncHandler(async (req, res) => {
     });
 
     const responseData = response.data;
+    const providerRef = responseData?.data?.provider_reference || responseData?.provider_reference || null;
+    const paymentLink = responseData?.payment_link || responseData?.data?.payment_link || null;
 
     // Enregistrer la référence dans la commande
     order.paymentMethod = 'ikeepay';
     order.paymentReference = externalReference;
-    if (responseData?.data?.provider_reference) {
-      order.providerReference = responseData.data.provider_reference;
+    if (providerRef) {
+      order.providerReference = providerRef;
     }
     await order.save();
 
     res.json({
       success: true,
       external_reference: externalReference,
-      payment_link: responseData?.payment_link || responseData?.data?.payment_link || null,
+      provider_reference: providerRef,
+      payment_link: paymentLink,
       message: responseData?.message || 'Demande de paiement envoyée avec succès',
       data: responseData
     });
@@ -437,18 +570,18 @@ const initiateIkeepayPayment = asyncHandler(async (req, res) => {
 
 // @desc    Verify iKeepay transaction
 // @route   GET /api/payments/ikeepay/verify/:reference
-// @access  Private
+// @access  Public / Private (optionalProtect)
 const verifyIkeepayPayment = asyncHandler(async (req, res) => {
   const { reference } = req.params;
 
   const settings = await Settings.findById('main');
   if (!settings?.enableIkeepay || !settings?.ikeepaySecretKey) {
     res.status(400);
-    throw new Error('iKeepay n\'est pas configuré');
+    throw new Error('iKeepay n\'est pas activé ou configuré');
   }
 
   try {
-    const response = await axios.get(`https://api.ikeepay.com/h2h-verify/${encodeURIComponent(reference)}`, {
+    const response = await axios.get(`${IKEEPAY_BASE_URL}/h2h-verify/${encodeURIComponent(reference)}`, {
       headers: {
         'x-api-key': settings.ikeepaySecretKey
       },
@@ -458,41 +591,22 @@ const verifyIkeepayPayment = asyncHandler(async (req, res) => {
     const result = response.data;
     const txData = result?.data || result;
     const txStatus = (txData?.status || '').toLowerCase();
+    const txType = (txData?.type || 'payin').toLowerCase();
+    const providerRef = txData?.provider_reference || null;
+    const externalRef = txData?.external_reference || reference;
 
-    // Retrouver la commande correspondante
-    let order = await Order.findOne({
-      $or: [
-        { paymentReference: reference },
-        { providerReference: reference }
-      ]
-    });
-
-    if (!order && reference.includes('_')) {
-      const parts = reference.split('_');
-      const suffix = parts[parts.length - 1];
-      if (suffix.length === 6) {
-        order = await Order.findOne({ _id: { $regex: suffix + '$' } });
-      }
-    }
-
-    if (order) {
-      if ((txStatus === 'completed' || txStatus === 'success') && order.paymentStatus !== 'PAID') {
-        order.paymentStatus = 'PAID';
-        order.status = 'CONFIRMED';
-        order.paymentMethod = 'ikeepay';
-        if (txData?.provider_reference) {
-          order.providerReference = txData.provider_reference;
-        }
-        await order.save();
-      } else if (txStatus === 'failed') {
-        order.paymentStatus = 'FAILED';
-        await order.save();
-      }
+    let order = null;
+    if (txType === 'payout') {
+      await applyIkeepayPayoutStatus(externalRef, providerRef, txStatus);
+    } else {
+      order = await findOrderByIkeepayRef(externalRef, providerRef || reference);
+      await applyIkeepayOrderStatus(order, txStatus, providerRef, req.app.get('io'));
     }
 
     res.json({
       success: true,
       status: txStatus,
+      type: txType,
       data: txData,
       isPaid: txStatus === 'completed' || txStatus === 'success',
       orderId: order?._id
@@ -505,12 +619,48 @@ const verifyIkeepayPayment = asyncHandler(async (req, res) => {
   }
 });
 
-// @desc    Webhook for iKeepay async notifications
+// @desc    Webhook for iKeepay async notifications (avec vérification HMAC SHA-256 X-Ikeepay-Signature)
 // @route   POST /api/payments/ikeepay/webhook
 // @access  Public
 const ikeepayWebhook = asyncHandler(async (req, res) => {
-  console.log('🔔 Webhook iKeepay reçu:', JSON.stringify(req.body));
-  const { event, data } = req.body || {};
+  const settings = await Settings.findById('main');
+  if (!settings?.ikeepaySecretKey) {
+    return res.status(401).send('Passerelle iKeepay non configurée');
+  }
+
+  const signature = req.headers['x-ikeepay-signature'];
+  const rawBody = Buffer.isBuffer(req.body) ? req.body : req.rawBody;
+
+  if (!signature || !rawBody) {
+    console.warn('⚠️ Webhook iKeepay rejeté : en-tête X-Ikeepay-Signature ou corps brut manquant');
+    return res.status(401).send('Signature invalide');
+  }
+
+  // Calculer le HMAC SHA-256 avec la clé secrète iKeepay
+  const expectedSignature = crypto
+    .createHmac('sha256', settings.ikeepaySecretKey)
+    .update(rawBody)
+    .digest('hex');
+
+  const sigBuffer = Buffer.from(String(signature).trim(), 'utf8');
+  const expectedBuffer = Buffer.from(expectedSignature, 'utf8');
+
+  if (sigBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(sigBuffer, expectedBuffer)) {
+    console.warn('⚠️ Webhook iKeepay rejeté : signature HMAC SHA-256 invalide');
+    return res.status(401).send('Signature invalide');
+  }
+
+  let eventData;
+  try {
+    eventData = Buffer.isBuffer(req.body)
+      ? JSON.parse(rawBody.toString('utf8'))
+      : (req.body || {});
+  } catch (parseErr) {
+    return res.status(400).send('Payload JSON invalide');
+  }
+
+  console.log('🔔 Webhook iKeepay vérifié (HMAC OK):', JSON.stringify(eventData));
+  const { event, data } = eventData || {};
 
   if (!data) {
     return res.status(200).json({ received: true, ignored: true });
@@ -523,36 +673,20 @@ const ikeepayWebhook = asyncHandler(async (req, res) => {
     status
   } = data;
 
+  const normalizedType = (type || 'payin').toLowerCase();
   const normalizedStatus = (status || '').toLowerCase();
 
-  if (type === 'payin' && (normalizedStatus === 'completed' || normalizedStatus === 'success')) {
-    let order = await Order.findOne({
-      $or: [
-        { paymentReference: external_reference },
-        { providerReference: provider_reference }
-      ]
-    });
-
-    if (!order && external_reference && external_reference.includes('_')) {
-      const parts = external_reference.split('_');
-      const suffix = parts[parts.length - 1];
-      if (suffix.length === 6) {
-        order = await Order.findOne({ _id: { $regex: suffix + '$' } });
-      }
-    }
-
+  if (normalizedType === 'payin') {
+    const order = await findOrderByIkeepayRef(external_reference, provider_reference);
     if (order) {
-      order.paymentStatus = 'PAID';
-      order.status = 'CONFIRMED';
-      order.paymentMethod = 'ikeepay';
-      if (provider_reference) {
-        order.providerReference = provider_reference;
-      }
-      await order.save();
-      console.log(`✅ Commande ${order._id} marquée comme PAYÉE via Webhook iKeepay`);
+      await applyIkeepayOrderStatus(order, normalizedStatus, provider_reference, req.app.get('io'));
+      console.log(`✅ Commande ${order._id} mise à jour (${normalizedStatus}) via Webhook iKeepay (${event})`);
     } else {
       console.warn(`⚠️ Commande non trouvée pour la référence ${external_reference}`);
     }
+  } else if (normalizedType === 'payout') {
+    await applyIkeepayPayoutStatus(external_reference, provider_reference, normalizedStatus);
+    console.log(`✅ Payout ${external_reference} mis à jour (${normalizedStatus}) via Webhook iKeepay`);
   }
 
   res.status(200).json({ received: true, status: 'ok' });
@@ -560,38 +694,68 @@ const ikeepayWebhook = asyncHandler(async (req, res) => {
 
 // @desc    Initiate iKeepay payout (retrait)
 // @route   POST /api/payments/ikeepay/payout
-// @access  Private
+// @access  Private (Admin, Verified Vendor, Forwarder)
 const initiateIkeepayPayout = asyncHandler(async (req, res) => {
   const { amount, currency, country, phoneNumber, operator, reference } = req.body;
 
+  const role = req.user?.role;
+  const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
+  let vendorDoc = null;
+
+  if (!isAdmin && role !== 'VENDOR' && role !== 'FORWARDER') {
+    res.status(403);
+    throw new Error('Non autorisé à initier un retrait');
+  }
+
   // Si c'est un vendeur qui demande un retrait, vérification KYC obligatoire
-  if (req.user?.role === 'VENDOR') {
-    const vendor = await Vendor.findOne({ user: req.user._id });
-    if (vendor && (vendor.kycStatus !== 'VERIFIED' || vendor.payoutsBlocked)) {
+  if (role === 'VENDOR') {
+    vendorDoc = await Vendor.findOne({ user: req.user._id });
+    if (!vendorDoc || vendorDoc.kycStatus !== 'VERIFIED' || vendorDoc.payoutsBlocked) {
       res.status(403);
       throw new Error('Retraits bloqués : Votre identité (KYC) doit être vérifiée et approuvée par l\'administrateur avant de pouvoir retirer des fonds.');
     }
   }
 
+  if (!amount || !phoneNumber || !operator) {
+    res.status(400);
+    throw new Error('Champs requis manquants (amount, phoneNumber, operator)');
+  }
+
   const settings = await Settings.findById('main');
   if (!settings?.enableIkeepay || !settings?.ikeepaySecretKey) {
     res.status(400);
-    throw new Error('iKeepay n\'est pas configuré');
+    throw new Error('iKeepay n\'est pas activé ou configuré');
   }
 
+  const cleanCountry = (country || 'CI').toUpperCase().trim();
+  const payoutAmount = Number(amount);
+
+  if (!Number.isFinite(payoutAmount) || payoutAmount <= 0) {
+    res.status(400);
+    throw new Error('Montant de retrait invalide');
+  }
+
+  if (cleanCountry === 'BF' && payoutAmount % 100 !== 0) {
+    res.status(400);
+    throw new Error('Pour le Burkina Faso (BF), le montant doit être un multiple de 100.');
+  }
+
+  const cleanOperator = String(operator).toUpperCase().trim();
+  const cleanCurrency = (currency || settings.currency || 'XOF').toUpperCase().trim();
+  const cleanPhone = String(phoneNumber).replace(/[^0-9]/g, '');
   const externalReference = reference || `PAYOUT_${Date.now()}`;
 
   const payload = {
-    amount: Number(amount),
-    currency: (currency || settings.currency || 'XOF').toUpperCase(),
-    country: (country || 'CI').toUpperCase(),
-    phoneNumber: String(phoneNumber).replace(/[^0-9]/g, ''),
-    operator: String(operator).toUpperCase(),
+    amount: payoutAmount,
+    currency: cleanCurrency,
+    country: cleanCountry,
+    phoneNumber: cleanPhone,
+    operator: cleanOperator,
     external_reference: externalReference
   };
 
   try {
-    const response = await axios.post('https://api.ikeepay.com/h2h-payout', payload, {
+    const response = await axios.post(`${IKEEPAY_BASE_URL}/h2h-payout`, payload, {
       headers: {
         'x-api-key': settings.ikeepaySecretKey,
         'Content-Type': 'application/json'
@@ -599,15 +763,35 @@ const initiateIkeepayPayout = asyncHandler(async (req, res) => {
       timeout: 30000
     });
 
+    const respData = response.data;
+    const providerRef = respData?.data?.provider_reference || respData?.provider_reference || '';
+    const txStatus = (respData?.data?.status || respData?.status || 'pending').toLowerCase();
+
+    if (vendorDoc) {
+      await Withdrawal.create({
+        vendor: vendorDoc._id,
+        amount: payoutAmount,
+        currency: cleanCurrency,
+        operator: cleanOperator,
+        phoneNumber: cleanPhone,
+        status: txStatus === 'completed' || txStatus === 'success' ? 'COMPLETED' : 'PROCESSING',
+        externalReference,
+        providerReference: providerRef,
+        processedBy: req.user._id,
+        processedAt: txStatus === 'completed' || txStatus === 'success' ? new Date() : undefined
+      });
+    }
+
     res.json({
       success: true,
       external_reference: externalReference,
-      data: response.data
+      provider_reference: providerRef || null,
+      data: respData
     });
   } catch (error) {
     console.error('Erreur iKeepay Payout:', error.response?.data || error.message);
     res.status(error.response?.status || 500);
-    throw new Error(error.response?.data?.message || error.message || 'Échec du retrait iKeepay');
+    throw new Error(error.response?.data?.message || error.response?.data?.error || error.message || 'Échec du retrait iKeepay');
   }
 });
 

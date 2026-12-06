@@ -36,6 +36,37 @@ const MyOrders = () => {
   const [invoiceData, setInvoiceData] = useState(null);
   const [downloadingItem, setDownloadingItem] = useState(null);
 
+  // Litiges (Cahier des charges 4.8)
+  const [disputeModalOrder, setDisputeModalOrder] = useState(null);
+  const [disputeForm, setDisputeForm] = useState({ reason: 'ITEM_NOT_RECEIVED', description: '' });
+  const [disputeLoading, setDisputeLoading] = useState(false);
+
+  const handleOpenDispute = async (e) => {
+    e.preventDefault();
+    if (!disputeModalOrder) return;
+    if (!disputeForm.description.trim()) {
+      toast.error('Veuillez décrire votre problème');
+      return;
+    }
+    try {
+      setDisputeLoading(true);
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      await axios.post(`${API_URL}/api/disputes`, {
+        orderId: disputeModalOrder.id || disputeModalOrder._id,
+        reason: disputeForm.reason,
+        description: disputeForm.description
+      }, config);
+      toast.success('Litige ouvert avec succès. Notre équipe va traiter votre demande.');
+      setDisputeModalOrder(null);
+      setDisputeForm({ reason: 'ITEM_NOT_RECEIVED', description: '' });
+      fetchOrders();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur lors de l\'ouverture du litige');
+    } finally {
+      setDisputeLoading(false);
+    }
+  };
+
   const handleConfirmDelivery = async (orderId, deliveryCode) => {
     try {
       setConfirmingOrder(orderId);
@@ -529,7 +560,7 @@ const MyOrders = () => {
                           </div>
                         </div>
 
-                        {/* Dossier de transit international */}
+                        {/* Dossier de transit international & Litige */}
                         <div className="mt-3 flex flex-wrap gap-2">
                           <Link
                             to="/my-shipments"
@@ -537,6 +568,13 @@ const MyOrders = () => {
                           >
                             <Plane size={13} /> Suivre les dossiers de transit international (Chine ➔ Cameroun)
                           </Link>
+                          <button
+                            type="button"
+                            onClick={() => setDisputeModalOrder(order)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg text-xs font-semibold border border-red-200 transition"
+                          >
+                            <AlertCircle size={13} /> Ouvrir un litige / Remboursement
+                          </button>
                         </div>
 
                         {/* Avis si commande livrée */}
@@ -832,6 +870,70 @@ const MyOrders = () => {
                 Fermer
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Litige */}
+      {disputeModalOrder && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-bold text-gray-900 flex items-center gap-2">
+                <AlertCircle size={18} className="text-red-500" />
+                Ouvrir un litige
+              </h3>
+              <button type="button" onClick={() => setDisputeModalOrder(null)} className="text-gray-400 hover:text-gray-600">
+                <X size={20} />
+              </button>
+            </div>
+            <p className="text-xs text-gray-500 mb-4">
+              Commande #{disputeModalOrder.orderNumber || (disputeModalOrder.id || disputeModalOrder._id)?.slice(-8)} — {formatPrice(disputeModalOrder.totalAmount)}
+            </p>
+            <form onSubmit={handleOpenDispute} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Motif du litige</label>
+                <select
+                  value={disputeForm.reason}
+                  onChange={(e) => setDisputeForm({ ...disputeForm, reason: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                >
+                  <option value="ITEM_NOT_RECEIVED">Article non reçu</option>
+                  <option value="ITEM_DEFECTIVE">Produit défectueux ou endommagé</option>
+                  <option value="NOT_AS_DESCRIBED">Non conforme à la description</option>
+                  <option value="DIGITAL_ACCESS_ISSUE">Problème d'accès produit digital</option>
+                  <option value="WRONG_ITEM">Mauvais article reçu</option>
+                  <option value="SELLER_UNRESPONSIVE">Vendeur injoignable</option>
+                  <option value="OTHER">Autre motif</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Description détaillée</label>
+                <textarea
+                  rows={4}
+                  required
+                  value={disputeForm.description}
+                  onChange={(e) => setDisputeForm({ ...disputeForm, description: e.target.value })}
+                  placeholder="Expliquez le problème rencontré afin que l'administrateur puisse trancher..."
+                  className="w-full px-3 py-2 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+              </div>
+              <div className="flex gap-2 justify-end pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDisputeModalOrder(null)}
+                  className="px-4 py-2 border rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-50"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={disputeLoading}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
+                >
+                  {disputeLoading ? 'Envoi...' : 'Soumettre le litige'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

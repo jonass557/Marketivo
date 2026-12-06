@@ -2,6 +2,9 @@ const asyncHandler = require('express-async-handler');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const User = require('../models/User');
+const Vendor = require('../models/Vendor');
+const Dispute = require('../models/Dispute');
+const { ensureAdminWallet } = require('../services/walletService');
 
 // @desc    Get dashboard stats
 // @route   GET /api/stats
@@ -29,26 +32,61 @@ const getDashboardStats = asyncHandler(async (req, res) => {
       startDate = new Date(now.getFullYear(), now.getMonth(), 1);
   }
 
-  const orders = await Order.find({ createdAt: { $gte: startDate } });
+  const [
+    orders,
+    productsCount,
+    pendingProductsCount,
+    digitalProductsCount,
+    usersCount,
+    bannedUsersCount,
+    vendorsCount,
+    pendingVendorsCount,
+    pendingKycCount,
+    openDisputesCount,
+    adminWallet
+  ] = await Promise.all([
+    Order.find({ createdAt: { $gte: startDate } }).lean(),
+    Product.countDocuments(),
+    Product.countDocuments({ moderationStatus: 'PENDING' }),
+    Product.countDocuments({ productType: 'DIGITAL' }),
+    User.countDocuments({ role: 'USER' }),
+    User.countDocuments({ isBanned: true }),
+    Vendor.countDocuments(),
+    Vendor.countDocuments({ status: 'PENDING' }),
+    Vendor.countDocuments({ kycStatus: { $in: ['SUBMITTED', 'PENDING'] } }),
+    Dispute.countDocuments({ status: { $in: ['OPEN', 'UNDER_REVIEW'] } }),
+    ensureAdminWallet()
+  ]);
 
-  const totalRevenue = orders
-    .filter(o => o.status === 'DELIVERED')
-    .reduce((sum, o) => sum + o.totalAmount, 0);
+  const paidOrDeliveredOrders = orders.filter(
+    o => o.status === 'DELIVERED' || o.paymentStatus === 'PAID'
+  );
+  const totalRevenue = paidOrDeliveredOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
+  const totalCommissions = paidOrDeliveredOrders.reduce((sum, o) => sum + (o.totalCommission || 0), 0);
 
   const ordersCount = orders.length;
   const pendingOrders = orders.filter(o => o.status === 'PENDING').length;
   const deliveredOrders = orders.filter(o => o.status === 'DELIVERED').length;
 
-  const productsCount = await Product.countDocuments();
-  const usersCount = await User.countDocuments({ role: 'USER' });
-
   res.json({
     totalRevenue,
+    totalCommissions,
     ordersCount,
     pendingOrders,
     deliveredOrders,
     productsCount,
+    pendingProductsCount,
+    digitalProductsCount,
     usersCount,
+    bannedUsersCount,
+    vendorsCount,
+    pendingVendorsCount,
+    pendingKycCount,
+    openDisputesCount,
+    adminWalletBalance: adminWallet?.balance || 0,
+    subscriptionsRevenue: adminWallet?.subscriptionsRevenue || 0,
+    withdrawalFeesRevenue: adminWallet?.withdrawalFeesRevenue || 0,
+    commissionsRevenue: adminWallet?.commissionsRevenue || 0,
     period
   });
 });

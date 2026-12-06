@@ -49,7 +49,7 @@ const VendorDashboard = () => {
   const statCards = [
     { label: 'Total Produits', value: stats?.totalProducts || 0, icon: Package, color: 'blue', link: '/vendor/dashboard/products' },
     { label: 'Commandes', value: stats?.totalOrders || 0, icon: ShoppingCart, color: 'green', link: '/vendor/dashboard/orders' },
-    { label: 'Revenus nets', value: formatPrice(stats?.netRevenue), icon: DollarSign, color: 'orange', link: null },
+    { label: 'Portefeuille & Retraits', value: formatPrice(vendorData?.wallet?.balance ?? stats?.netRevenue ?? 0), icon: DollarSign, color: 'orange', link: '/vendor/dashboard/wallet' },
     { label: 'Note moyenne', value: (stats?.rating || 0).toFixed(1), icon: Star, color: 'yellow', link: null },
   ];
 

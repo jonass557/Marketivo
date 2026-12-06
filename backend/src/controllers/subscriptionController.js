@@ -3,6 +3,7 @@ const SubscriptionPlan = require('../models/SubscriptionPlan');
 const UserSubscription = require('../models/UserSubscription');
 const Vendor = require('../models/Vendor');
 const Product = require('../models/Product');
+const { creditAdminWallet } = require('../services/walletService');
 
 // ===== PUBLIC ENDPOINTS =====
 
@@ -123,6 +124,16 @@ const subscribeToPlan = asyncHandler(async (req, res) => {
     { vendor: vendor._id },
     { visibilityScore: plan.visibilityLevel * 25 }
   );
+
+  // Créditer le portefeuille administrateur avec le montant de la souscription vendeur
+  if (price > 0) {
+    await creditAdminWallet({
+      type: 'SUBSCRIPTION_REVENUE',
+      amount: price,
+      reference: paymentReference || subscription._id.toString(),
+      description: `Abonnement vendeur "${plan.name}" (${duration === 'quarterly' ? 'Trimestriel' : 'Mensuel'}) - ${vendor.shopName}`
+    });
+  }
 
   const populated = await UserSubscription.findById(subscription._id).populate('plan');
 

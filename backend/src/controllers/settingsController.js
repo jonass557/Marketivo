@@ -74,10 +74,24 @@ const updateSettings = asyncHandler(async (req, res) => {
     primaryColor,
     secondaryColor,
     accentColor,
+    // Livraison & Zones
     enableShipping,
     freeShippingThreshold,
     defaultShippingFee,
     estimatedDelivery,
+    deliveryZones,
+    // Modération & Séquestre & Frais
+    productModeration,
+    prohibitedProducts,
+    escrowHoldDays,
+    serviceFeeFixed,
+    serviceFeePercentage,
+    // Extension internationale & Transitaires
+    internationalEnabled,
+    allowedOriginCountries,
+    restrictedCountries,
+    forwarderCommissionPercentage,
+    forwardersEnabled,
     enableMobileMoney,
     enableOrangeMoney,
     enableCashOnDelivery,
@@ -138,6 +152,21 @@ const updateSettings = asyncHandler(async (req, res) => {
     freeShippingThreshold: freeShippingThreshold ?? settings.freeShippingThreshold,
     defaultShippingFee: defaultShippingFee ?? settings.defaultShippingFee,
     estimatedDelivery: estimatedDelivery ?? settings.estimatedDelivery,
+    deliveryZones: Array.isArray(deliveryZones) ? deliveryZones : settings.deliveryZones,
+    productModeration: productModeration !== undefined ? productModeration : settings.productModeration,
+    prohibitedProducts: Array.isArray(prohibitedProducts)
+      ? prohibitedProducts
+      : (typeof prohibitedProducts === 'string'
+        ? prohibitedProducts.split('\n').map(s => s.trim()).filter(Boolean)
+        : settings.prohibitedProducts),
+    escrowHoldDays: escrowHoldDays !== undefined ? Number(escrowHoldDays) : settings.escrowHoldDays,
+    serviceFeeFixed: serviceFeeFixed !== undefined ? Number(serviceFeeFixed) : settings.serviceFeeFixed,
+    serviceFeePercentage: serviceFeePercentage !== undefined ? Number(serviceFeePercentage) : settings.serviceFeePercentage,
+    internationalEnabled: internationalEnabled !== undefined ? internationalEnabled : settings.internationalEnabled,
+    allowedOriginCountries: Array.isArray(allowedOriginCountries) ? allowedOriginCountries : settings.allowedOriginCountries,
+    restrictedCountries: Array.isArray(restrictedCountries) ? restrictedCountries : settings.restrictedCountries,
+    forwarderCommissionPercentage: forwarderCommissionPercentage !== undefined ? Number(forwarderCommissionPercentage) : settings.forwarderCommissionPercentage,
+    forwardersEnabled: forwardersEnabled !== undefined ? forwardersEnabled : settings.forwardersEnabled,
     enableMobileMoney: enableMobileMoney ?? settings.enableMobileMoney,
     enableOrangeMoney: enableOrangeMoney ?? settings.enableOrangeMoney,
     enableCashOnDelivery: enableCashOnDelivery ?? settings.enableCashOnDelivery,

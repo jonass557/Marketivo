@@ -8,6 +8,7 @@ const Settings = require('../models/Settings');
 const UserSubscription = require('../models/UserSubscription');
 const { sendOrderNotifications, generateWhatsAppLink } = require('../services/notificationService');
 const { createNotification } = require('./notificationController');
+const { addPendingEscrowToVendors, creditOrderWallets } = require('../services/walletService');
 
 // Configuration admin
 const ADMIN_CONFIG = {
@@ -248,6 +249,13 @@ const createOrder = asyncHandler(async (req, res) => {
     isDigitalOnly
   });
 
+  // Ajouter le séquestre physique au portefeuille en attente des vendeurs
+  try {
+    await addPendingEscrowToVendors(order);
+  } catch (walletErr) {
+    console.error('Erreur ajout séquestre vendeur:', walletErr);
+  }
+
   // Populate pour la réponse
   const populatedOrder = await Order.findById(order._id)
     .populate('user', 'fullName email phone')
@@ -354,6 +362,7 @@ const confirmDelivery = asyncHandler(async (req, res) => {
   // Mettre à jour le statut global et libérer le séquestre
   order.status = 'DELIVERED';
   order.escrowStatus = 'RELEASED';
+  order.paymentStatus = 'PAID';
 
   // Mettre à jour les sous-commandes
   order.subOrders.forEach(sub => {
@@ -362,6 +371,13 @@ const confirmDelivery = asyncHandler(async (req, res) => {
   });
 
   await order.save();
+
+  // Créditer les portefeuilles vendeurs (physiques + digitaux restants) et commissions admin
+  try {
+    await creditOrderWallets(order, { digitalOnly: false });
+  } catch (walletErr) {
+    console.error('Erreur crédit portefeuille à la livraison:', walletErr);
+  }
 
   // Notification WebSocket
   const io = req.app.get('io');
@@ -578,6 +594,7 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   const updateFields = { status };
   if (status === 'DELIVERED') {
     updateFields.escrowStatus = 'RELEASED';
+    updateFields.paymentStatus = 'PAID';
   } else if (status === 'CANCELLED' || status === 'RETURNED') {
     updateFields.escrowStatus = 'REFUNDED';
   }
@@ -593,6 +610,14 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   if (!order) {
     res.status(404);
     throw new Error('Commande non trouvée');
+  }
+
+  if (status === 'DELIVERED') {
+    try {
+      await creditOrderWallets(order, { digitalOnly: false });
+    } catch (walletErr) {
+      console.error('Erreur crédit portefeuille updateOrderStatus:', walletErr);
+    }
   }
 
   const orderData = { ...order.toObject(), id: order._id };
@@ -690,6 +715,109 @@ const getMyDigitalDownloads = asyncHandler(async (req, res) => {
   res.json(downloads);
 });
 
+// @desc    Get physical/hybrid orders for Delivery Agent dashboard
+// @route   GET /api/orders/delivery/list
+// @access  Private/DeliveryAgent
+const getDeliveryOrders = asyncHandler(async (req, res) => {
+  const { status, search } = req.query;
+  const query = { isDigitalOnly: { $ne: true } };
+
+  if (status && status !== 'ALL') {
+    query.status = status;
+  } else {
+    query.status = { $in: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'] };
+  }
+
+  if (search) {
+    query.$or = [
+      { orderNumber: { $regex: search, $options: 'i' } },
+      { city: { $regex: search, $options: 'i' } },
+      { shippingAddress: { $regex: search, $options: 'i' } },
+      { phone: { $regex: search, $options: 'i' } }
+    ];
+  }
+
+  const orders = await Order.find(query)
+    .populate('user', 'fullName email phone')
+    .populate('subOrders.vendor', 'shopName phone city')
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .lean();
+
+  // Masquer deliveryCode pour le livreur : le client doit lui communiquer le code à la remise
+  const sanitized = orders.map((o) => {
+    const { deliveryCode, ...rest } = o;
+    const sanitizedSubs = (o.subOrders || []).map(({ deliveryCode: _dc, ...subRest }) => subRest);
+    return {
+      ...rest,
+      subOrders: sanitizedSubs,
+      id: o._id,
+      requiresDeliveryCode: Boolean(deliveryCode)
+    };
+  });
+
+  res.json(sanitized);
+});
+
+// @desc    Update delivery status by Delivery Agent
+// @route   PUT /api/orders/:id/delivery-status
+// @access  Private/DeliveryAgent
+const updateDeliveryOrderStatus = asyncHandler(async (req, res) => {
+  const { status, deliveryCode } = req.body;
+  const allowed = ['SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+
+  if (!allowed.includes(status)) {
+    res.status(400);
+    throw new Error('Statut de livraison invalide. Autorisés: SHIPPED, OUT_FOR_DELIVERY, DELIVERED');
+  }
+
+  const order = await Order.findById(req.params.id);
+  if (!order) {
+    res.status(404);
+    throw new Error('Commande introuvable');
+  }
+
+  if (status === 'DELIVERED') {
+    const cleanCode = (deliveryCode || '').trim();
+    if (order.deliveryCode && order.deliveryCode !== cleanCode) {
+      res.status(400);
+      throw new Error('Code de livraison à 6 chiffres incorrect. Veuillez le demander au client.');
+    }
+    order.status = 'DELIVERED';
+    order.escrowStatus = 'RELEASED';
+    order.paymentStatus = 'PAID';
+    (order.subOrders || []).forEach((sub) => {
+      sub.status = 'DELIVERED';
+      sub.escrowStatus = 'RELEASED';
+    });
+    await order.save();
+    try {
+      await creditOrderWallets(order, { digitalOnly: false });
+    } catch (walletErr) {
+      console.error('Erreur crédit portefeuille livraison livreur:', walletErr);
+    }
+  } else {
+    order.status = status;
+    (order.subOrders || []).forEach((sub) => {
+      if (sub.status !== 'DELIVERED') {
+        sub.status = status;
+      }
+    });
+    await order.save();
+  }
+
+  const io = req.app.get('io');
+  if (io) {
+    const payload = { orderId: order._id, orderNumber: order.orderNumber, status: order.status };
+    if (order.user) io.to(`user_${order.user}`).emit('orderUpdated', payload);
+    io.to('admin').emit('orderUpdated', payload);
+  }
+
+  const responseObj = order.toObject();
+  delete responseObj.deliveryCode;
+  res.json({ message: `Statut mis à jour : ${status}`, order: responseObj });
+});
+
 module.exports = {
   createOrder,
   confirmDelivery,
@@ -700,5 +828,7 @@ module.exports = {
   getOrderById,
   getAllOrders,
   updateOrderStatus,
-  deleteOrder
+  deleteOrder,
+  getDeliveryOrders,
+  updateDeliveryOrderStatus
 };

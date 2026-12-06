@@ -45,6 +45,11 @@ import VendorOrders from './pages/vendor/VendorOrders';
 import VendorSubscription from './pages/vendor/VendorSubscription';
 import VendorSettings from './pages/vendor/VendorSettings';
 import VendorProductForm from './pages/vendor/VendorProductForm';
+import VendorWallet from './pages/vendor/VendorWallet';
+
+// Delivery Agent Dashboard
+import DeliveryDashboard from './pages/delivery/DeliveryDashboard';
+import StaticPageView from './pages/StaticPageView';
 
 // Admin Pages
 import AdminLayout from './pages/admin/AdminLayout';
@@ -63,6 +68,9 @@ import Vendors from './pages/admin/Vendors';
 import Subscriptions from './pages/admin/Subscriptions';
 import ChatModeration from './pages/admin/ChatModeration';
 import Partners from './pages/admin/Partners';
+import AdminWallet from './pages/admin/AdminWallet';
+import Disputes from './pages/admin/Disputes';
+import StaticPages from './pages/admin/StaticPages';
 
 // Layout pour les pages publiques
 const PublicLayout = ({ children }) => (
@@ -119,6 +127,17 @@ function App() {
                     <Route path="/shipments/:id" element={<PublicLayout><ShipmentDetail /></PublicLayout>} />
                     <Route path="/my-shipments" element={<PublicLayout><MyShipments /></PublicLayout>} />
 
+                    {/* Pages Statiques */}
+                    <Route path="/about" element={<PublicLayout><StaticPageView fixedSlug="about" /></PublicLayout>} />
+                    <Route path="/contact" element={<PublicLayout><StaticPageView fixedSlug="contact" /></PublicLayout>} />
+                    <Route path="/faq" element={<PublicLayout><StaticPageView fixedSlug="faq" /></PublicLayout>} />
+                    <Route path="/terms" element={<PublicLayout><StaticPageView fixedSlug="terms" /></PublicLayout>} />
+                    <Route path="/privacy" element={<PublicLayout><StaticPageView fixedSlug="privacy" /></PublicLayout>} />
+                    <Route path="/page/:slug" element={<PublicLayout><StaticPageView /></PublicLayout>} />
+
+                    {/* Delivery Agent Dashboard */}
+                    <Route path="/delivery/dashboard" element={<PublicLayout><DeliveryDashboard /></PublicLayout>} />
+
                     {/* Vendor Dashboard Routes */}
                     <Route path="/vendor/dashboard" element={<VendorLayout />}>
                       <Route index element={<VendorDashboard />} />
@@ -126,6 +145,7 @@ function App() {
                       <Route path="products/new" element={<VendorProductForm />} />
                       <Route path="products/:id/edit" element={<VendorProductForm />} />
                       <Route path="orders" element={<VendorOrders />} />
+                      <Route path="wallet" element={<VendorWallet />} />
                       <Route path="messages" element={<Messages />} />
                       <Route path="subscription" element={<VendorSubscription />} />
                       <Route path="settings" element={<VendorSettings />} />
@@ -137,6 +157,7 @@ function App() {
                     {/* Routes Admin (avec layout admin) */}
                     <Route path="/admin" element={<AdminLayout />}>
                       <Route index element={<Dashboard />} />
+                      <Route path="wallet" element={<AdminWallet />} />
                       <Route path="vendors" element={<Vendors />} />
                       <Route path="subscriptions" element={<Subscriptions />} />
                       <Route path="products" element={<Products />} />
@@ -144,11 +165,13 @@ function App() {
                       <Route path="products/:id/edit" element={<ProductForm />} />
                       <Route path="categories" element={<Categories />} />
                       <Route path="orders" element={<Orders />} />
+                      <Route path="disputes" element={<Disputes />} />
                       <Route path="users" element={<Users />} />
                       <Route path="chat" element={<ChatModeration />} />
                       <Route path="partners" element={<Partners />} />
                       <Route path="banners" element={<Banners />} />
                       <Route path="blogs" element={<Blogs />} />
+                      <Route path="pages" element={<StaticPages />} />
                       <Route path="reviews" element={<Reviews />} />
                       <Route path="settings" element={<Settings />} />
                     </Route>

@@ -86,6 +86,7 @@ const subOrderSchema = new mongoose.Schema({
     enum: ['HELD', 'RELEASED', 'REFUNDED'],
     default: 'HELD'
   },
+  walletCredited: { type: Boolean, default: false },
   deliveryCode: String
 });
 
@@ -209,6 +210,14 @@ const orderSchema = new mongoose.Schema({
   totalCommission: {
     type: Number,
     default: 0
+  },
+  walletCredited: {
+    type: Boolean,
+    default: false
+  },
+  digitalWalletCredited: {
+    type: Boolean,
+    default: false
   }
 }, {
   timestamps: true
