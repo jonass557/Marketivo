@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext } from 'react';
 import {
   Store, Search, CheckCircle, XCircle, Clock, Eye, Ban, Shield,
-  ShieldCheck, ShieldAlert, ShieldX, ExternalLink, Download, Lock, Unlock
+  ShieldCheck, ShieldAlert, ShieldX, ExternalLink, Download, Lock, Unlock, FileText
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -121,7 +121,46 @@ const Vendors = () => {
     { value: 'SUSPENDED', label: 'Suspendues' },
   ];
 
+  const normalizeDocUrl = (url) => {
+    if (!url) return '';
+    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
+    return `${API_URL}${url.startsWith('/') ? '' : '/'}${url}`;
+  };
+
+  const getVendorKycDocuments = (vendor) => {
+    if (!vendor) return [];
+    const docs = [];
+    const pushDoc = (label, rawUrl, fileName = '') => {
+      const url = normalizeDocUrl(rawUrl);
+      if (!url) return;
+      if (!docs.some(d => d.url === url)) {
+        docs.push({ label, url, fileName });
+      }
+    };
+
+    pushDoc('1. Pièce d\'identité (CNI / Passeport / Récépissé)', vendor.kycIdDocument || vendor.idDocument);
+    pushDoc('2. Photo Selfie du vendeur', vendor.kycSelfie);
+    pushDoc('3. Registre de commerce / Justificatif pro', vendor.kycBusinessDocument);
+    pushDoc('4. Justificatif de domicile', vendor.kycAddressProof);
+
+    if (Array.isArray(vendor.kycDocuments)) {
+      vendor.kycDocuments.forEach((d, idx) => {
+        const docUrl = typeof d === 'string' ? d : d?.url;
+        pushDoc(d?.label || `Document complémentaire #${idx + 1}`, docUrl, d?.fileName || '');
+      });
+    }
+    return docs;
+  };
+
+  const isPdfUrl = (url = '') => {
+    const clean = url.toLowerCase().split('?')[0];
+    return clean.endsWith('.pdf') || url.toLowerCase().startsWith('data:application/pdf');
+  };
+
   const displayedVendors = vendors.filter(v => {
+    if (kycFilter === 'HAS_DOCS') {
+      return getVendorKycDocuments(v).length > 0;
+    }
     if (kycFilter) {
       return (v.kycStatus || 'NOT_SUBMITTED') === kycFilter;
     }
@@ -168,6 +207,14 @@ const Vendors = () => {
             }`}
           >
             <Clock size={14} /> KYC en attente ({vendors.filter(v => v.kycStatus === 'PENDING').length})
+          </button>
+          <button
+            onClick={() => { setKycFilter(kycFilter === 'HAS_DOCS' ? '' : 'HAS_DOCS'); }}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+              kycFilter === 'HAS_DOCS' ? 'bg-blue-600 text-white shadow' : 'bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100'
+            }`}
+          >
+            <FileText size={14} /> Dossiers avec pièces ({vendors.filter(v => getVendorKycDocuments(v).length > 0).length})
           </button>
         </div>
       </div>
@@ -229,19 +276,27 @@ const Vendors = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="flex items-center gap-2">
-                            <span className={`inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full ${kyc.color}`}>
-                              <KycIcon size={12} /> {kyc.label}
-                            </span>
-                            {(v.kycIdDocument || v.kycSelfie) && (
-                              <button
-                                onClick={() => setKycModalVendor(v)}
-                                className="text-xs text-blue-600 hover:underline font-bold"
-                              >
-                                Examiner
-                              </button>
-                            )}
-                          </div>
+                          {(() => {
+                            const docsCount = getVendorKycDocuments(v).length;
+                            return (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full ${kyc.color}`}>
+                                  <KycIcon size={12} /> {kyc.label}
+                                </span>
+                                <button
+                                  onClick={() => setKycModalVendor(v)}
+                                  className={`text-xs px-2.5 py-1 rounded-lg font-bold flex items-center gap-1 transition-colors ${
+                                    docsCount > 0
+                                      ? 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
+                                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                  }`}
+                                >
+                                  <FileText size={12} />
+                                  {docsCount > 0 ? `Voir ${docsCount} pièce(s)` : 'Dossier KYC'}
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3">
                           <button
@@ -363,64 +418,99 @@ const Vendors = () => {
       )}
 
       {/* MODAL EXAMEN KYC VENDEUR */}
-      {kycModalVendor && (
+      {kycModalVendor && (() => {
+        const docs = getVendorKycDocuments(kycModalVendor);
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setKycModalVendor(null)} />
-          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 space-y-5 animate-fade-in max-h-[90vh] overflow-y-auto">
+          <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-3xl p-6 space-y-5 animate-fade-in max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
-                <h3 className="text-lg font-bold text-gray-900">Examen du dossier KYC</h3>
-                <p className="text-xs text-gray-500">Boutique : {kycModalVendor.shopName} ({kycModalVendor.user?.fullName})</p>
+                <h3 className="text-lg font-bold text-gray-900">Examen du dossier KYC ({docs.length} document(s))</h3>
+                <p className="text-xs text-gray-500">
+                  Boutique : <strong>{kycModalVendor.shopName}</strong> • Responsable : <strong>{kycModalVendor.user?.fullName || '-'}</strong> ({kycModalVendor.user?.email || '-'})
+                </p>
               </div>
               <button onClick={() => setKycModalVendor(null)} className="text-gray-400 hover:text-gray-600 text-lg font-bold">✕</button>
             </div>
 
-            {/* Documents */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Pièce d'identité */}
-              <div className="border rounded-xl p-3 bg-gray-50 space-y-2">
-                <span className="text-xs font-bold text-gray-700 block">1. Pièce d'identité (CNI / Passeport)</span>
-                {kycModalVendor.kycIdDocument ? (
-                  <div className="space-y-2">
-                    <div className="h-44 bg-white rounded-lg border overflow-hidden flex items-center justify-center">
-                      <img src={kycModalVendor.kycIdDocument} alt="CNI Vendeur" className="max-h-full object-contain" />
-                    </div>
-                    <a
-                      href={kycModalVendor.kycIdDocument}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs text-blue-600 hover:underline flex items-center gap-1 font-bold"
-                    >
-                      <ExternalLink size={12} /> Ouvrir en plein écran
-                    </a>
-                  </div>
-                ) : (
-                  <p className="text-xs text-gray-400 italic">Aucun document chargé</p>
-                )}
+            {/* Informations KYC soumises */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-gray-50 rounded-xl p-3 text-xs border border-gray-100">
+              <div>
+                <span className="text-gray-500 block">Statut KYC</span>
+                <span className="font-bold text-gray-900">{kycModalVendor.kycStatus || 'NOT_SUBMITTED'}</span>
               </div>
-
-              {/* Photo Selfie */}
-              <div className="border rounded-xl p-3 bg-gray-50 space-y-2">
-                <span className="text-xs font-bold text-gray-700 block">2. Photo Selfie du vendeur</span>
-                {kycModalVendor.kycSelfie ? (
-                  <div className="space-y-2">
-                    <div className="h-44 bg-white rounded-lg border overflow-hidden flex items-center justify-center">
-                      <img src={kycModalVendor.kycSelfie} alt="Selfie Vendeur" className="max-h-full object-contain" />
-                    </div>
-                    <a
-                      href={kycModalVendor.kycSelfie}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs text-blue-600 hover:underline flex items-center gap-1 font-bold"
-                    >
-                      <ExternalLink size={12} /> Ouvrir en plein écran
-                    </a>
-                  </div>
-                ) : (
-                  <p className="text-xs text-gray-400 italic">Aucun selfie chargé</p>
-                )}
+              <div>
+                <span className="text-gray-500 block">Type d'activité</span>
+                <span className="font-bold text-gray-900">{kycModalVendor.businessType === 'company' ? 'Entreprise' : 'Particulier'}</span>
               </div>
+              <div>
+                <span className="text-gray-500 block">Pays / Ville</span>
+                <span className="font-bold text-gray-900">{kycModalVendor.city || '-'}, {kycModalVendor.country || '-'}</span>
+              </div>
+              <div>
+                <span className="text-gray-500 block">Soumis le</span>
+                <span className="font-bold text-gray-900">
+                  {kycModalVendor.kycSubmittedAt ? new Date(kycModalVendor.kycSubmittedAt).toLocaleDateString('fr-FR') : '—'}
+                </span>
+              </div>
+              {kycModalVendor.kycNotes && (
+                <div className="col-span-2 sm:col-span-4 pt-2 border-t border-gray-200">
+                  <span className="text-gray-500 font-semibold">Note du vendeur : </span>
+                  <span className="text-gray-800">{kycModalVendor.kycNotes}</span>
+                </div>
+              )}
             </div>
+
+            {/* Tous les documents soumis par le vendeur */}
+            {docs.length === 0 ? (
+              <div className="p-8 text-center bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+                Ce vendeur n'a encore envoyé aucun document justificatif depuis son espace <strong>Paramètres &gt; Vérification KYC</strong>.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {docs.map((doc, idx) => (
+                  <div key={idx} className="border rounded-xl p-3 bg-gray-50 space-y-2 flex flex-col justify-between">
+                    <span className="text-xs font-bold text-gray-800 block">{doc.label}</span>
+                    <div className="h-52 bg-white rounded-lg border overflow-hidden flex items-center justify-center">
+                      {isPdfUrl(doc.url) ? (
+                        <iframe
+                          src={doc.url}
+                          title={doc.label}
+                          className="w-full h-full border-0"
+                        />
+                      ) : (
+                        <img
+                          src={doc.url}
+                          alt={doc.label}
+                          className="max-h-full max-w-full object-contain"
+                          onError={(e) => { e.target.style.display = 'none'; }}
+                        />
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between pt-1">
+                      <a
+                        href={doc.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-blue-600 hover:underline flex items-center gap-1 font-bold"
+                      >
+                        <ExternalLink size={12} /> Ouvrir en plein écran
+                      </a>
+                      <a
+                        href={doc.url}
+                        download
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-gray-600 hover:text-gray-900 flex items-center gap-1 font-medium"
+                      >
+                        <Download size={12} /> Télécharger
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
             {/* Motif de rejet si rejet */}
             <div className="space-y-1">
@@ -429,13 +519,13 @@ const Vendors = () => {
                 type="text"
                 value={rejectionReason}
                 onChange={(e) => setRejectionReason(e.target.value)}
-                placeholder="Ex: Photo CNI floue, selfie non conforme..."
+                placeholder="Ex: Photo CNI floue, selfie non conforme, document expiré..."
                 className="w-full text-xs px-3 py-2 border rounded-xl"
               />
             </div>
 
             {/* Boutons d'action */}
-            <div className="flex items-center justify-end gap-3 pt-3 border-t">
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-3 border-t">
               <button
                 type="button"
                 onClick={() => setKycModalVendor(null)}
@@ -462,7 +552,8 @@ const Vendors = () => {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

@@ -189,6 +189,10 @@ const createPlan = asyncHandler(async (req, res) => {
     throw new Error('Un plan avec ce nom existe déjà');
   }
 
+  if (isRecommended) {
+    await SubscriptionPlan.updateMany({}, { isRecommended: false });
+  }
+
   const plan = await SubscriptionPlan.create({
     name,
     slug,
@@ -227,21 +231,31 @@ const updatePlan = asyncHandler(async (req, res) => {
     'name', 'description', 'price', 'currency', 'duration', 'commission',
     'maxProducts', 'visibilityLevel', 'advantages', 'priority',
     'chatIncluded', 'chatPriority', 'supportPremium',
-    'isActive', 'isRecommended', 'color', 'icon'
+    'isActive', 'isFree', 'isRecommended', 'color', 'icon'
   ];
+
+  // Si on change le nom, vérifier l'unicité et mettre à jour le slug
+  if (req.body.name && req.body.name.trim() !== plan.name) {
+    const newSlug = req.body.name.toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const slugConflict = await SubscriptionPlan.findOne({ slug: newSlug, _id: { $ne: plan._id } });
+    if (slugConflict) {
+      res.status(400);
+      throw new Error('Un autre plan avec ce nom existe déjà');
+    }
+    plan.slug = newSlug;
+  }
+
+  if (req.body.isRecommended === true) {
+    await SubscriptionPlan.updateMany({ _id: { $ne: plan._id } }, { isRecommended: false });
+  }
 
   fields.forEach(field => {
     if (req.body[field] !== undefined) {
       plan[field] = req.body[field];
     }
   });
-
-  // Si on change le nom, mettre à jour le slug
-  if (req.body.name && req.body.name !== plan.name) {
-    plan.slug = req.body.name.toLowerCase()
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-  }
 
   await plan.save();
 
@@ -325,15 +339,16 @@ const deletePlan = asyncHandler(async (req, res) => {
 // @route   GET /api/subscriptions/admin/subscriptions
 // @access  Private/Admin
 const getAllSubscriptions = asyncHandler(async (req, res) => {
-  const { status, page = 1, limit = 20 } = req.query;
+  const { status, planId, page = 1, limit = 50 } = req.query;
   const skip = (parseInt(page) - 1) * parseInt(limit);
 
   let query = {};
-  if (status) query.status = status;
+  if (status && status !== 'ALL') query.status = status;
+  if (planId && planId !== 'ALL') query.plan = planId;
 
   const subscriptions = await UserSubscription.find(query)
-    .populate('vendor')
-    .populate('plan', 'name price')
+    .populate('vendor', 'shopName slug email phone city')
+    .populate('plan', 'name price duration commission color')
     .sort({ createdAt: -1 })
     .skip(skip)
     .limit(parseInt(limit))

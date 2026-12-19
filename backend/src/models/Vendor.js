@@ -106,6 +106,24 @@ const vendorSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  kycBusinessDocument: {
+    type: String,
+    default: ''
+  },
+  kycAddressProof: {
+    type: String,
+    default: ''
+  },
+  kycDocuments: [{
+    label: { type: String, default: 'Document justificatif' },
+    url: { type: String, required: true },
+    fileName: { type: String, default: '' },
+    uploadedAt: { type: Date, default: Date.now }
+  }],
+  kycNotes: {
+    type: String,
+    default: ''
+  },
   kycSubmittedAt: Date,
   kycVerifiedAt: Date,
   kycRejectionReason: {

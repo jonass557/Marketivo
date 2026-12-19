@@ -103,6 +103,15 @@ const Settings = () => {
 
   const location = useLocation();
 
+  // Synchroniser l'onglet actif depuis l'URL (?tab=payment, ?tab=shipping, etc.)
+  useEffect(() => {
+    const tabParam = new URLSearchParams(location.search).get('tab');
+    const validTabs = ['general', 'currency', 'notifications', 'theme', 'shipping', 'payment', 'footer', 'seo'];
+    if (tabParam && validTabs.includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [location.search]);
+
   // Charger les paramètres (aussi lors de la navigation)
   useEffect(() => {
     fetchSettings();

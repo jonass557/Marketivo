@@ -20,7 +20,8 @@ import {
   ShieldAlert,
   CreditCard,
   Handshake,
-  Wallet
+  Wallet,
+  Smartphone
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -103,28 +104,71 @@ const AdminLayout = () => {
     );
   }
 
-  const menuItems = [
-    { path: '/admin', icon: LayoutDashboard, label: 'Dashboard', exact: true },
-    { path: '/admin/wallet', icon: Wallet, label: 'Portefeuille & Retraits' },
-    { path: '/admin/vendors', icon: Store, label: 'Vendeurs & KYC' },
-    { path: '/admin/subscriptions', icon: CreditCard, label: 'Abonnements' },
-    { path: '/admin/products', icon: Package, label: 'Produits' },
-    { path: '/admin/categories', icon: FolderTree, label: 'Catégories' },
-    { path: '/admin/orders', icon: ShoppingCart, label: 'Commandes' },
-    { path: '/admin/disputes', icon: ShieldAlert, label: 'Litiges & Remb.' },
-    { path: '/admin/users', icon: Users, label: 'Utilisateurs' },
-    { path: '/admin/reviews', icon: MessageSquare, label: 'Avis clients' },
-    { path: '/admin/chat', icon: MessageSquare, label: 'Modération Chat' },
-    { path: '/admin/partners', icon: Handshake, label: 'Partenaires' },
-    { path: '/admin/banners', icon: Image, label: 'Bannières' },
-    { path: '/admin/blogs', icon: FileText, label: 'Blog' },
-    { path: '/admin/pages', icon: FileText, label: 'Pages Statiques' },
-    { path: '/admin/settings', icon: Settings, label: 'Paramètres' },
+  const [openGroups, setOpenGroups] = useState({
+    pilotage: true,
+    marketplace: true,
+    ventes: true,
+    config: true
+  });
+
+  const toggleGroup = (key) => {
+    setOpenGroups(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const menuGroups = [
+    {
+      key: 'pilotage',
+      title: 'Pilotage & Paiements',
+      items: [
+        { path: '/admin', icon: LayoutDashboard, label: 'Dashboard', exact: true },
+        { path: '/admin/wallet', icon: Wallet, label: 'Portefeuille & Retraits' },
+        { path: '/admin/settings?tab=payment', icon: Smartphone, label: 'Paiements & iKeepay', matchTab: 'payment' },
+      ]
+    },
+    {
+      key: 'marketplace',
+      title: 'Marketplace',
+      items: [
+        { path: '/admin/vendors', icon: Store, label: 'Vendeurs & KYC' },
+        { path: '/admin/subscriptions', icon: CreditCard, label: 'Plans & Abonnements' },
+        { path: '/admin/products', icon: Package, label: 'Produits' },
+        { path: '/admin/categories', icon: FolderTree, label: 'Catégories' },
+      ]
+    },
+    {
+      key: 'ventes',
+      title: 'Ventes & Clients',
+      items: [
+        { path: '/admin/orders', icon: ShoppingCart, label: 'Commandes' },
+        { path: '/admin/disputes', icon: ShieldAlert, label: 'Litiges & Remb.' },
+        { path: '/admin/users', icon: Users, label: 'Utilisateurs' },
+        { path: '/admin/reviews', icon: MessageSquare, label: 'Avis clients' },
+      ]
+    },
+    {
+      key: 'config',
+      title: 'Contenu & Paramètres',
+      items: [
+        { path: '/admin/banners', icon: Image, label: 'Bannières' },
+        { path: '/admin/pages', icon: FileText, label: 'Pages Statiques' },
+        { path: '/admin/blogs', icon: FileText, label: 'Blog' },
+        { path: '/admin/partners', icon: Handshake, label: 'Partenaires' },
+        { path: '/admin/chat', icon: MessageSquare, label: 'Modération Chat' },
+        { path: '/admin/settings?tab=general', icon: Settings, label: 'Paramètres', matchTab: 'general' },
+      ]
+    }
   ];
 
-  const isActive = (path, exact = false) => {
-    if (exact) return location.pathname === path;
-    return location.pathname.startsWith(path);
+  const currentTab = new URLSearchParams(location.search).get('tab');
+
+  const isActive = (item) => {
+    const cleanPath = item.path.split('?')[0];
+    if (item.exact) return location.pathname === cleanPath;
+    if (cleanPath === '/admin/settings' && location.pathname === '/admin/settings') {
+      if (item.matchTab === 'payment') return currentTab === 'payment';
+      if (item.matchTab === 'general') return currentTab !== 'payment';
+    }
+    return location.pathname.startsWith(cleanPath);
   };
 
   const handleLogout = () => {
@@ -132,59 +176,90 @@ const AdminLayout = () => {
     navigate('/admin/login');
   };
 
+  const renderSidebarNav = (isCollapsed = false, onNavigate = null) => (
+    <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+      {menuGroups.map((group) => {
+        const isGroupOpen = openGroups[group.key] !== false;
+        return (
+          <div key={group.key} className="space-y-1">
+            {!isCollapsed && (
+              <button
+                type="button"
+                onClick={() => toggleGroup(group.key)}
+                className="w-full flex items-center justify-between px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-gray-400 hover:text-gray-200 transition-colors"
+              >
+                <span>{group.title}</span>
+                <ChevronDown
+                  size={14}
+                  className={`transition-transform duration-200 ${isGroupOpen ? '' : '-rotate-90'}`}
+                />
+              </button>
+            )}
+            {(isCollapsed || isGroupOpen) && (
+              <div className="space-y-1">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = isActive(item);
+                  return (
+                    <Link
+                      key={item.path}
+                      to={item.path}
+                      title={isCollapsed ? item.label : undefined}
+                      onClick={() => { if (onNavigate) onNavigate(); }}
+                      className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
+                        active
+                          ? 'bg-orange-500 text-white font-semibold shadow-sm'
+                          : 'text-gray-300 hover:bg-gray-800 hover:text-white'
+                      }`}
+                    >
+                      <Icon size={18} className="flex-shrink-0" />
+                      {!isCollapsed && <span className="truncate">{item.label}</span>}
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </nav>
+  );
+
   return (
     <div className="min-h-screen bg-gray-100 flex">
       {/* Sidebar Desktop */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 bg-gray-900 text-white transition-all duration-300 ${
+        className={`fixed inset-y-0 left-0 z-50 h-screen bg-gray-900 text-white transition-all duration-300 ${
           sidebarOpen ? 'w-64' : 'w-20'
-        } hidden lg:block`}
+        } hidden lg:flex flex-col`}
       >
         {/* Logo */}
-        <div className="h-16 flex items-center justify-between px-4 border-b border-gray-800">
-          <Link to="/admin" className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-orange-500 rounded-lg flex items-center justify-center">
+        <div className="h-16 flex-shrink-0 flex items-center justify-between px-4 border-b border-gray-800">
+          <Link to="/admin" className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 bg-orange-500 rounded-lg flex items-center justify-center flex-shrink-0">
               <Store size={24} />
             </div>
-            {sidebarOpen && <span className="font-bold text-xl">MyShop</span>}
+            {sidebarOpen && <span className="font-bold text-xl truncate">Marketivo</span>}
           </Link>
           <button
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            className="p-1 hover:bg-gray-800 rounded"
+            className="p-1.5 hover:bg-gray-800 rounded"
+            title={sidebarOpen ? 'Réduire le menu' : 'Déplier le menu'}
           >
             <Menu size={20} />
           </button>
         </div>
 
-        {/* Navigation */}
-        <nav className="p-4 space-y-2">
-          {menuItems.map((item) => {
-            const Icon = item.icon;
-            const active = isActive(item.path, item.exact);
-            return (
-              <Link
-                key={item.path}
-                to={item.path}
-                className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-                  active
-                    ? 'bg-orange-500 text-white'
-                    : 'text-gray-400 hover:bg-gray-800 hover:text-white'
-                }`}
-              >
-                <Icon size={20} />
-                {sidebarOpen && <span>{item.label}</span>}
-              </Link>
-            );
-          })}
-        </nav>
+        {/* Navigation scrollable */}
+        {renderSidebarNav(!sidebarOpen)}
 
-        {/* Retour au site */}
-        <div className="absolute bottom-4 left-4 right-4">
+        {/* Retour au site (footer fixe sans chevauchement) */}
+        <div className="flex-shrink-0 border-t border-gray-800 p-3 bg-gray-900">
           <Link
             to="/"
-            className="flex items-center gap-3 px-4 py-3 text-gray-400 hover:bg-gray-800 hover:text-white rounded-lg transition-colors"
+            className="flex items-center gap-3 px-3 py-2 text-sm text-gray-300 hover:bg-gray-800 hover:text-white rounded-lg transition-colors"
           >
-            <Store size={20} />
+            <Store size={18} className="flex-shrink-0" />
             {sidebarOpen && <span>Voir le site</span>}
           </Link>
         </div>
@@ -197,14 +272,14 @@ const AdminLayout = () => {
             className="absolute inset-0 bg-black/50"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="absolute left-0 top-0 bottom-0 w-64 bg-gray-900 text-white">
+          <aside className="absolute left-0 top-0 bottom-0 w-72 bg-gray-900 text-white flex flex-col h-full">
             {/* Header */}
-            <div className="h-16 flex items-center justify-between px-4 border-b border-gray-800">
-              <Link to="/admin" className="flex items-center gap-3">
+            <div className="h-16 flex-shrink-0 flex items-center justify-between px-4 border-b border-gray-800">
+              <Link to="/admin" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-orange-500 rounded-lg flex items-center justify-center">
                   <Store size={24} />
                 </div>
-                <span className="font-bold text-xl">MyShop</span>
+                <span className="font-bold text-xl">Marketivo</span>
               </Link>
               <button
                 onClick={() => setMobileMenuOpen(false)}
@@ -214,28 +289,20 @@ const AdminLayout = () => {
               </button>
             </div>
 
-            {/* Navigation */}
-            <nav className="p-4 space-y-2">
-              {menuItems.map((item) => {
-                const Icon = item.icon;
-                const active = isActive(item.path, item.exact);
-                return (
-                  <Link
-                    key={item.path}
-                    to={item.path}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
-                      active
-                        ? 'bg-orange-500 text-white'
-                        : 'text-gray-400 hover:bg-gray-800 hover:text-white'
-                    }`}
-                  >
-                    <Icon size={20} />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
-            </nav>
+            {/* Navigation scrollable */}
+            {renderSidebarNav(false, () => setMobileMenuOpen(false))}
+
+            {/* Footer mobile */}
+            <div className="flex-shrink-0 border-t border-gray-800 p-3 bg-gray-900">
+              <Link
+                to="/"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center gap-3 px-3 py-2 text-sm text-gray-300 hover:bg-gray-800 hover:text-white rounded-lg transition-colors"
+              >
+                <Store size={18} />
+                <span>Voir le site</span>
+              </Link>
+            </div>
           </aside>
         </div>
       )}

@@ -22,6 +22,9 @@ const VendorSettings = () => {
   const [kycForm, setKycForm] = useState({
     idDocument: '',
     selfie: '',
+    kycBusinessDocument: '',
+    kycAddressProof: '',
+    kycDocuments: [],
     notes: ''
   });
   const [kycLoading, setKycLoading] = useState(false);
@@ -70,11 +73,15 @@ const VendorSettings = () => {
         acceptedPayments: vendorData.acceptedPayments?.length ? vendorData.acceptedPayments : ['cod']
       });
 
-      if (vendorData.kycIdDocument || vendorData.kycSelfie) {
+      if (vendorData.kycIdDocument || vendorData.kycSelfie || vendorData.idDocument || vendorData.kycBusinessDocument || vendorData.kycAddressProof || (vendorData.kycDocuments && vendorData.kycDocuments.length > 0)) {
         setKycForm(prev => ({
           ...prev,
-          idDocument: vendorData.kycIdDocument || '',
-          selfie: vendorData.kycSelfie || ''
+          idDocument: vendorData.kycIdDocument || vendorData.idDocument || '',
+          selfie: vendorData.kycSelfie || '',
+          kycBusinessDocument: vendorData.kycBusinessDocument || '',
+          kycAddressProof: vendorData.kycAddressProof || '',
+          kycDocuments: Array.isArray(vendorData.kycDocuments) ? vendorData.kycDocuments : [],
+          notes: vendorData.kycNotes || ''
         }));
       }
     }
@@ -135,9 +142,23 @@ const VendorSettings = () => {
       const { data } = await axios.post(`${API_URL}/api/upload/file`, formData, {
         headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'multipart/form-data' }
       });
-      setKycForm(prev => ({ ...prev, [field]: data.fileUrl }));
+      const uploadedUrl = data.url || data.fileUrl || data.secure_url || '';
+      if (!uploadedUrl) {
+        throw new Error('URL du fichier non reçue après upload');
+      }
+      if (field === 'extraDoc') {
+        setKycForm(prev => ({
+          ...prev,
+          kycDocuments: [
+            ...(prev.kycDocuments || []),
+            { label: file.name || 'Document supplémentaire', url: uploadedUrl, fileName: file.name || '' }
+          ]
+        }));
+      } else {
+        setKycForm(prev => ({ ...prev, [field]: uploadedUrl }));
+      }
     } catch (err) {
-      setKycError(err.response?.data?.message || "Erreur lors de l'envoi du document");
+      setKycError(err.response?.data?.message || err.message || "Erreur lors de l'envoi du document");
     } finally {
       setKycLoading(false);
     }
@@ -153,10 +174,20 @@ const VendorSettings = () => {
     setKycError('');
     setKycSuccess('');
     try {
-      await axios.post(`${API_URL}/api/vendors/kyc`, kycForm, {
+      await axios.post(`${API_URL}/api/vendors/kyc`, {
+        kycIdDocument: kycForm.idDocument,
+        idDocument: kycForm.idDocument,
+        kycSelfie: kycForm.selfie,
+        selfie: kycForm.selfie,
+        kycBusinessDocument: kycForm.kycBusinessDocument || '',
+        kycAddressProof: kycForm.kycAddressProof || '',
+        kycDocuments: kycForm.kycDocuments || [],
+        kycNotes: kycForm.notes || '',
+        notes: kycForm.notes || ''
+      }, {
         headers: { Authorization: `Bearer ${user.token}` }
       });
-      setKycSuccess('Dossier KYC soumis avec succès ! Un administrateur va valider vos documents.');
+      setKycSuccess('Dossier KYC soumis avec succès ! Un administrateur va examiner tous vos documents.');
       if (fetchVendorProfile) fetchVendorProfile();
     } catch (err) {
       setKycError(err.response?.data?.message || 'Erreur lors de la soumission KYC');
@@ -349,6 +380,105 @@ const VendorSettings = () => {
                   </label>
                 )}
               </div>
+
+              {/* 3. Registre de commerce / Justificatif d'activité */}
+              <div className="border border-dashed border-gray-300 rounded-xl p-4 bg-gray-50 flex flex-col justify-between">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    3. Registre de Commerce / Justificatif pro (optionnel)
+                  </label>
+                  <p className="text-[11px] text-gray-500 mb-3">RCCM, patente ou attestation d'entreprise (image ou PDF)</p>
+                </div>
+                {kycForm.kycBusinessDocument ? (
+                  <div className="space-y-2">
+                    <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-700 flex items-center justify-between">
+                      <span className="truncate">Justificatif pro chargé</span>
+                      <a href={kycForm.kycBusinessDocument} target="_blank" rel="noopener noreferrer" className="underline font-semibold">Voir</a>
+                    </div>
+                    <label className="block text-center text-xs text-blue-600 cursor-pointer hover:underline">
+                      Remplacer le document
+                      <input type="file" className="hidden" onChange={(e) => handleKycFileUpload(e, 'kycBusinessDocument')} />
+                    </label>
+                  </div>
+                ) : (
+                  <label className="w-full flex flex-col items-center justify-center p-4 border border-gray-200 rounded-xl bg-white hover:bg-gray-50 cursor-pointer transition-colors">
+                    <Upload size={22} className="text-gray-400 mb-1" />
+                    <span className="text-xs font-medium text-gray-700">Ajouter un justificatif pro</span>
+                    <input type="file" className="hidden" onChange={(e) => handleKycFileUpload(e, 'kycBusinessDocument')} />
+                  </label>
+                )}
+              </div>
+
+              {/* 4. Justificatif de domicile */}
+              <div className="border border-dashed border-gray-300 rounded-xl p-4 bg-gray-50 flex flex-col justify-between">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">
+                    4. Justificatif de domicile (optionnel)
+                  </label>
+                  <p className="text-[11px] text-gray-500 mb-3">Facture eau/électricité, bail ou attestation de résidence</p>
+                </div>
+                {kycForm.kycAddressProof ? (
+                  <div className="space-y-2">
+                    <div className="p-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-700 flex items-center justify-between">
+                      <span className="truncate">Justificatif domicile chargé</span>
+                      <a href={kycForm.kycAddressProof} target="_blank" rel="noopener noreferrer" className="underline font-semibold">Voir</a>
+                    </div>
+                    <label className="block text-center text-xs text-blue-600 cursor-pointer hover:underline">
+                      Remplacer le document
+                      <input type="file" className="hidden" onChange={(e) => handleKycFileUpload(e, 'kycAddressProof')} />
+                    </label>
+                  </div>
+                ) : (
+                  <label className="w-full flex flex-col items-center justify-center p-4 border border-gray-200 rounded-xl bg-white hover:bg-gray-50 cursor-pointer transition-colors">
+                    <Upload size={22} className="text-gray-400 mb-1" />
+                    <span className="text-xs font-medium text-gray-700">Ajouter un justificatif</span>
+                    <input type="file" className="hidden" onChange={(e) => handleKycFileUpload(e, 'kycAddressProof')} />
+                  </label>
+                )}
+              </div>
+            </div>
+
+            {/* Pièces complémentaires & Note */}
+            <div className="border border-gray-200 rounded-xl p-4 bg-gray-50 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-gray-700">Autres pièces justificatives (optionnel)</span>
+                <label className="px-3 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-semibold text-blue-600 hover:bg-blue-50 cursor-pointer">
+                  + Ajouter un fichier
+                  <input type="file" className="hidden" onChange={(e) => handleKycFileUpload(e, 'extraDoc')} />
+                </label>
+              </div>
+              {Array.isArray(kycForm.kycDocuments) && kycForm.kycDocuments.length > 0 && (
+                <div className="space-y-1.5">
+                  {kycForm.kycDocuments.map((doc, idx) => (
+                    <div key={idx} className="flex items-center justify-between bg-white px-3 py-1.5 rounded-lg border text-xs">
+                      <span className="truncate font-medium text-gray-700">{doc.label || doc.fileName || `Document #${idx + 1}`}</span>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        <a href={doc.url} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Voir</a>
+                        <button
+                          type="button"
+                          onClick={() => setKycForm(prev => ({
+                            ...prev,
+                            kycDocuments: prev.kycDocuments.filter((_, i) => i !== idx)
+                          }))}
+                          className="text-red-500 hover:underline"
+                        >
+                          Retirer
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Note pour l'administrateur (optionnel)</label>
+                <input
+                  type="text"
+                  value={kycForm.notes || ''}
+                  onChange={(e) => setKycForm(prev => ({ ...prev, notes: e.target.value }))}
+                  placeholder="Ex: N° CNI, précisions sur l'activité..."
+                  className="w-full px-3 py-2 border rounded-lg text-xs bg-white"
+                />
+              </div>
             </div>
 
             <button
@@ -360,6 +490,15 @@ const VendorSettings = () => {
               {kycLoading ? 'Envoi du dossier...' : kycStatus === 'REJECTED' ? 'Soumettre un nouveau dossier KYC' : 'Soumettre mes documents pour validation'}
             </button>
           </form>
+        )}
+
+        {kycStatus === 'VERIFIED' && (kycForm.idDocument || kycForm.selfie || (kycForm.kycDocuments && kycForm.kycDocuments.length > 0)) && (
+          <div className="pt-2 border-t text-xs text-gray-600 flex flex-wrap gap-3">
+            {kycForm.idDocument && <a href={kycForm.idDocument} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Pièce d'identité envoyée</a>}
+            {kycForm.selfie && <a href={kycForm.selfie} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Selfie envoyé</a>}
+            {kycForm.kycBusinessDocument && <a href={kycForm.kycBusinessDocument} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Justificatif pro</a>}
+            {kycForm.kycAddressProof && <a href={kycForm.kycAddressProof} target="_blank" rel="noopener noreferrer" className="text-blue-600 underline">Justificatif domicile</a>}
+          </div>
         )}
       </div>
 

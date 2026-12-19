@@ -569,9 +569,23 @@ const getTopVendors = asyncHandler(async (req, res) => {
 // @route   POST /api/vendors/kyc
 // @access  Private/Vendor
 const submitKYC = asyncHandler(async (req, res) => {
-  const { kycIdDocument, kycSelfie, businessType } = req.body;
+  const {
+    kycIdDocument,
+    idDocument,
+    kycSelfie,
+    selfie,
+    kycBusinessDocument,
+    kycAddressProof,
+    kycDocuments,
+    notes,
+    kycNotes,
+    businessType
+  } = req.body;
 
-  if (!kycIdDocument || !kycSelfie) {
+  const finalIdDoc = (kycIdDocument || idDocument || '').trim();
+  const finalSelfie = (kycSelfie || selfie || '').trim();
+
+  if (!finalIdDoc || !finalSelfie) {
     res.status(400);
     throw new Error('Veuillez fournir la pièce d\'identité (CNI/Passeport) et le selfie');
   }
@@ -582,9 +596,39 @@ const submitKYC = asyncHandler(async (req, res) => {
     throw new Error('Profil vendeur non trouvé');
   }
 
-  vendor.kycIdDocument = kycIdDocument;
-  vendor.kycSelfie = kycSelfie;
+  vendor.idDocument = finalIdDoc;
+  vendor.kycIdDocument = finalIdDoc;
+  vendor.kycSelfie = finalSelfie;
+  if (kycBusinessDocument !== undefined) vendor.kycBusinessDocument = kycBusinessDocument;
+  if (kycAddressProof !== undefined) vendor.kycAddressProof = kycAddressProof;
+  if (notes !== undefined || kycNotes !== undefined) vendor.kycNotes = (kycNotes || notes || '').trim();
   if (businessType) vendor.businessType = businessType;
+
+  // Construire la liste consolidée de tous les documents soumis pour l'examen admin
+  const consolidatedDocs = [];
+  consolidatedDocs.push({ label: 'Pièce d\'identité (CNI / Passeport)', url: finalIdDoc, uploadedAt: new Date() });
+  consolidatedDocs.push({ label: 'Photo Selfie avec pièce', url: finalSelfie, uploadedAt: new Date() });
+  if (vendor.kycBusinessDocument) {
+    consolidatedDocs.push({ label: 'Registre de commerce / Justificatif d\'activité', url: vendor.kycBusinessDocument, uploadedAt: new Date() });
+  }
+  if (vendor.kycAddressProof) {
+    consolidatedDocs.push({ label: 'Justificatif de domicile', url: vendor.kycAddressProof, uploadedAt: new Date() });
+  }
+  if (Array.isArray(kycDocuments)) {
+    kycDocuments.forEach((doc, idx) => {
+      const docUrl = typeof doc === 'string' ? doc : doc?.url;
+      if (docUrl && !consolidatedDocs.some(d => d.url === docUrl)) {
+        consolidatedDocs.push({
+          label: doc?.label || `Document complémentaire #${idx + 1}`,
+          url: docUrl,
+          fileName: doc?.fileName || '',
+          uploadedAt: new Date()
+        });
+      }
+    });
+  }
+  vendor.kycDocuments = consolidatedDocs;
+
   vendor.kycStatus = 'PENDING';
   vendor.kycSubmittedAt = new Date();
   vendor.payoutsBlocked = true; // Reste bloqué jusqu'à approbation admin
@@ -594,9 +638,10 @@ const submitKYC = asyncHandler(async (req, res) => {
 
   res.json({
     success: true,
-    message: 'Dossier KYC soumis avec succès. L\'administrateur va l\'examiner sous 24-48h.',
+    message: 'Dossier KYC soumis avec succès. L\'administrateur va examiner tous vos documents sous 24-48h.',
     kycStatus: vendor.kycStatus,
     kycSubmittedAt: vendor.kycSubmittedAt,
+    kycDocuments: vendor.kycDocuments,
     payoutsBlocked: vendor.payoutsBlocked
   });
 });
@@ -613,8 +658,12 @@ const getKYCStatus = asyncHandler(async (req, res) => {
 
   res.json({
     kycStatus: vendor.kycStatus || 'NOT_SUBMITTED',
-    kycIdDocument: vendor.kycIdDocument || '',
+    kycIdDocument: vendor.kycIdDocument || vendor.idDocument || '',
     kycSelfie: vendor.kycSelfie || '',
+    kycBusinessDocument: vendor.kycBusinessDocument || '',
+    kycAddressProof: vendor.kycAddressProof || '',
+    kycDocuments: vendor.kycDocuments || [],
+    kycNotes: vendor.kycNotes || '',
     kycSubmittedAt: vendor.kycSubmittedAt,
     kycVerifiedAt: vendor.kycVerifiedAt,
     kycRejectionReason: vendor.kycRejectionReason || '',
