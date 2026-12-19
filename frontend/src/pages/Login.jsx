@@ -22,15 +22,38 @@ const Login = () => {
     setLoading(true);
 
     try {
-      const { data } = await axios.post(`${API_URL}/api/auth/login`, { 
-        email, 
-        password 
-      });
+      let data;
+      try {
+        const res = await axios.post(`${API_URL}/api/auth/login`, {
+          email: email.trim(),
+          password
+        });
+        data = res.data;
+      } catch (firstErr) {
+        const status = firstErr.response?.status;
+        if (!firstErr.response || status === 502 || status === 503 || status === 504) {
+          await new Promise(r => setTimeout(r, 3000));
+          const retryRes = await axios.post(`${API_URL}/api/auth/login`, {
+            email: email.trim(),
+            password
+          });
+          data = retryRes.data;
+        } else {
+          throw firstErr;
+        }
+      }
       login(data);
       toast.success(`Bienvenue ${data.fullName} !`);
-      navigate('/');
+      if (data.role === 'VENDOR') navigate('/vendor/dashboard');
+      else if (data.role === 'DELIVERY_AGENT') navigate('/delivery/dashboard');
+      else if (data.role === 'ADMIN' || data.role === 'SUPER_ADMIN') navigate('/admin');
+      else navigate('/');
     } catch (err) {
-      setError(err.response?.data?.message || 'Une erreur est survenue');
+      if (!err.response || err.response.status === 502 || err.response.status === 503 || err.response.status === 504) {
+        setError('Serveur en cours de réveil. Patientez quelques secondes puis réessayez.');
+      } else {
+        setError(err.response?.data?.message || 'Une erreur est survenue');
+      }
       toast.error('Échec de la connexion');
     } finally {
       setLoading(false);

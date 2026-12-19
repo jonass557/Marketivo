@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, useRef } from 'react';
 import AuthContext from './AuthContext';
-import API_URL from '../config/api';
+import API_URL, { BACKEND_DIRECT_URL } from '../config/api';
 
 const SocketContext = createContext({ socket: null, connected: false });
 
@@ -21,11 +21,12 @@ export const SocketProvider = ({ children }) => {
       try {
         const { io } = await import('socket.io-client');
         
-        const newSocket = io(API_URL, {
+        const socketTarget = API_URL || BACKEND_DIRECT_URL;
+        const newSocket = io(socketTarget, {
           autoConnect: true,
           reconnection: true,
-          reconnectionAttempts: 5,
-          reconnectionDelay: 1000
+          reconnectionAttempts: 3,
+          reconnectionDelay: 2000
         });
 
         socketRef.current = newSocket;

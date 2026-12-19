@@ -5,7 +5,7 @@ import { useToast } from '../../context/ToastContext';
 import AuthContext from '../../context/AuthContext';
 import { useSettings } from '../../context/SettingsContext';
 import axios from 'axios';
-import API_URL from '../../config/api';
+import API_URL, { BACKEND_DIRECT_URL } from '../../config/api';
 
 const Settings = () => {
   const toast = useToast();
@@ -1425,13 +1425,13 @@ const Settings = () => {
                       <input
                         type="text"
                         readOnly
-                        value={`${API_URL}/api/payments/ikeepay/webhook`}
+                        value={`${BACKEND_DIRECT_URL}/api/payments/ikeepay/webhook`}
                         className="w-full text-xs bg-white text-gray-700 font-mono px-3 py-2 border rounded select-all"
                       />
                       <button
                         type="button"
                         onClick={() => {
-                          navigator.clipboard.writeText(`${API_URL}/api/payments/ikeepay/webhook`);
+                          navigator.clipboard.writeText(`${BACKEND_DIRECT_URL}/api/payments/ikeepay/webhook`);
                           toast.success('URL Webhook copiée !');
                         }}
                         className="px-3 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded text-xs flex items-center gap-1 font-medium whitespace-nowrap"

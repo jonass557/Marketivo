@@ -23,10 +23,27 @@ const AdminLogin = () => {
     const cleanPassword = password.trim();
 
     try {
-      const { data } = await axios.post(`${API_URL}/api/auth/admin/login`, {
-        email: cleanEmail,
-        password: cleanPassword
-      });
+      let data;
+      try {
+        const res = await axios.post(`${API_URL}/api/auth/admin/login`, {
+          email: cleanEmail,
+          password: cleanPassword
+        });
+        data = res.data;
+      } catch (firstErr) {
+        // Si démarrage à froid Render (502/503/504 ou réseau), retenter automatiquement une fois après 3s
+        const status = firstErr.response?.status;
+        if (!firstErr.response || status === 502 || status === 503 || status === 504) {
+          await new Promise(r => setTimeout(r, 3000));
+          const retryRes = await axios.post(`${API_URL}/api/auth/admin/login`, {
+            email: cleanEmail,
+            password: cleanPassword
+          });
+          data = retryRes.data;
+        } else {
+          throw firstErr;
+        }
+      }
 
       if (data.role !== 'ADMIN' && data.role !== 'SUPER_ADMIN') {
         setError('Accès non autorisé. Vous devez être administrateur.');
@@ -36,8 +53,8 @@ const AdminLogin = () => {
       login(data);
       navigate('/admin');
     } catch (err) {
-      if (!err.response) {
-        setError('Impossible de joindre le serveur. Il se réveille peut-être (démarrage à froid Render ~30s). Veuillez patienter quelques instants et réessayer.');
+      if (!err.response || err.response.status === 502 || err.response.status === 503 || err.response.status === 504) {
+        setError('Impossible de joindre le serveur backend (démarrage à froid Render en cours). Patientez 20 secondes puis cliquez à nouveau sur Se connecter.');
       } else if (err.response.status === 429) {
         setError('Trop de requêtes récentes. Veuillez patienter 1 minute.');
       } else {
