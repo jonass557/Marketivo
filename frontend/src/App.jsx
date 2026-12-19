@@ -1,7 +1,8 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import Header from './components/Header';
 import Footer from './components/Footer';
 import WhatsAppButton from './components/WhatsAppButton';
+import BackButton from './components/BackButton';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -27,6 +28,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 
 // Marketplace Pages
 import VendorRegister from './pages/VendorRegister';
+import PlanCheckout from './pages/PlanCheckout';
 import VendorShop from './pages/VendorShop';
 import VendorsList from './pages/VendorsList';
 import Messages from './pages/Messages';
@@ -73,16 +75,25 @@ import Disputes from './pages/admin/Disputes';
 import StaticPages from './pages/admin/StaticPages';
 
 // Layout pour les pages publiques
-const PublicLayout = ({ children }) => (
-  <div className="min-h-screen flex flex-col bg-gray-100">
-    <Header />
-    <main className="flex-grow">
-      {children}
-    </main>
-    <Footer />
-    <WhatsAppButton />
-  </div>
-);
+const PublicLayout = ({ children }) => {
+  const location = useLocation();
+  const showBack = location.pathname !== '/';
+  return (
+    <div className="min-h-screen flex flex-col bg-gray-100">
+      <Header />
+      <main className="flex-grow">
+        {showBack && (
+          <div className="max-w-7xl mx-auto px-4 pt-3">
+            <BackButton />
+          </div>
+        )}
+        {children}
+      </main>
+      <Footer />
+      <WhatsAppButton />
+    </div>
+  );
+};
 
 function App() {
   return (
@@ -114,6 +125,7 @@ function App() {
 
                     {/* Marketplace Routes */}
                     <Route path="/pricing" element={<PublicLayout><Pricing /></PublicLayout>} />
+                    <Route path="/vendor/plan-checkout" element={<PublicLayout><PlanCheckout /></PublicLayout>} />
                     <Route path="/vendor/register" element={<PublicLayout><VendorRegister /></PublicLayout>} />
                     <Route path="/vendors" element={<PublicLayout><VendorsList /></PublicLayout>} />
                     <Route path="/shop/:slug" element={<PublicLayout><VendorShop /></PublicLayout>} />

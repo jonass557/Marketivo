@@ -7,6 +7,7 @@ import {
 import axios from 'axios';
 import API_URL from '../../config/api';
 import AuthContext from '../../context/AuthContext';
+import BackButton from '../../components/BackButton';
 
 const VendorLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -161,10 +162,11 @@ const VendorLayout = () => {
       {/* Main Content */}
       <div className={`flex-1 transition-all duration-300 ${sidebarOpen ? 'lg:ml-64' : 'lg:ml-20'}`}>
         <header className="h-16 bg-white border-b flex items-center justify-between px-4 lg:px-6 sticky top-0 z-40">
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             <button onClick={() => setMobileMenuOpen(true)} className="lg:hidden p-2 hover:bg-gray-100 rounded">
               <Menu size={24} />
             </button>
+            <BackButton fallback="/vendor/dashboard" />
             <h2 className="text-lg font-semibold text-gray-800 hidden sm:block">
               {menuItems.find(m => isActive(m.path, m.exact))?.label || 'Tableau de bord'}
             </h2>

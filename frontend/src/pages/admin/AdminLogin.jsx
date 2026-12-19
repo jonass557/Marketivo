@@ -4,6 +4,7 @@ import { Mail, Lock, Eye, EyeOff, Shield } from 'lucide-react';
 import AuthContext from '../../context/AuthContext';
 import axios from 'axios';
 import API_URL from '../../config/api';
+import BackButton from '../../components/BackButton';
 
 const AdminLogin = () => {
   const [email, setEmail] = useState('');
@@ -68,6 +69,9 @@ const AdminLogin = () => {
   return (
     <div className="min-h-screen bg-gray-900 flex items-center justify-center py-12 px-4">
       <div className="w-full max-w-md">
+        <div className="mb-4">
+          <BackButton fallback="/" />
+        </div>
         <div className="bg-white rounded-2xl shadow-2xl p-8">
           {/* Logo */}
           <div className="text-center mb-8">

@@ -1,9 +1,14 @@
 const asyncHandler = require('express-async-handler');
+const axios = require('axios');
 const SubscriptionPlan = require('../models/SubscriptionPlan');
 const UserSubscription = require('../models/UserSubscription');
+const PlanPayment = require('../models/PlanPayment');
+const Settings = require('../models/Settings');
 const Vendor = require('../models/Vendor');
 const Product = require('../models/Product');
 const { creditAdminWallet } = require('../services/walletService');
+
+const IKEEPAY_BASE_URL = 'https://api.ikeepay.com';
 
 // ===== PUBLIC ENDPOINTS =====
 
@@ -423,10 +428,206 @@ const checkExpiredSubscriptions = asyncHandler(async (req, res) => {
   res.json({ message: `${count} abonnement(s) expiré(s) traité(s)` });
 });
 
+// ===== PRE-REGISTRATION PLAN PAYMENT (PAYER D'ABORD PUIS S'INSCRIRE) =====
+
+// @desc    Initiate payment for a vendor subscription plan before registration
+// @route   POST /api/subscriptions/plan-payment/initiate
+// @access  Public
+const initiatePlanPayment = asyncHandler(async (req, res) => {
+  const {
+    planId,
+    duration = 'monthly',
+    paymentMethod = 'ikeepay',
+    operator = 'MTN',
+    phoneNumber,
+    country = 'CM',
+    customerEmail,
+    otp
+  } = req.body;
+
+  if (!planId) {
+    res.status(400);
+    throw new Error('Identifiant du plan requis');
+  }
+
+  const plan = await SubscriptionPlan.findById(planId);
+  if (!plan || !plan.isActive) {
+    res.status(404);
+    throw new Error('Plan de souscription introuvable ou inactif');
+  }
+
+  const amount = duration === 'quarterly' && !plan.isFree
+    ? Math.round(plan.price * 3 * 0.9)
+    : Number(plan.price || 0);
+
+  if (plan.isFree || amount <= 0) {
+    return res.json({
+      success: true,
+      free: true,
+      isPaid: true,
+      amount: 0,
+      currency: plan.currency || 'XAF',
+      message: 'Ce plan est gratuit, vous pouvez créer votre boutique directement.'
+    });
+  }
+
+  const settings = await Settings.findById('main');
+  const currency = (plan.currency || settings?.currency || 'XAF').toUpperCase();
+  const externalReference = `PLAN_PAY_${Date.now()}_${plan._id.toString().slice(-6)}`;
+
+  if (paymentMethod === 'ikeepay') {
+    if (!settings?.enableIkeepay || !settings?.ikeepaySecretKey) {
+      res.status(400);
+      throw new Error('La passerelle iKeepay Mobile Money n\'est pas activée ou configurée par l\'administrateur.');
+    }
+    if (!phoneNumber || !operator) {
+      res.status(400);
+      throw new Error('Numéro de téléphone et opérateur Mobile Money requis.');
+    }
+
+    const cleanPhone = String(phoneNumber).replace(/[^0-9]/g, '');
+    const cleanOperator = String(operator).toUpperCase().trim();
+    const cleanCountry = String(country || 'CM').toUpperCase().trim();
+
+    if (cleanCountry === 'BF' && amount % 100 !== 0) {
+      res.status(400);
+      throw new Error('Pour le Burkina Faso (BF), le montant doit être un multiple de 100.');
+    }
+
+    const payload = {
+      amount,
+      currency,
+      country: cleanCountry,
+      phoneNumber: cleanPhone,
+      operator: cleanOperator,
+      external_reference: externalReference,
+      customer_email: (customerEmail || 'vendeur@marketivo.com').trim()
+    };
+    if (otp && String(otp).trim()) {
+      payload.otp = String(otp).trim();
+    }
+
+    try {
+      const response = await axios.post(`${IKEEPAY_BASE_URL}/h2h-payin`, payload, {
+        headers: {
+          'x-api-key': settings.ikeepaySecretKey,
+          'Content-Type': 'application/json'
+        },
+        timeout: 30000
+      });
+
+      const respData = response.data || {};
+      const providerRef = respData?.data?.provider_reference || respData?.provider_reference || '';
+      const paymentLink = respData?.payment_link || respData?.data?.payment_link || '';
+      const txStatus = (respData?.data?.status || respData?.status || 'pending').toLowerCase();
+      const isPaidNow = txStatus === 'completed' || txStatus === 'success';
+
+      await PlanPayment.create({
+        plan: plan._id,
+        duration: duration === 'quarterly' ? 'quarterly' : 'monthly',
+        amount,
+        currency,
+        paymentMethod: 'ikeepay',
+        operator: cleanOperator,
+        phoneNumber: cleanPhone,
+        country: cleanCountry,
+        customerEmail: payload.customer_email,
+        externalReference,
+        providerReference: providerRef,
+        paymentLink,
+        status: isPaidNow ? 'PAID' : 'PENDING',
+        paidAt: isPaidNow ? new Date() : undefined
+      });
+
+      return res.json({
+        success: true,
+        external_reference: externalReference,
+        provider_reference: providerRef,
+        payment_link: paymentLink,
+        status: isPaidNow ? 'PAID' : 'PENDING',
+        isPaid: isPaidNow,
+        amount,
+        currency,
+        message: respData?.message || 'Demande de paiement envoyée. Veuillez valider sur votre téléphone.'
+      });
+    } catch (error) {
+      const msg = error.response?.data?.message || error.response?.data?.error || error.message || 'Échec initialisation paiement iKeepay';
+      res.status(error.response?.status || 500);
+      throw new Error(msg);
+    }
+  }
+
+  res.status(400);
+  throw new Error('Méthode de paiement non supportée pour la souscription.');
+});
+
+// @desc    Verify pre-registration plan payment
+// @route   GET /api/subscriptions/plan-payment/verify/:reference
+// @access  Public
+const verifyPlanPayment = asyncHandler(async (req, res) => {
+  const { reference } = req.params;
+  const planPayment = await PlanPayment.findOne({
+    $or: [
+      { externalReference: reference },
+      { providerReference: reference }
+    ]
+  }).populate('plan', 'name price commission duration maxProducts isFree');
+
+  if (!planPayment) {
+    res.status(404);
+    throw new Error('Paiement de plan introuvable');
+  }
+
+  if (planPayment.status === 'PENDING' && planPayment.paymentMethod === 'ikeepay') {
+    const settings = await Settings.findById('main');
+    if (settings?.ikeepaySecretKey) {
+      try {
+        const resp = await axios.get(
+          `${IKEEPAY_BASE_URL}/h2h-verify/${encodeURIComponent(planPayment.externalReference)}`,
+          {
+            headers: { 'x-api-key': settings.ikeepaySecretKey },
+            timeout: 15000
+          }
+        );
+        const txData = resp.data?.data || resp.data || {};
+        const txStatus = (txData?.status || '').toLowerCase();
+        if (txStatus === 'completed' || txStatus === 'success') {
+          planPayment.status = 'PAID';
+          planPayment.paidAt = planPayment.paidAt || new Date();
+          if (txData?.provider_reference) {
+            planPayment.providerReference = txData.provider_reference;
+          }
+          await planPayment.save();
+        } else if (txStatus === 'failed') {
+          planPayment.status = 'FAILED';
+          await planPayment.save();
+        }
+      } catch (e) {
+        // Ne pas bloquer si verify iKeepay retourne temporairement pending/404
+      }
+    }
+  }
+
+  res.json({
+    success: true,
+    externalReference: planPayment.externalReference,
+    providerReference: planPayment.providerReference,
+    status: planPayment.status,
+    isPaid: planPayment.status === 'PAID',
+    used: Boolean(planPayment.usedByVendor),
+    amount: planPayment.amount,
+    currency: planPayment.currency,
+    duration: planPayment.duration,
+    plan: planPayment.plan
+  });
+});
+
 module.exports = {
   getActivePlans,
   getMySubscription,
   subscribeToPlan,
+  initiatePlanPayment,
+  verifyPlanPayment,
   getAllPlansAdmin,
   createPlan,
   updatePlan,

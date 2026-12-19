@@ -1,6 +1,6 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
-import { Store, User, Mail, Lock, Phone, MapPin, Globe, ArrowRight, CheckCircle, Star } from 'lucide-react';
+import { Store, User, Mail, Lock, Phone, MapPin, Globe, ArrowRight, CheckCircle, Star, CreditCard, Loader } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../config/api';
 import AuthContext from '../context/AuthContext';
@@ -10,9 +10,15 @@ const VendorRegister = () => {
   const [searchParams] = useSearchParams();
   const selectedPlanId = searchParams.get('planId');
   const selectedPlanName = searchParams.get('planName') || 'Standard';
+  const duration = searchParams.get('duration') === 'quarterly' ? 'quarterly' : 'monthly';
+  const paymentRef = searchParams.get('paymentRef') || '';
   const { login, user } = useContext(AuthContext);
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [checkingPayment, setCheckingPayment] = useState(Boolean(selectedPlanId));
+  const [paymentRequired, setPaymentRequired] = useState(false);
+  const [paymentVerified, setPaymentVerified] = useState(false);
+  const [createdSession, setCreatedSession] = useState(null);
   const [error, setError] = useState('');
   const [form, setForm] = useState({
     fullName: '',
@@ -30,6 +36,42 @@ const VendorRegister = () => {
 
   const countries = ['Cameroun', 'Côte d\'Ivoire', 'Sénégal', 'Gabon', 'Congo', 'Tchad', 'RCA'];
 
+  useEffect(() => {
+    const verifyPlanPrerequisite = async () => {
+      if (!selectedPlanId) {
+        setCheckingPayment(false);
+        return;
+      }
+      try {
+        const { data: plans } = await axios.get(`${API_URL}/api/subscriptions/plans`);
+        const found = Array.isArray(plans) ? plans.find(p => (p._id || p.id) === selectedPlanId) : null;
+        if (found && !found.isFree && Number(found.price) > 0) {
+          if (!paymentRef) {
+            setPaymentRequired(true);
+            setPaymentVerified(false);
+          } else {
+            const { data: payCheck } = await axios.get(`${API_URL}/api/subscriptions/plan-payment/verify/${encodeURIComponent(paymentRef)}`);
+            if (payCheck?.isPaid && !payCheck?.used) {
+              setPaymentRequired(false);
+              setPaymentVerified(true);
+            } else {
+              setPaymentRequired(true);
+              setPaymentVerified(false);
+            }
+          }
+        } else {
+          setPaymentRequired(false);
+          setPaymentVerified(true);
+        }
+      } catch (e) {
+        if (!paymentRef) setPaymentRequired(false);
+      } finally {
+        setCheckingPayment(false);
+      }
+    };
+    verifyPlanPrerequisite();
+  }, [selectedPlanId, paymentRef]);
+
   const handleChange = (e) => {
     setForm({ ...form, [e.target.name]: e.target.value });
     setError('');
@@ -44,17 +86,51 @@ const VendorRegister = () => {
     setLoading(true);
     setError('');
     try {
-      const payload = { ...form };
+      const payload = { ...form, duration };
       if (selectedPlanId) payload.planId = selectedPlanId;
+      if (paymentRef) payload.planPaymentRef = paymentRef;
       const { data } = await axios.post(`${API_URL}/api/vendors/register`, payload);
       login(data);
-      navigate('/vendor/dashboard');
+      setCreatedSession(data);
+      setStep(3);
     } catch (err) {
+      if (err.response?.status === 402 && selectedPlanId) {
+        setPaymentRequired(true);
+      }
       setError(err.response?.data?.message || 'Erreur lors de l\'inscription');
     } finally {
       setLoading(false);
     }
   };
+
+  if (createdSession) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-emerald-50 to-orange-50 flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl shadow-xl p-8 max-w-md w-full text-center space-y-4">
+          <CheckCircle size={54} className="text-emerald-500 mx-auto" />
+          <h2 className="text-2xl font-extrabold text-gray-900">Boutique créée avec succès !</h2>
+          <p className="text-sm text-gray-600">
+            Votre compte vendeur (<span className="font-semibold">{createdSession.email}</span>) et votre boutique <strong>{createdSession.vendor?.shopName}</strong> sont actifs avec le plan <strong>{selectedPlanName}</strong>.
+          </p>
+          <div className="flex flex-col gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => navigate('/vendor/dashboard')}
+              className="w-full bg-orange-500 hover:bg-orange-600 text-white px-6 py-3 rounded-xl font-bold shadow"
+            >
+              Accéder à mon Dashboard Vendeur (Connecté)
+            </button>
+            <Link
+              to="/login"
+              className="w-full bg-gray-100 hover:bg-gray-200 text-gray-700 px-6 py-2.5 rounded-xl text-sm font-semibold"
+            >
+              Aller à la page de connexion
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (user && user.role === 'VENDOR') {
     return (
@@ -90,23 +166,56 @@ const VendorRegister = () => {
         </div>
 
         {/* Steps indicator */}
-        <div className="flex items-center justify-center gap-4 mb-8">
-          {[1, 2].map((s) => (
-            <div key={s} className="flex items-center gap-2">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
-                step >= s ? 'bg-orange-500 text-white' : 'bg-gray-200 text-gray-500'
+        <div className="flex items-center justify-center gap-2 sm:gap-3 mb-8 flex-wrap">
+          {[
+            { num: 1, label: 'Paiement plan', done: paymentVerified || !selectedPlanId },
+            { num: 2, label: 'Inscription', active: step === 1, done: step > 1 },
+            { num: 3, label: 'Boutique', active: step === 2, done: step > 2 },
+            { num: 4, label: 'Connexion', active: step === 3, done: false }
+          ].map((s, idx) => (
+            <div key={s.num} className="flex items-center gap-1.5">
+              <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
+                s.done ? 'bg-emerald-500 text-white' : s.active ? 'bg-orange-500 text-white' : 'bg-gray-200 text-gray-500'
               }`}>
-                {s}
+                {s.done ? '✓' : s.num}
               </div>
-              <span className={`text-sm ${step >= s ? 'text-orange-600 font-medium' : 'text-gray-400'}`}>
-                {s === 1 ? 'Compte' : 'Boutique'}
+              <span className={`text-xs sm:text-sm ${s.done ? 'text-emerald-700 font-medium' : s.active ? 'text-orange-600 font-bold' : 'text-gray-400'}`}>
+                {s.label}
               </span>
-              {s < 2 && <div className={`w-12 h-0.5 ${step > s ? 'bg-orange-500' : 'bg-gray-200'}`} />}
+              {idx < 3 && <div className={`w-5 h-0.5 ${s.done ? 'bg-emerald-500' : 'bg-gray-200'}`} />}
             </div>
           ))}
         </div>
 
-        {/* Form */}
+        {checkingPayment ? (
+          <div className="bg-white rounded-2xl shadow-lg p-10 text-center">
+            <Loader className="w-8 h-8 animate-spin text-orange-500 mx-auto mb-3" />
+            <p className="text-sm text-gray-500">Vérification du plan sélectionné...</p>
+          </div>
+        ) : paymentRequired ? (
+          <div className="bg-white rounded-2xl shadow-lg p-8 text-center space-y-4">
+            <CreditCard size={46} className="text-orange-500 mx-auto" />
+            <h2 className="text-xl font-bold text-gray-900">Paiement du plan requis avant inscription</h2>
+            <p className="text-sm text-gray-600">
+              Vous avez sélectionné le plan payant <strong>{selectedPlanName}</strong>. Réglez d'abord votre abonnement pour débloquer la création de votre compte et de votre boutique.
+            </p>
+            <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+              <Link
+                to={`/vendor/plan-checkout?planId=${selectedPlanId}&duration=${duration}`}
+                className="px-6 py-3 bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2"
+              >
+                <CreditCard size={16} /> Payer le plan {selectedPlanName} maintenant
+              </Link>
+              <Link
+                to="/pricing"
+                className="px-6 py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-semibold text-sm"
+              >
+                Changer de plan
+              </Link>
+            </div>
+          </div>
+        ) : (
+        /* Form */
         <form onSubmit={handleSubmit} className="bg-white rounded-2xl shadow-lg p-6 sm:p-8">
           {error && (
             <div className="bg-red-50 text-red-600 px-4 py-3 rounded-xl mb-6 text-sm">{error}</div>
@@ -289,6 +398,7 @@ const VendorRegister = () => {
             Déjà vendeur ? <Link to="/login" className="text-orange-500 font-medium hover:underline">Connectez-vous</Link>
           </p>
         </form>
+        )}
 
         {/* Avantages */}
         <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-4">

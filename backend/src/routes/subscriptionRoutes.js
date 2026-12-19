@@ -4,6 +4,8 @@ const {
   getActivePlans,
   getMySubscription,
   subscribeToPlan,
+  initiatePlanPayment,
+  verifyPlanPayment,
   getAllPlansAdmin,
   createPlan,
   updatePlan,
@@ -17,6 +19,8 @@ const { protect, admin, vendor } = require('../middleware/auth');
 
 // Routes publiques
 router.get('/plans', getActivePlans);
+router.post('/plan-payment/initiate', initiatePlanPayment);
+router.get('/plan-payment/verify/:reference', verifyPlanPayment);
 
 // Routes vendeur
 router.get('/me', protect, vendor, getMySubscription);

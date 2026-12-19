@@ -6,6 +6,10 @@ const Product = require('../models/Product');
 const Order = require('../models/Order');
 const SubscriptionPlan = require('../models/SubscriptionPlan');
 const UserSubscription = require('../models/UserSubscription');
+const PlanPayment = require('../models/PlanPayment');
+const Settings = require('../models/Settings');
+const axios = require('axios');
+const { creditAdminWallet } = require('../services/walletService');
 const generateToken = require('../utils/generateToken');
 
 // Fonction pour générer un slug
@@ -22,7 +26,10 @@ const generateSlug = (name) => {
 // @route   POST /api/vendors/register
 // @access  Public
 const registerVendor = asyncHandler(async (req, res) => {
-  const { fullName, email, password, shopName, phone, whatsapp, city, country, businessType, description, planId } = req.body;
+  const {
+    fullName, email, password, shopName, phone, whatsapp, city, country,
+    businessType, description, planId, duration, planPaymentRef, paymentReference
+  } = req.body;
 
   if (!fullName || !email || !password || !shopName || !phone) {
     res.status(400);
@@ -39,6 +46,71 @@ const registerVendor = asyncHandler(async (req, res) => {
   if (shopExists) {
     res.status(400);
     throw new Error('Ce nom de boutique est déjà pris');
+  }
+
+  // Déterminer le plan choisi et vérifier le paiement préalable si plan payant
+  let selectedPlan = null;
+  if (planId) {
+    selectedPlan = await SubscriptionPlan.findById(planId);
+  }
+  if (!selectedPlan) {
+    selectedPlan = await SubscriptionPlan.findOne({ isFree: true, isActive: true });
+  }
+
+  let verifiedPlanPayment = null;
+  if (selectedPlan && !selectedPlan.isFree && Number(selectedPlan.price) > 0) {
+    const refCode = (planPaymentRef || paymentReference || '').trim();
+    if (!refCode) {
+      res.status(402);
+      throw new Error('Paiement requis : veuillez d\'abord payer ce plan avant de créer votre compte et votre boutique.');
+    }
+
+    verifiedPlanPayment = await PlanPayment.findOne({
+      $or: [
+        { externalReference: refCode },
+        { providerReference: refCode }
+      ]
+    });
+
+    if (!verifiedPlanPayment || verifiedPlanPayment.plan.toString() !== selectedPlan._id.toString()) {
+      res.status(402);
+      throw new Error('Référence de paiement invalide pour le plan sélectionné.');
+    }
+
+    if (verifiedPlanPayment.usedByVendor) {
+      res.status(400);
+      throw new Error('Ce paiement a déjà été utilisé pour activer une boutique.');
+    }
+
+    // Dernière vérification en direct auprès d'iKeepay si le webhook n'est pas encore arrivé
+    if (verifiedPlanPayment.status === 'PENDING' && verifiedPlanPayment.paymentMethod === 'ikeepay') {
+      const settings = await Settings.findById('main');
+      if (settings?.ikeepaySecretKey) {
+        try {
+          const resp = await axios.get(
+            `https://api.ikeepay.com/h2h-verify/${encodeURIComponent(verifiedPlanPayment.externalReference)}`,
+            { headers: { 'x-api-key': settings.ikeepaySecretKey }, timeout: 15000 }
+          );
+          const txData = resp.data?.data || resp.data || {};
+          const txStatus = (txData?.status || '').toLowerCase();
+          if (txStatus === 'completed' || txStatus === 'success') {
+            verifiedPlanPayment.status = 'PAID';
+            verifiedPlanPayment.paidAt = new Date();
+            if (txData?.provider_reference) {
+              verifiedPlanPayment.providerReference = txData.provider_reference;
+            }
+            await verifiedPlanPayment.save();
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+    }
+
+    if (verifiedPlanPayment.status !== 'PAID') {
+      res.status(402);
+      throw new Error('Votre paiement n\'est pas encore confirmé. Veuillez finaliser le paiement avant de créer votre boutique.');
+    }
   }
 
   // Générer slug unique pour la boutique
@@ -62,7 +134,7 @@ const registerVendor = asyncHandler(async (req, res) => {
     role: 'VENDOR'
   });
 
-  // Créer le profil vendeur (auto-approuvé car pas de paiement requis pour l'instant)
+  // Créer le profil vendeur
   const vendor = await Vendor.create({
     user: user._id,
     shopName,
@@ -74,6 +146,7 @@ const registerVendor = asyncHandler(async (req, res) => {
     city: city || '',
     country: country || 'Cameroun',
     businessType: businessType || 'individual',
+    visibilityScore: selectedPlan ? (selectedPlan.visibilityLevel || 1) * 25 : 25,
     status: 'APPROVED'
   });
 
@@ -81,28 +154,21 @@ const registerVendor = asyncHandler(async (req, res) => {
   user.vendor = vendor._id;
   await user.save();
 
-  // Déterminer le plan à assigner
-  let selectedPlan = null;
-  if (planId) {
-    selectedPlan = await SubscriptionPlan.findById(planId);
-  }
-
-  // Si pas de plan choisi ou plan introuvable, utiliser le plan gratuit
-  if (!selectedPlan) {
-    selectedPlan = await SubscriptionPlan.findOne({ isFree: true, isActive: true });
-  }
-
   if (selectedPlan) {
-    // Démarrer à minuit du jour d'inscription
     const startDate = new Date();
     startDate.setHours(0, 0, 0, 0);
 
+    const effectiveDuration = verifiedPlanPayment?.duration || duration || 'monthly';
     const endDate = new Date(startDate);
     if (selectedPlan.isFree) {
       endDate.setFullYear(endDate.getFullYear() + 10);
+    } else if (effectiveDuration === 'quarterly') {
+      endDate.setDate(endDate.getDate() + 90);
     } else {
       endDate.setDate(endDate.getDate() + (selectedPlan.duration || 30));
     }
+
+    const paidAmount = verifiedPlanPayment ? verifiedPlanPayment.amount : 0;
 
     await UserSubscription.create({
       vendor: vendor._id,
@@ -119,9 +185,30 @@ const registerVendor = asyncHandler(async (req, res) => {
       status: 'ACTIVE',
       startDate,
       endDate,
-      paymentMethod: 'free',
-      amountPaid: 0
+      paymentMethod: verifiedPlanPayment ? 'mobile_money' : 'free',
+      paymentReference: verifiedPlanPayment ? verifiedPlanPayment.externalReference : '',
+      amountPaid: paidAmount,
+      currency: verifiedPlanPayment?.currency || selectedPlan.currency || 'XAF'
     });
+
+    if (verifiedPlanPayment) {
+      verifiedPlanPayment.usedByVendor = vendor._id;
+      verifiedPlanPayment.usedAt = new Date();
+      await verifiedPlanPayment.save();
+
+      if (paidAmount > 0) {
+        try {
+          await creditAdminWallet({
+            type: 'SUBSCRIPTION_REVENUE',
+            amount: paidAmount,
+            reference: verifiedPlanPayment.externalReference,
+            description: `Abonnement vendeur "${selectedPlan.name}" à l'inscription - ${vendor.shopName}`
+          });
+        } catch (wErr) {
+          console.error('Erreur crédit portefeuille admin inscription plan:', wErr);
+        }
+      }
+    }
   }
 
   res.status(201).json({

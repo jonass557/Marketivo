@@ -4,6 +4,7 @@ const Settings = require('../models/Settings');
 const Order = require('../models/Order');
 const Vendor = require('../models/Vendor');
 const Withdrawal = require('../models/Withdrawal');
+const PlanPayment = require('../models/PlanPayment');
 const { createNotification } = require('./notificationController');
 const { creditOrderWallets } = require('../services/walletService');
 const axios = require('axios');
@@ -596,8 +597,26 @@ const verifyIkeepayPayment = asyncHandler(async (req, res) => {
     const externalRef = txData?.external_reference || reference;
 
     let order = null;
+    let planPayment = null;
     if (txType === 'payout') {
       await applyIkeepayPayoutStatus(externalRef, providerRef, txStatus);
+    } else if ((externalRef || '').startsWith('PLAN_PAY_')) {
+      planPayment = await PlanPayment.findOne({
+        $or: [
+          { externalReference: externalRef },
+          ...(providerRef ? [{ providerReference: providerRef }] : [{ providerReference: reference }])
+        ]
+      });
+      if (planPayment) {
+        if (txStatus === 'completed' || txStatus === 'success') {
+          planPayment.status = 'PAID';
+          planPayment.paidAt = planPayment.paidAt || new Date();
+        } else if (txStatus === 'failed') {
+          planPayment.status = 'FAILED';
+        }
+        if (providerRef) planPayment.providerReference = providerRef;
+        await planPayment.save();
+      }
     } else {
       order = await findOrderByIkeepayRef(externalRef, providerRef || reference);
       await applyIkeepayOrderStatus(order, txStatus, providerRef, req.app.get('io'));
@@ -609,7 +628,8 @@ const verifyIkeepayPayment = asyncHandler(async (req, res) => {
       type: txType,
       data: txData,
       isPaid: txStatus === 'completed' || txStatus === 'success',
-      orderId: order?._id
+      orderId: order?._id,
+      planPaymentRef: planPayment?.externalReference
     });
   } catch (error) {
     console.error('Erreur iKeepay Verify:', error.response?.data || error.message);
@@ -677,12 +697,32 @@ const ikeepayWebhook = asyncHandler(async (req, res) => {
   const normalizedStatus = (status || '').toLowerCase();
 
   if (normalizedType === 'payin') {
-    const order = await findOrderByIkeepayRef(external_reference, provider_reference);
-    if (order) {
-      await applyIkeepayOrderStatus(order, normalizedStatus, provider_reference, req.app.get('io'));
-      console.log(`✅ Commande ${order._id} mise à jour (${normalizedStatus}) via Webhook iKeepay (${event})`);
+    if ((external_reference || '').startsWith('PLAN_PAY_')) {
+      const planPay = await PlanPayment.findOne({
+        $or: [
+          ...(external_reference ? [{ externalReference: external_reference }] : []),
+          ...(provider_reference ? [{ providerReference: provider_reference }] : [])
+        ]
+      });
+      if (planPay) {
+        if (normalizedStatus === 'completed' || normalizedStatus === 'success') {
+          planPay.status = 'PAID';
+          planPay.paidAt = planPay.paidAt || new Date();
+        } else if (normalizedStatus === 'failed') {
+          planPay.status = 'FAILED';
+        }
+        if (provider_reference) planPay.providerReference = provider_reference;
+        await planPay.save();
+        console.log(`✅ Paiement plan vendeur ${planPay.externalReference} mis à jour (${normalizedStatus}) via Webhook iKeepay`);
+      }
     } else {
-      console.warn(`⚠️ Commande non trouvée pour la référence ${external_reference}`);
+      const order = await findOrderByIkeepayRef(external_reference, provider_reference);
+      if (order) {
+        await applyIkeepayOrderStatus(order, normalizedStatus, provider_reference, req.app.get('io'));
+        console.log(`✅ Commande ${order._id} mise à jour (${normalizedStatus}) via Webhook iKeepay (${event})`);
+      } else {
+        console.warn(`⚠️ Commande non trouvée pour la référence ${external_reference}`);
+      }
     }
   } else if (normalizedType === 'payout') {
     await applyIkeepayPayoutStatus(external_reference, provider_reference, normalizedStatus);

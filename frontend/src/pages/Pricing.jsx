@@ -151,7 +151,10 @@ const Pricing = () => {
                     ))}
                   </ul>
 
-                  <Link to={`/vendor/register?planId=${plan._id || plan.id}&planName=${encodeURIComponent(plan.name)}`}
+                  <Link to={plan.isFree || price <= 0
+                    ? `/vendor/register?planId=${plan._id || plan.id}&planName=${encodeURIComponent(plan.name)}&duration=${duration}`
+                    : `/vendor/plan-checkout?planId=${plan._id || plan.id}&duration=${duration}`
+                  }
                     className={`w-full py-3 rounded-xl text-sm font-bold text-center flex items-center justify-center gap-2 transition-all ${
                       plan.isRecommended
                         ? 'text-white hover:opacity-90'
@@ -160,7 +163,7 @@ const Pricing = () => {
                           : 'text-white hover:opacity-90'
                     }`}
                     style={!plan.isFree ? { backgroundColor: plan.color } : {}}>
-                    {plan.isFree ? 'Commencer gratuitement' : 'Choisir ce plan'} <ArrowRight size={16} />
+                    {plan.isFree || price <= 0 ? 'Commencer gratuitement' : 'Payer et choisir ce plan'} <ArrowRight size={16} />
                   </Link>
                 </div>
               );

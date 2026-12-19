@@ -24,6 +24,7 @@ const WithdrawalFeeRule = require('./WithdrawalFeeRule');
 const AdminWallet = require('./AdminWallet');
 const WalletTransaction = require('./WalletTransaction');
 const StaticPage = require('./StaticPage');
+const PlanPayment = require('./PlanPayment');
 
 module.exports = {
   User,
@@ -51,5 +52,6 @@ module.exports = {
   WithdrawalFeeRule,
   AdminWallet,
   WalletTransaction,
-  StaticPage
+  StaticPage,
+  PlanPayment
 };
