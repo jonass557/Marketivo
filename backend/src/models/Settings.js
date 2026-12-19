@@ -89,6 +89,7 @@ const settingsSchema = new mongoose.Schema({
 
   // iKeepay Mobile Money (H2H - Live)
   enableIkeepay: { type: Boolean, default: true },
+  ikeepayPublicKey: String,
   ikeepaySecretKey: String,
 
   // Extension internationale (Cahier des charges Section 15)

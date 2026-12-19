@@ -113,6 +113,7 @@ const updateSettings = asyncHandler(async (req, res) => {
     cinetpayMode,
     // iKeepay
     enableIkeepay,
+    ikeepayPublicKey,
     ikeepaySecretKey,
     // SEO
     metaTitle,
@@ -184,6 +185,7 @@ const updateSettings = asyncHandler(async (req, res) => {
     cinetpaySecretKey: cinetpaySecretKey ?? settings.cinetpaySecretKey,
     cinetpayMode: cinetpayMode ?? settings.cinetpayMode,
     enableIkeepay: enableIkeepay !== undefined ? enableIkeepay : settings.enableIkeepay,
+    ikeepayPublicKey: ikeepayPublicKey !== undefined ? String(ikeepayPublicKey).trim() : settings.ikeepayPublicKey,
     metaTitle: metaTitle ?? settings.metaTitle,
     metaDescription: metaDescription ?? settings.metaDescription,
     footerEmail: footerEmail ?? settings.footerEmail,

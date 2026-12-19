@@ -83,6 +83,7 @@ const Settings = () => {
     cinetpayMode: 'test',
     // iKeepay Mobile Money (H2H)
     enableIkeepay: false,
+    ikeepayPublicKey: '',
     ikeepaySecretKey: '',
     hasIkeepaySecretKey: false,
     // SEO
@@ -1438,6 +1439,43 @@ const Settings = () => {
                         <Copy size={13} /> Copier
                       </button>
                     </div>
+                  </div>
+
+                  {/* Clé Publique iKeepay */}
+                  <div className="border border-gray-200 rounded-xl p-4 bg-gray-50 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-sm font-semibold text-gray-800">
+                        Clé Publique iKeepay (<span className="font-mono text-xs text-orange-600">PUBLIC_KEY</span>)
+                      </label>
+                      {settings.ikeepayPublicKey && (
+                        <span className="text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-medium">
+                          Renseignée
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={settings.ikeepayPublicKey || ''}
+                        onChange={(e) => handleChange('ikeepayPublicKey', e.target.value)}
+                        placeholder="Collez ici votre clé publique iKeepay (ex: pk_live_... ou public_key)..."
+                        className="flex-1 px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 font-mono text-sm bg-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleSave(
+                          { ...settings, ikeepayPublicKey: (settings.ikeepayPublicKey || '').trim() },
+                          'Clé Publique iKeepay enregistrée !'
+                        )}
+                        className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                      >
+                        Enregistrer
+                      </button>
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      Optionnelle pour l'API H2H serveur (qui utilise la clé secrète <code className="bg-gray-200 px-1 rounded">x-api-key</code>), mais utile si votre console iKeepay fournit un couple Clé Publique / Clé Secrète.
+                    </p>
                   </div>
 
                   {/* Clé API Secrète - Sécurisée : modifiable / remplaçable uniquement, non copiable */}
