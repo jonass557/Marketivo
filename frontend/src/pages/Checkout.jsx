@@ -39,7 +39,7 @@ const Checkout = () => {
   
   // État spécifique pour le paiement Mobile Money (iKeepay)
   const [ikeepayDetails, setIkeepayDetails] = useState({
-    country: 'CI',
+    country: 'CM',
     operator: 'ORANGE',
     phone: '',
     otp: ''
@@ -47,6 +47,8 @@ const Checkout = () => {
   const [ikeepayModalOpen, setIkeepayModalOpen] = useState(false);
   const [ikeepayStatus, setIkeepayStatus] = useState('idle'); // 'idle' | 'pending' | 'success' | 'failed' | 'timeout'
   const [ikeepayReference, setIkeepayReference] = useState('');
+  const [ikeepayFormattedPhone, setIkeepayFormattedPhone] = useState('');
+  const [ikeepayPaymentLink, setIkeepayPaymentLink] = useState('');
   const [ikeepayCheckLoading, setIkeepayCheckLoading] = useState(false);
 
   // État pour le modal d'avis
@@ -239,7 +241,7 @@ const Checkout = () => {
           const config = user?.token ? { headers: { Authorization: `Bearer ${user.token}` } } : {};
           axios.get(`${API_URL}/api/payments/ikeepay/verify/${pending.reference}`, config)
             .then(({ data }) => {
-              if (data.isPaid || data.status === 'completed' || data.status === 'success') {
+              if (data.isPaid === true || data.status === 'completed') {
                 localStorage.removeItem('pendingIkeepayOrder');
                 setCreatedOrderId(data.orderId || pending.orderId);
                 setOrderSuccess({ order: { id: data.orderId || pending.orderId } });
@@ -409,8 +411,12 @@ const Checkout = () => {
       if (formData.paymentMethod === 'ikeepay') {
         // Paiement Mobile Money direct iKeepay (H2H)
         await handleIkeepayPayment(orderId, total);
-      } else if (formData.paymentMethod === 'cod' || formData.paymentMethod === 'momo' || formData.paymentMethod === 'om') {
-        // Paiement à la livraison ou Mobile Money local - Succès direct
+      } else if (formData.paymentMethod === 'momo' || formData.paymentMethod === 'om') {
+        // Routage Mobile Money MTN / Orange via la passerelle iKeepay H2H (débit réel)
+        const forcedOperator = formData.paymentMethod === 'momo' ? 'MTN' : 'ORANGE';
+        await handleIkeepayPayment(orderId, total, forcedOperator);
+      } else if (formData.paymentMethod === 'cod') {
+        // Paiement à la livraison uniquement (produits physiques)
         setOrderSuccess(data);
         clearCart();
         localStorage.removeItem('checkoutFormData'); // Nettoyer après commande réussie
@@ -532,7 +538,7 @@ const Checkout = () => {
   };
 
   // Paiement iKeepay Mobile Money (H2H)
-  const handleIkeepayPayment = async (orderId, amount) => {
+  const handleIkeepayPayment = async (orderId, amount, operatorOverride = null) => {
     try {
       setPaymentLoading(true);
       const config = user?.token ? { headers: { Authorization: `Bearer ${user.token}` } } : {};
@@ -542,27 +548,36 @@ const Checkout = () => {
         throw new Error('Veuillez saisir votre numéro de téléphone Mobile Money');
       }
 
-      if ((ikeepayDetails.country || 'CI') === 'BF' && Number(amount) % 100 !== 0) {
+      const selectedCountry = ikeepayDetails.country || 'CM';
+      const selectedOperator = operatorOverride || ikeepayDetails.operator || 'ORANGE';
+
+      if (selectedCountry === 'BF' && Number(amount) % 100 !== 0) {
         throw new Error('Pour le Burkina Faso (BF), le montant de paiement doit être un multiple de 100.');
       }
 
       const { data } = await axios.post(`${API_URL}/api/payments/ikeepay/payin`, {
         orderId,
         amount,
-        currency: settings?.currency || 'XOF',
-        country: ikeepayDetails.country || 'CI',
-        operator: ikeepayDetails.operator || 'ORANGE',
+        currency: settings?.currency || 'XAF',
+        country: selectedCountry,
+        operator: selectedOperator,
         phoneNumber: phoneToUse,
         otp: ikeepayDetails.otp?.trim() || undefined
       }, config);
 
+      setIkeepayFormattedPhone(data.formattedPhone || phoneToUse);
+      setIkeepayPaymentLink(data.payment_link || '');
+
       if (data.payment_link) {
         // Redirection vers le lien de paiement externe (Wave ou Orange web)
         localStorage.setItem('pendingIkeepayOrder', JSON.stringify({ orderId, reference: data.external_reference }));
-        clearCart();
-        window.location.href = data.payment_link;
+        setIkeepayReference(data.external_reference);
+        setIkeepayStatus('pending');
+        setIkeepayModalOpen(true);
+        startIkeepayPolling(data.external_reference, orderId);
+        window.open(data.payment_link, '_blank', 'noopener,noreferrer');
       } else {
-        // Débit Push direct sur le téléphone mobile
+        // Débit Push USSD direct sur le téléphone mobile
         setIkeepayReference(data.external_reference);
         setIkeepayStatus('pending');
         setIkeepayModalOpen(true);
@@ -588,7 +603,7 @@ const Checkout = () => {
         const config = user?.token ? { headers: { Authorization: `Bearer ${user.token}` } } : {};
         const { data } = await axios.get(`${API_URL}/api/payments/ikeepay/verify/${reference}`, config);
 
-        if (data.isPaid || data.status === 'completed' || data.status === 'success') {
+        if (data.isPaid === true || data.status === 'completed') {
           clearInterval(interval);
           setIkeepayStatus('success');
           clearCart();
@@ -621,7 +636,7 @@ const Checkout = () => {
       const config = user?.token ? { headers: { Authorization: `Bearer ${user.token}` } } : {};
       const { data } = await axios.get(`${API_URL}/api/payments/ikeepay/verify/${ikeepayReference}`, config);
 
-      if (data.isPaid || data.status === 'completed' || data.status === 'success') {
+      if (data.isPaid === true || data.status === 'completed') {
         setIkeepayStatus('success');
         clearCart();
         localStorage.removeItem('checkoutFormData');
@@ -1556,8 +1571,8 @@ const Checkout = () => {
                           onChange={(e) => setIkeepayDetails({ ...ikeepayDetails, country: e.target.value })}
                           className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-orange-500"
                         >
-                          <option value="CI">🇨🇮 Côte d'Ivoire (+225)</option>
                           <option value="CM">🇨🇲 Cameroun (+237)</option>
+                          <option value="CI">🇨🇮 Côte d'Ivoire (+225)</option>
                           <option value="SN">🇸🇳 Sénégal (+221)</option>
                           <option value="BF">🇧🇫 Burkina Faso (+226)</option>
                           <option value="BJ">🇧🇯 Bénin (+229)</option>
@@ -1596,7 +1611,7 @@ const Checkout = () => {
                         type="tel"
                         value={ikeepayDetails.phone || formData.phone}
                         onChange={(e) => setIkeepayDetails({ ...ikeepayDetails, phone: e.target.value })}
-                        placeholder="Ex: 2250700000000 ou 0700000000"
+                        placeholder="Ex: 237670000000 ou 670000000"
                         className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-orange-500"
                         required
                       />
@@ -1834,11 +1849,27 @@ const Checkout = () => {
                     Une demande de débit de <strong className="text-orange-600">{formatPrice(total)}</strong> a été envoyée au :
                   </p>
                   <p className="font-mono font-bold text-base bg-white p-2 rounded border border-orange-200 text-center text-gray-800">
-                    📱 {ikeepayDetails.phone || formData.phone} ({ikeepayDetails.operator})
+                    📱 {ikeepayFormattedPhone || ikeepayDetails.phone || formData.phone} ({ikeepayDetails.operator})
                   </p>
                   <p className="text-xs text-gray-600">
                     👉 <strong>Action requise :</strong> Consultez votre téléphone et tapez votre code secret Mobile Money pour valider la transaction.
                   </p>
+                  {(ikeepayDetails.country || 'CM') === 'CM' && (
+                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                      Si aucun popup n'apparaît automatiquement : composez{' '}
+                      <strong>{ikeepayDetails.operator === 'MTN' ? '*126#' : '#150*50#'}</strong> sur votre téléphone.
+                    </p>
+                  )}
+                  {ikeepayPaymentLink && (
+                    <a
+                      href={ikeepayPaymentLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 w-full py-2 bg-white border border-orange-300 text-orange-700 rounded-lg text-xs font-bold hover:bg-orange-100"
+                    >
+                      <ExternalLink size={14} /> Ouvrir la page de paiement Mobile Money
+                    </a>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-center gap-2 text-xs text-gray-500 pt-2">

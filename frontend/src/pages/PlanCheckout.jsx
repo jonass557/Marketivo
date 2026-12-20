@@ -74,7 +74,12 @@ const PlanCheckout = () => {
         setPlan(found || null);
 
         if (methodsRes.status === 'fulfilled' && methodsRes.value?.data) {
-          setGatewayEnabled(methodsRes.value.data.ikeepay !== false);
+          const methodsData = methodsRes.value.data;
+          if (Array.isArray(methodsData)) {
+            setGatewayEnabled(methodsData.some(m => m.id === 'ikeepay'));
+          } else {
+            setGatewayEnabled(methodsData.ikeepay !== false);
+          }
         }
 
         // Si plan gratuit, passer directement à l'inscription
@@ -178,7 +183,7 @@ const PlanCheckout = () => {
         otp: form.otp.trim() || undefined
       });
 
-      if (data.free || data.isPaid) {
+      if (data.free || data.isPaid === true) {
         const refParam = data.external_reference ? `&paymentRef=${encodeURIComponent(data.external_reference)}` : '';
         toast.success('Paiement validé ! Poursuivez avec votre inscription.');
         navigate(`/vendor/register?planId=${plan._id || plan.id}&planName=${encodeURIComponent(plan.name)}&duration=${duration}${refParam}`);
@@ -189,6 +194,7 @@ const PlanCheckout = () => {
         external_reference: data.external_reference,
         provider_reference: data.provider_reference,
         payment_link: data.payment_link,
+        formattedPhone: data.formattedPhone || form.phoneNumber.trim(),
         status: data.status || 'PENDING',
         isPaid: false
       });
@@ -346,16 +352,39 @@ const PlanCheckout = () => {
                 </Link>
               </div>
             ) : paymentState ? (
-              <div className="p-5 bg-orange-50 border border-orange-200 rounded-2xl space-y-4">
+              <div className={`p-5 border rounded-2xl space-y-4 ${paymentState.status === 'FAILED' ? 'bg-red-50 border-red-200' : 'bg-orange-50 border-orange-200'}`}>
                 <div className="flex items-center gap-3">
-                  <Loader className="w-6 h-6 animate-spin text-orange-600 flex-shrink-0" />
+                  {paymentState.status === 'FAILED' ? (
+                    <AlertCircle className="w-6 h-6 text-red-600 flex-shrink-0" />
+                  ) : (
+                    <Loader className="w-6 h-6 animate-spin text-orange-600 flex-shrink-0" />
+                  )}
                   <div>
-                    <h3 className="font-bold text-gray-900 text-sm">Paiement en attente de validation</h3>
+                    <h3 className="font-bold text-gray-900 text-sm">
+                      {paymentState.status === 'FAILED'
+                        ? 'Paiement Mobile Money refusé ou expiré'
+                        : 'Validation requise sur votre téléphone Mobile Money'}
+                    </h3>
                     <p className="text-xs text-gray-600">
-                      Validez la demande sur votre téléphone (réf : <span className="font-mono">{paymentState.external_reference}</span>).
+                      {paymentState.status === 'FAILED'
+                        ? 'La transaction n\'a pas abouti. Vérifiez votre numéro, votre solde ou réessayez.'
+                        : <>Une demande de débit a été envoyée au <strong className="font-mono text-gray-900">{paymentState.formattedPhone || form.phoneNumber}</strong> ({form.operator}) • Réf : <span className="font-mono">{paymentState.external_reference}</span></>}
                     </p>
                   </div>
                 </div>
+
+                {paymentState.status !== 'FAILED' && form.country === 'CM' && (
+                  <div className="p-3 bg-white border border-orange-200 rounded-xl text-xs text-gray-700 space-y-1">
+                    <p className="font-semibold text-orange-900">Vous ne voyez pas le popup automatique sur votre écran ?</p>
+                    <p>
+                      {form.operator === 'ORANGE'
+                        ? <>Composez <strong>#150*50#</strong> sur votre téléphone Orange pour valider manuellement la demande de débit en attente.</>
+                        : form.operator === 'MTN'
+                          ? <>Composez <strong>*126#</strong> sur votre téléphone MTN pour confirmer la transaction Mobile Money en attente.</>
+                          : <>Consultez le menu de validation de votre opérateur Mobile Money.</>}
+                    </p>
+                  </div>
+                )}
 
                 {paymentState.payment_link && (
                   <a
@@ -369,21 +398,23 @@ const PlanCheckout = () => {
                 )}
 
                 <div className="flex flex-wrap gap-2">
+                  {paymentState.status !== 'FAILED' && (
+                    <button
+                      type="button"
+                      disabled={verifying}
+                      onClick={() => checkPaymentStatus(paymentState.external_reference, false)}
+                      className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <RefreshCw size={14} className={verifying ? 'animate-spin' : ''} />
+                      {verifying ? 'Vérification...' : 'J\'ai validé, vérifier maintenant'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={verifying}
-                    onClick={() => checkPaymentStatus(paymentState.external_reference, false)}
-                    className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
-                  >
-                    <RefreshCw size={14} className={verifying ? 'animate-spin' : ''} />
-                    {verifying ? 'Vérification...' : 'J\'ai validé, vérifier maintenant'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { if (pollRef.current) clearInterval(pollRef.current); setPaymentState(null); }}
+                    onClick={() => { if (pollRef.current) clearInterval(pollRef.current); setError(''); setPaymentState(null); }}
                     className="px-4 py-2 bg-white border rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-50"
                   >
-                    Modifier le numéro
+                    {paymentState.status === 'FAILED' ? 'Réessayer le paiement' : 'Modifier le numéro'}
                   </button>
                 </div>
               </div>

@@ -8,6 +8,13 @@ const PlanPayment = require('../models/PlanPayment');
 const { createNotification } = require('./notificationController');
 const { creditOrderWallets } = require('../services/walletService');
 const resolveActiveVendor = require('../utils/resolveActiveVendor');
+const {
+  formatIkeepayPhone,
+  resolveIkeepayCurrency,
+  extractIkeepayTxStatus,
+  extractIkeepayProviderRef,
+  extractIkeepayPaymentLink
+} = require('../utils/ikeepayHelper');
 const axios = require('axios');
 
 // ============================================
@@ -392,7 +399,7 @@ const applyIkeepayOrderStatus = async (order, txStatus, providerReference, io) =
   if (!order) return;
   const normalized = (txStatus || '').toLowerCase();
 
-  if ((normalized === 'completed' || normalized === 'success') && order.paymentStatus !== 'PAID') {
+  if ((normalized === 'completed' || normalized === 'paid' || normalized === 'successful') && order.paymentStatus !== 'PAID') {
     order.paymentStatus = 'PAID';
     if (order.status === 'PENDING') {
       order.status = 'CONFIRMED';
@@ -450,7 +457,7 @@ const applyIkeepayPayoutStatus = async (externalRef, providerRef, txStatus) => {
   if (!withdrawal) return null;
 
   const normalized = (txStatus || '').toLowerCase();
-  if (normalized === 'completed' || normalized === 'success') {
+  if (normalized === 'completed' || normalized === 'paid' || normalized === 'successful') {
     withdrawal.status = 'COMPLETED';
     withdrawal.processedAt = withdrawal.processedAt || new Date();
   } else if (normalized === 'failed') {
@@ -496,12 +503,17 @@ const initiateIkeepayPayment = asyncHandler(async (req, res) => {
     throw new Error('Commande non trouvée');
   }
 
-  // Nettoyage et formatage
-  const cleanPhone = String(phoneNumber).replace(/[^0-9]/g, '');
+  // Nettoyage et formatage international (ex: 656102843 + CM => 237656102843)
+  const cleanCountry = (country || 'CM').toUpperCase().trim();
+  const cleanPhone = formatIkeepayPhone(phoneNumber, cleanCountry);
   const cleanOperator = String(operator).toUpperCase().trim();
-  const cleanCountry = (country || 'CI').toUpperCase().trim();
-  const payCurrency = (currency || settings.currency || 'XOF').toUpperCase().trim();
+  const payCurrency = resolveIkeepayCurrency(cleanCountry, currency || settings.currency || 'XAF');
   const payAmount = Number(amount || order.totalAmount);
+
+  if (!cleanPhone || cleanPhone.length < 8) {
+    res.status(400);
+    throw new Error('Numéro Mobile Money invalide. Veuillez vérifier le numéro saisi.');
+  }
 
   if (!Number.isFinite(payAmount) || payAmount <= 0) {
     res.status(400);
@@ -541,29 +553,46 @@ const initiateIkeepayPayment = asyncHandler(async (req, res) => {
     });
 
     const responseData = response.data;
-    const providerRef = responseData?.data?.provider_reference || responseData?.provider_reference || null;
-    const paymentLink = responseData?.payment_link || responseData?.data?.payment_link || null;
+    const providerRef = extractIkeepayProviderRef(responseData) || null;
+    const paymentLink = extractIkeepayPaymentLink(responseData) || null;
+    const txStatus = extractIkeepayTxStatus(responseData);
 
-    // Enregistrer la référence dans la commande
+    if (txStatus === 'failed') {
+      const failMsg = responseData?.data?.message || responseData?.message || 'La demande Mobile Money a été rejetée par l\'opérateur. Vérifiez votre numéro et votre solde.';
+      res.status(400);
+      throw new Error(failMsg);
+    }
+
+    // Enregistrer la référence dans la commande (reste PENDING jusqu'à confirmation réelle)
     order.paymentMethod = 'ikeepay';
     order.paymentReference = externalReference;
+    if (order.paymentStatus !== 'PAID') {
+      order.paymentStatus = 'PENDING';
+    }
     if (providerRef) {
       order.providerReference = providerRef;
     }
     await order.save();
+
+    if (txStatus === 'completed') {
+      await applyIkeepayOrderStatus(order, txStatus, providerRef, req.app.get('io'));
+    }
 
     res.json({
       success: true,
       external_reference: externalReference,
       provider_reference: providerRef,
       payment_link: paymentLink,
-      message: responseData?.message || 'Demande de paiement envoyée avec succès',
+      formattedPhone: cleanPhone,
+      status: txStatus,
+      isPaid: txStatus === 'completed',
+      message: responseData?.message || 'Demande de débit envoyée sur votre téléphone. Veuillez confirmer avec votre code secret Mobile Money.',
       data: responseData
     });
   } catch (error) {
     console.error('Erreur iKeepay Payin:', error.response?.data || error.message);
     const errorMsg = error.response?.data?.message || error.response?.data?.error || error.message || 'Échec de l\'initialisation iKeepay';
-    res.status(error.response?.status || 500);
+    res.status(error.response?.status || (res.statusCode && res.statusCode !== 200 ? res.statusCode : 500));
     throw new Error(errorMsg);
   }
 });
@@ -589,10 +618,10 @@ const verifyIkeepayPayment = asyncHandler(async (req, res) => {
     });
 
     const result = response.data;
-    const txData = result?.data || result;
-    const txStatus = (txData?.status || '').toLowerCase();
+    const txData = (result?.data && typeof result.data === 'object') ? result.data : {};
+    const txStatus = extractIkeepayTxStatus(result);
     const txType = (txData?.type || 'payin').toLowerCase();
-    const providerRef = txData?.provider_reference || null;
+    const providerRef = extractIkeepayProviderRef(result) || null;
     const externalRef = txData?.external_reference || reference;
 
     let order = null;
@@ -607,7 +636,7 @@ const verifyIkeepayPayment = asyncHandler(async (req, res) => {
         ]
       });
       if (planPayment) {
-        if (txStatus === 'completed' || txStatus === 'success') {
+        if (txStatus === 'completed') {
           planPayment.status = 'PAID';
           planPayment.paidAt = planPayment.paidAt || new Date();
         } else if (txStatus === 'failed') {
@@ -626,7 +655,7 @@ const verifyIkeepayPayment = asyncHandler(async (req, res) => {
       status: txStatus,
       type: txType,
       data: txData,
-      isPaid: txStatus === 'completed' || txStatus === 'success',
+      isPaid: txStatus === 'completed',
       orderId: order?._id,
       planPaymentRef: planPayment?.externalReference
     });
@@ -704,7 +733,7 @@ const ikeepayWebhook = asyncHandler(async (req, res) => {
         ]
       });
       if (planPay) {
-        if (normalizedStatus === 'completed' || normalizedStatus === 'success') {
+        if (normalizedStatus === 'completed' || normalizedStatus === 'paid' || normalizedStatus === 'successful') {
           planPay.status = 'PAID';
           planPay.paidAt = planPay.paidAt || new Date();
         } else if (normalizedStatus === 'failed') {
@@ -767,7 +796,7 @@ const initiateIkeepayPayout = asyncHandler(async (req, res) => {
     throw new Error('iKeepay n\'est pas activé ou configuré');
   }
 
-  const cleanCountry = (country || 'CI').toUpperCase().trim();
+  const cleanCountry = (country || 'CM').toUpperCase().trim();
   const payoutAmount = Number(amount);
 
   if (!Number.isFinite(payoutAmount) || payoutAmount <= 0) {
@@ -781,8 +810,8 @@ const initiateIkeepayPayout = asyncHandler(async (req, res) => {
   }
 
   const cleanOperator = String(operator).toUpperCase().trim();
-  const cleanCurrency = (currency || settings.currency || 'XOF').toUpperCase().trim();
-  const cleanPhone = String(phoneNumber).replace(/[^0-9]/g, '');
+  const cleanCurrency = resolveIkeepayCurrency(cleanCountry, currency || settings.currency || 'XAF');
+  const cleanPhone = formatIkeepayPhone(phoneNumber, cleanCountry);
   const externalReference = reference || `PAYOUT_${Date.now()}`;
 
   const payload = {
@@ -804,8 +833,8 @@ const initiateIkeepayPayout = asyncHandler(async (req, res) => {
     });
 
     const respData = response.data;
-    const providerRef = respData?.data?.provider_reference || respData?.provider_reference || '';
-    const txStatus = (respData?.data?.status || respData?.status || 'pending').toLowerCase();
+    const providerRef = extractIkeepayProviderRef(respData);
+    const txStatus = extractIkeepayTxStatus(respData);
 
     if (vendorDoc) {
       await Withdrawal.create({
@@ -814,11 +843,11 @@ const initiateIkeepayPayout = asyncHandler(async (req, res) => {
         currency: cleanCurrency,
         operator: cleanOperator,
         phoneNumber: cleanPhone,
-        status: txStatus === 'completed' || txStatus === 'success' ? 'COMPLETED' : 'PROCESSING',
+        status: txStatus === 'completed' ? 'COMPLETED' : (txStatus === 'failed' ? 'FAILED' : 'PROCESSING'),
         externalReference,
         providerReference: providerRef,
         processedBy: req.user._id,
-        processedAt: txStatus === 'completed' || txStatus === 'success' ? new Date() : undefined
+        processedAt: txStatus === 'completed' ? new Date() : undefined
       });
     }
 
