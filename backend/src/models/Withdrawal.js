@@ -47,8 +47,38 @@ const withdrawalSchema = new mongoose.Schema({
   },
   operator: {
     type: String,
-    enum: ['ORANGE', 'MTN', 'WAVE', 'MOOV', 'AIRTEL', 'MOBICASH', 'VODACOM', 'BANK_TRANSFER'],
+    enum: ['ORANGE', 'MTN', 'WAVE', 'MOOV', 'AIRTEL', 'MOBICASH', 'VODACOM', 'BANK_TRANSFER', 'WISE', 'PAYONEER'],
     required: true
+  },
+  settlementCurrency: {
+    type: String,
+    default: 'XAF',
+    uppercase: true
+  },
+  exchangeRateApplied: {
+    type: Number,
+    default: 1
+  },
+  convertedNetAmount: {
+    type: Number,
+    default: 0
+  },
+  crossBorderFee: {
+    type: Number,
+    default: 0
+  },
+  amlStatus: {
+    type: String,
+    enum: ['CLEAR', 'FLAGGED', 'APPROVED'],
+    default: 'CLEAR'
+  },
+  amlReason: {
+    type: String,
+    default: ''
+  },
+  payoutDetails: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
   },
   phoneNumber: {
     type: String,

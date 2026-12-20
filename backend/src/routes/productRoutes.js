@@ -9,12 +9,16 @@ const {
   moderateProduct,
   deleteProduct,
   togglePopular,
-  importProducts
+  importProducts,
+  translateProductEndpoint
 } = require('../controllers/productController');
 const { protect, admin, vendorOrAdmin } = require('../middleware/auth');
 
 // Autocomplétion et suggestions instantanées (Cahier des charges 4.4)
 router.get('/search/suggestions', getSearchSuggestions);
+
+// Traduction automatique multilingue de fiche produit (Section 15.6)
+router.post('/translate', protect, vendorOrAdmin, translateProductEndpoint);
 
 // Routes publiques
 router.get('/', getProducts);

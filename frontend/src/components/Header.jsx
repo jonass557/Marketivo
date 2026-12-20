@@ -11,7 +11,7 @@ import LanguageSwitcher from './LanguageSwitcher';
 
 const Header = () => {
   const { t } = useTranslation();
-  const { settings, formatPrice } = useSettings();
+  const { settings, formatPrice, buyerCurrency, setBuyerCurrency, supportedCurrencies } = useSettings();
   const [searchQuery, setSearchQuery] = useState('');
   const [suggestions, setSuggestions] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -100,7 +100,17 @@ const Header = () => {
               <FileText size={14} />
               <span className="hidden sm:inline">Blog</span>
             </Link>
-            <div className="border-l border-gray-600 pl-2 sm:pl-4">
+            <div className="flex items-center gap-2 border-l border-gray-600 pl-2 sm:pl-4">
+              <select
+                value={buyerCurrency || 'XAF'}
+                onChange={(e) => setBuyerCurrency(e.target.value)}
+                aria-label="Devise d'affichage"
+                className="bg-gray-700 text-white text-[10px] sm:text-xs rounded px-1.5 py-0.5 border border-gray-600 focus:outline-none cursor-pointer"
+              >
+                {(supportedCurrencies || []).map(c => (
+                  <option key={c.code} value={c.code}>{c.code}</option>
+                ))}
+              </select>
               <LanguageSwitcher />
             </div>
           </div>

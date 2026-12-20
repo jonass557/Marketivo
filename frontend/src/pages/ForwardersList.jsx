@@ -81,6 +81,12 @@ const ForwardersList = () => {
                 <Building2 className="w-4 h-4 mr-2" />
                 Devenir transitaire partenaire
               </Link>
+              <Link
+                to="/forwarder/dashboard"
+                className="px-6 py-3 rounded-xl bg-blue-600/80 hover:bg-blue-600 text-white font-semibold border border-blue-400/30 transition inline-flex items-center"
+              >
+                Espace Transitaire →
+              </Link>
             </div>
           </div>
           <div className="absolute right-0 bottom-0 opacity-10 pointer-events-none transform translate-x-12 translate-y-12">

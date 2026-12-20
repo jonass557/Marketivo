@@ -5,6 +5,7 @@ const Forwarder = require('../models/Forwarder');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
 const { createNotification } = require('./notificationController');
+const { creditAdminWallet } = require('../services/walletService');
 
 // @desc    Créer un dossier d'expédition tripartite (Section 16.3 & 16.4)
 // @route   POST /api/shipments
@@ -93,8 +94,14 @@ const createShipmentFolder = asyncHandler(async (req, res) => {
   const firstVendorItem = order.items.find(i => i.vendor);
   const vendorId = firstVendorItem ? (firstVendorItem.vendor._id || firstVendorItem.vendor) : null;
 
-  // Calcul du poids estimé total
+  // Calcul du poids estimé total & assurance optionnelle (Sections 16.3 & 16.8)
   const totalWeight = order.items.reduce((acc, it) => acc + (it.product?.weight || 1) * it.quantity, 0) || 1;
+  const settings = await Settings.findById('main').lean();
+  const commRate = forwarder?.commissionRate ?? settings?.forwarderCommissionPercentage ?? 5;
+  const insuranceSelected = Boolean(req.body.insuranceSelected);
+  const insPct = forwarder?.extraFeesConfig?.insurancePercentage ?? 2.5;
+  const insuranceFeeXaf = insuranceSelected ? Math.round((order.subTotal || order.totalAmount || 0) * (insPct / 100)) : 0;
+  const finalInitialTotal = initialEstimate + insuranceFeeXaf;
 
   const shipment = await ShipmentFolder.create({
     order: order._id,
@@ -105,6 +112,8 @@ const createShipmentFolder = asyncHandler(async (req, res) => {
     externalForwarderDetails: isExternalForwarder ? externalForwarderDetails : undefined,
     selectedWarehouse,
     transportMode: transportMode || 'AIR_FREIGHT',
+    insuranceSelected,
+    insuranceFeeXaf,
     items: order.items.map(item => ({
       product: item.product?._id || item.product,
       name: item.name || item.product?.name || 'Article',
@@ -114,10 +123,10 @@ const createShipmentFolder = asyncHandler(async (req, res) => {
     })),
     estimatedWeightKg: totalWeight,
     quote: {
-      initialEstimate,
-      finalAmount: initialEstimate,
+      initialEstimate: finalInitialTotal,
+      finalAmount: finalInitialTotal,
       currency: 'XAF',
-      platformCommission: Math.round(initialEstimate * 0.05),
+      platformCommission: Math.round((finalInitialTotal * commRate) / 100),
       isAcceptedByBuyer: false
     },
     status: isExternalForwarder ? 'FORWARDER_SELECTED' : (forwarder ? 'FORWARDER_SELECTED' : 'WAITING_FORWARDER_CHOICE'),
@@ -581,16 +590,30 @@ const confirmShipmentDelivery = asyncHandler(async (req, res) => {
   shipment.deliveredAt = new Date();
   shipment.transitPaymentStatus = 'RELEASED_TO_FORWARDER';
 
-  // Créditer le wallet du transitaire
+  // Créditer le walletBalance réel du transitaire + commission plateforme vers AdminWallet (Section 16.6)
+  const platformComm = shipment.quote?.platformCommission || 0;
   if (shipment.forwarder) {
-    const netPayout = Math.max(0, shipment.quote.finalAmount - (shipment.quote.platformCommission || 0));
+    const netPayout = Math.max(0, (shipment.quote?.finalAmount || 0) - platformComm);
     await Forwarder.findByIdAndUpdate(shipment.forwarder, {
       $inc: {
-        'wallet.balance': netPayout,
-        'wallet.totalEarned': netPayout,
-        totalShipments: 1
+        walletBalance: netPayout,
+        totalEarned: netPayout,
+        totalShipments: 1,
+        completedShipments: 1
       }
     });
+  }
+  if (platformComm > 0) {
+    try {
+      await creditAdminWallet({
+        type: 'COMMISSION_REVENUE',
+        amount: Math.round(platformComm),
+        reference: shipment.folderNumber,
+        description: `Commission plateforme sur dossier transit ${shipment.folderNumber}`
+      });
+    } catch (wErr) {
+      console.error('Erreur crédit commission transit AdminWallet:', wErr);
+    }
   }
 
   shipment.trackingUpdates.push({
@@ -623,6 +646,184 @@ const confirmShipmentDelivery = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Vendeur accepte ou refuse d'expédier vers l'entrepôt du transitaire choisi (Section 16.8)
+// @route   PUT /api/shipments/:id/vendor-decision
+// @access  Private (Vendeur ou Admin)
+const vendorWarehouseDecision = asyncHandler(async (req, res) => {
+  const { accept, note = '' } = req.body;
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier d\'expédition introuvable');
+  }
+  shipment.vendorAcceptedWarehouse = Boolean(accept);
+  shipment.vendorWarehouseDecisionNote = note;
+  shipment.trackingUpdates.push({
+    status: shipment.status,
+    location: shipment.selectedWarehouse?.city || 'Entrepôt',
+    note: accept
+      ? `Le vendeur a confirmé l'envoi vers l'entrepôt du transitaire (${shipment.selectedWarehouse?.name || ''}).`
+      : `Le vendeur a refusé l'envoi vers l'entrepôt (${note || 'motif non précisé'}).`,
+    timestamp: new Date()
+  });
+  await shipment.save();
+
+  await createNotification(
+    'SHIPMENT',
+    accept
+      ? `Le vendeur a accepté d'expédier votre colis vers ${shipment.selectedWarehouse?.city || 'l\'entrepôt'}`
+      : `Attention : le vendeur a refusé l'envoi vers l'entrepôt du transitaire`,
+    note || shipment.folderNumber,
+    shipment._id,
+    shipment.buyer
+  );
+
+  res.json({ success: true, shipment });
+});
+
+// @desc    Transitaire propose un frais supplémentaire (poids supérieur, stockage, douane) (Section 16.6)
+// @route   POST /api/shipments/:id/additional-fees
+// @access  Private (Transitaire ou Admin)
+const proposeAdditionalFee = asyncHandler(async (req, res) => {
+  const { reason, amount } = req.body;
+  const numAmt = Math.round(Number(amount) || 0);
+  if (!reason || numAmt <= 0) {
+    res.status(400);
+    throw new Error('Motif et montant positif requis');
+  }
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier d\'expédition introuvable');
+  }
+  shipment.quote.additionalFees = shipment.quote.additionalFees || [];
+  shipment.quote.additionalFees.push({ reason, amount: numAmt, isApproved: false });
+  shipment.trackingUpdates.push({
+    status: shipment.status,
+    location: shipment.selectedWarehouse?.city || 'Transit',
+    note: `Demande de frais supplémentaire en attente de validation acheteur : ${reason} (+${numAmt.toLocaleString('fr-FR')} FCFA)`,
+    timestamp: new Date()
+  });
+  await shipment.save();
+
+  await createNotification(
+    'SHIPMENT',
+    `Validation requise : frais supplémentaire (+${numAmt.toLocaleString('fr-FR')} FCFA)`,
+    `${reason} — Dossier ${shipment.folderNumber}`,
+    shipment._id,
+    shipment.buyer
+  );
+
+  res.status(201).json({ success: true, message: 'Demande de frais supplémentaire envoyée à l\'acheteur pour validation', shipment });
+});
+
+// @desc    Acheteur valide ou refuse un frais supplémentaire (Section 16.6)
+// @route   PUT /api/shipments/:id/additional-fees/:feeId
+// @access  Private (Acheteur ou Admin)
+const respondAdditionalFee = asyncHandler(async (req, res) => {
+  const { approve } = req.body;
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier introuvable');
+  }
+  if (shipment.buyer.toString() !== req.user._id.toString() && req.user.role !== 'ADMIN') {
+    res.status(403);
+    throw new Error('Seul l\'acheteur peut valider un frais supplémentaire');
+  }
+  const feeItem = shipment.quote.additionalFees?.id(req.params.feeId);
+  if (!feeItem) {
+    res.status(404);
+    throw new Error('Frais introuvable');
+  }
+  if (approve && !feeItem.isApproved) {
+    feeItem.isApproved = true;
+    shipment.quote.finalAmount = (shipment.quote.finalAmount || 0) + (feeItem.amount || 0);
+  } else if (!approve) {
+    shipment.quote.additionalFees.pull(req.params.feeId);
+  }
+  await shipment.save();
+  res.json({ success: true, shipment });
+});
+
+// @desc    Ouvrir un litige tripartite sur un dossier d'expédition (Section 16.8)
+// @route   POST /api/shipments/:id/dispute
+// @access  Private (Acheteur, Vendeur, Transitaire)
+const openShipmentDispute = asyncHandler(async (req, res) => {
+  const { reason = 'OTHER', description, evidenceUrls = [] } = req.body;
+  if (!description) {
+    res.status(400);
+    throw new Error('Veuillez décrire le litige');
+  }
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier introuvable');
+  }
+  shipment.status = 'DISPUTED';
+  shipment.dispute = {
+    isOpen: true,
+    reason,
+    description,
+    openedBy: req.user._id,
+    openedByRole: req.user.role,
+    evidenceUrls: Array.isArray(evidenceUrls) ? evidenceUrls : [],
+    status: 'OPEN'
+  };
+  shipment.trackingUpdates.push({
+    status: 'DISPUTED',
+    location: shipment.selectedWarehouse?.city || 'Transit',
+    note: `Litige tripartite ouvert (${reason}) : ${description}`,
+    timestamp: new Date()
+  });
+  await shipment.save();
+  res.json({ success: true, message: 'Litige tripartite ouvert', shipment });
+});
+
+// @desc    Arbitrer un litige tripartite (Admin)
+// @route   PUT /api/shipments/:id/dispute/resolve
+// @access  Private/Admin
+const resolveShipmentDispute = asyncHandler(async (req, res) => {
+  const { status = 'RESOLVED_BUYER', resolutionNote = '' } = req.body;
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier introuvable');
+  }
+  shipment.dispute.status = status;
+  shipment.dispute.isOpen = false;
+  shipment.dispute.resolutionNote = resolutionNote;
+  shipment.dispute.resolvedAt = new Date();
+  if (status === 'RESOLVED_BUYER') {
+    shipment.transitPaymentStatus = 'REFUNDED';
+    shipment.status = 'CANCELLED';
+  } else if (status === 'RESOLVED_FORWARDER') {
+    shipment.status = 'DELIVERED';
+  }
+  shipment.trackingUpdates.push({
+    status: shipment.status,
+    location: 'Administration Marketivo',
+    note: `Litige arbitré (${status}) : ${resolutionNote}`,
+    timestamp: new Date()
+  });
+  await shipment.save();
+  res.json({ success: true, shipment });
+});
+
+// @desc    Admin: lister tous les dossiers d'expédition
+// @route   GET /api/shipments/admin/all
+// @access  Private/Admin
+const adminGetAllShipments = asyncHandler(async (req, res) => {
+  const shipments = await ShipmentFolder.find()
+    .populate('order', 'orderNumber totalAmount paymentStatus')
+    .populate('forwarder', 'companyName phone email')
+    .populate('buyer', 'fullName email phone')
+    .populate('vendor', 'shopName phone')
+    .sort({ createdAt: -1 })
+    .limit(100);
+  res.json(shipments);
+});
+
 module.exports = {
   createShipmentFolder,
   getMyShipments,
@@ -630,7 +831,13 @@ module.exports = {
   updateWarehouseIntake,
   acceptShipmentQuote,
   updateShipmentStatus,
+  vendorWarehouseDecision,
+  proposeAdditionalFee,
+  respondAdditionalFee,
+  openShipmentDispute,
+  resolveShipmentDispute,
   addThreePartyMessage,
   uploadShipmentDocument,
-  confirmShipmentDelivery
+  confirmShipmentDelivery,
+  adminGetAllShipments
 };

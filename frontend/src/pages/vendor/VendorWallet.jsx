@@ -34,7 +34,12 @@ const VendorWallet = () => {
     amount: '',
     operator: 'MTN',
     country: 'CM',
+    settlementCurrency: 'XAF',
     phoneNumber: '',
+    iban: '',
+    swiftBic: '',
+    bankName: '',
+    accountHolder: '',
     useIkeepay: true,
     notes: ''
   });
@@ -106,8 +111,16 @@ const VendorWallet = () => {
         amount: amt,
         operator: form.operator,
         country: form.country,
+        settlementCurrency: form.settlementCurrency || 'XAF',
         phoneNumber: form.phoneNumber.trim(),
-        useIkeepay: form.useIkeepay,
+        payoutDetails: {
+          iban: form.operator === 'BANK_TRANSFER' ? form.phoneNumber.trim() : '',
+          swiftBic: form.swiftBic || '',
+          bankName: form.bankName || '',
+          wiseEmail: form.operator === 'WISE' ? form.phoneNumber.trim() : '',
+          payoneerEmail: form.operator === 'PAYONEER' ? form.phoneNumber.trim() : ''
+        },
+        useIkeepay: form.useIkeepay && !['BANK_TRANSFER', 'WISE', 'PAYONEER'].includes(form.operator),
         notes: form.notes
       }, {
         headers: { Authorization: `Bearer ${user.token}` }
@@ -247,12 +260,14 @@ const VendorWallet = () => {
                   <option value="ORANGE">Orange Money</option>
                   <option value="WAVE">Wave</option>
                   <option value="MOOV">Moov Money</option>
-                  <option value="BANK_TRANSFER">Virement / Validation manuelle</option>
+                  <option value="BANK_TRANSFER">Virement Bancaire International (IBAN / SWIFT)</option>
+                  <option value="WISE">Wise International</option>
+                  <option value="PAYONEER">Payoneer</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Pays</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Pays du bénéficiaire</label>
                 <select
                   value={form.country}
                   onChange={(e) => setForm({ ...form, country: e.target.value })}
@@ -262,22 +277,77 @@ const VendorWallet = () => {
                   <option value="CI">Côte d'Ivoire (CI)</option>
                   <option value="SN">Sénégal (SN)</option>
                   <option value="BF">Burkina Faso (BF)</option>
-                  <option value="BJ">Bénin (BJ)</option>
-                  <option value="TG">Togo (TG)</option>
+                  <option value="NG">Nigeria (NG)</option>
+                  <option value="CN">Chine (CN)</option>
+                  <option value="FR">France / UE (FR)</option>
+                  <option value="US">États-Unis (US)</option>
+                  <option value="GB">Royaume-Uni (GB)</option>
+                  <option value="MA">Maroc (MA)</option>
+                  <option value="CA">Canada (CA)</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Numéro Mobile Money / Compte</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Devise de règlement</label>
+                <select
+                  value={form.settlementCurrency}
+                  onChange={(e) => setForm({ ...form, settlementCurrency: e.target.value })}
+                  className="w-full px-3.5 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
+                >
+                  {['XAF', 'XOF', 'USD', 'EUR', 'CNY', 'NGN', 'GBP', 'MAD', 'CAD'].map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  {form.operator === 'BANK_TRANSFER'
+                    ? 'IBAN / Numéro de compte bancaire *'
+                    : form.operator === 'WISE' || form.operator === 'PAYONEER'
+                    ? `Email du compte ${form.operator} *`
+                    : 'Numéro Mobile Money (format international) *'}
+                </label>
                 <input
                   type="text"
                   required
                   value={form.phoneNumber}
                   onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })}
-                  placeholder="Ex: 237670000000"
+                  placeholder={
+                    form.operator === 'BANK_TRANSFER'
+                      ? 'Ex: FR76 3000 6000 0112...'
+                      : form.operator === 'WISE' || form.operator === 'PAYONEER'
+                      ? 'votre-email@exemple.com'
+                      : 'Ex: +237670000000'
+                  }
                   className="w-full px-3.5 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
                 />
               </div>
+
+              {form.operator === 'BANK_TRANSFER' && (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Code SWIFT / BIC</label>
+                    <input
+                      type="text"
+                      value={form.swiftBic}
+                      onChange={(e) => setForm({ ...form, swiftBic: e.target.value })}
+                      placeholder="Ex: BNPAFRPP"
+                      className="w-full px-3.5 py-2 border rounded-xl text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Nom de la banque &amp; Titulaire</label>
+                    <input
+                      type="text"
+                      value={form.bankName}
+                      onChange={(e) => setForm({ ...form, bankName: e.target.value })}
+                      placeholder="Banque + Nom complet"
+                      className="w-full px-3.5 py-2 border rounded-xl text-sm"
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
             {feePreview && (

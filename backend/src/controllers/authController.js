@@ -64,7 +64,7 @@ const loginUser = asyncHandler(async (req, res) => {
 // @route   POST /api/auth/register
 // @access  Public
 const registerUser = asyncHandler(async (req, res) => {
-  const { fullName, email, password } = req.body;
+  const { fullName, email, password, phone, country } = req.body;
 
   console.log('Tentative d\'inscription:', { fullName, email });
 
@@ -76,6 +76,22 @@ const registerUser = asyncHandler(async (req, res) => {
       throw new Error('Cet utilisateur existe déjà');
     }
 
+    // Détection automatique de doublon par numéro de téléphone (Section 15.7)
+    let duplicateAccountWarning = false;
+    const riskFlags = [];
+    if (phone) {
+      const cleanDigits = String(phone).replace(/[^0-9]/g, '');
+      if (cleanDigits.length >= 8) {
+        const phoneMatch = await User.findOne({
+          $or: [{ phone }, { phone: cleanDigits }, { phone: `+${cleanDigits}` }]
+        }).select('_id').lean();
+        if (phoneMatch) {
+          duplicateAccountWarning = true;
+          riskFlags.push('DUPLICATE_PHONE_NUMBER');
+        }
+      }
+    }
+
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
@@ -83,6 +99,10 @@ const registerUser = asyncHandler(async (req, res) => {
       fullName,
       email,
       password: hashedPassword,
+      phone: phone || undefined,
+      country: country || 'Cameroun',
+      duplicateAccountWarning,
+      riskFlags
     });
 
     if (user) {
@@ -258,4 +278,141 @@ const resetPassword = asyncHandler(async (req, res) => {
   res.json({ message: 'Mot de passe réinitialisé avec succès' });
 });
 
-module.exports = { loginUser, registerUser, loginAdmin, forgotPassword, resetPassword };
+// @desc    Send international OTP via SMS or WhatsApp (Section 15.6)
+// @route   POST /api/auth/otp/send
+// @access  Public
+const sendPhoneOtp = asyncHandler(async (req, res) => {
+  const { phone, channel = 'WHATSAPP', fullName = '', country = 'Cameroun' } = req.body;
+  const normalizedPhone = String(phone || '').replace(/[^0-9+]/g, '').trim();
+
+  if (!normalizedPhone || normalizedPhone.replace(/[^0-9]/g, '').length < 8) {
+    res.status(400);
+    throw new Error('Veuillez saisir un numéro de téléphone international valide (ex: +2376..., +8613..., +336...)');
+  }
+
+  const cleanDigits = normalizedPhone.replace(/[^0-9]/g, '');
+  let user = await User.findOne({
+    $or: [
+      { phone: normalizedPhone },
+      { phone: cleanDigits },
+      { phone: `+${cleanDigits}` }
+    ]
+  });
+
+  if (!user) {
+    const salt = await bcrypt.genSalt(10);
+    const randomPassword = await bcrypt.hash(crypto.randomBytes(16).toString('hex'), salt);
+    user = await User.create({
+      fullName: fullName.trim() || `Client ${cleanDigits.slice(-4)}`,
+      email: `phone_${cleanDigits}@otp.marketivo.local`,
+      phone: `+${cleanDigits}`,
+      country: country || 'Cameroun',
+      password: randomPassword,
+      role: 'USER'
+    });
+  }
+
+  const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+  const otpChannel = String(channel || 'WHATSAPP').toUpperCase() === 'SMS' ? 'SMS' : 'WHATSAPP';
+
+  user.phoneOtpCode = otpCode;
+  user.phoneOtpExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+  user.phoneOtpChannel = otpChannel;
+  await user.save();
+
+  let deliveredExternally = false;
+
+  // Envoi via Twilio SMS / WhatsApp si configuré
+  if (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_FROM_NUMBER) {
+    try {
+      const twilio = require('twilio')(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
+      await twilio.messages.create({
+        body: `Marketivo - Votre code de vérification OTP : ${otpCode} (valide 10 min)`,
+        from: otpChannel === 'WHATSAPP' ? `whatsapp:${process.env.TWILIO_WHATSAPP_FROM || process.env.TWILIO_FROM_NUMBER}` : process.env.TWILIO_FROM_NUMBER,
+        to: otpChannel === 'WHATSAPP' ? `whatsapp:+${cleanDigits}` : `+${cleanDigits}`
+      });
+      deliveredExternally = true;
+    } catch (twilioErr) {
+      console.warn('Twilio OTP non envoyé:', twilioErr.message);
+    }
+  }
+
+  const whatsappDeepLink = `https://wa.me/${cleanDigits}?text=${encodeURIComponent(`Votre code OTP Marketivo est : ${otpCode}`)}`;
+
+  res.json({
+    success: true,
+    channel: otpChannel,
+    phone: `+${cleanDigits}`,
+    message: deliveredExternally
+      ? `Code OTP envoyé par ${otpChannel} au +${cleanDigits}.`
+      : `Code OTP généré pour le +${cleanDigits} (${otpChannel}).`,
+    // Mode démonstration / secours quand aucune passerelle Twilio SMS n'est raccordée
+    demoOtpCode: deliveredExternally ? undefined : otpCode,
+    whatsappDeepLink: deliveredExternally ? undefined : whatsappDeepLink
+  });
+});
+
+// @desc    Verify international OTP and log user in (Section 15.6)
+// @route   POST /api/auth/otp/verify
+// @access  Public
+const verifyPhoneOtp = asyncHandler(async (req, res) => {
+  const { phone, code } = req.body;
+  const cleanDigits = String(phone || '').replace(/[^0-9]/g, '');
+
+  if (!cleanDigits || !code) {
+    res.status(400);
+    throw new Error('Numéro de téléphone et code OTP requis');
+  }
+
+  const user = await User.findOne({
+    $or: [
+      { phone: `+${cleanDigits}` },
+      { phone: cleanDigits }
+    ]
+  });
+
+  if (!user || !user.phoneOtpCode || user.phoneOtpCode !== String(code).trim()) {
+    res.status(401);
+    throw new Error('Code OTP invalide');
+  }
+
+  if (!user.phoneOtpExpires || user.phoneOtpExpires < new Date()) {
+    res.status(401);
+    throw new Error('Code OTP expiré. Veuillez demander un nouveau code.');
+  }
+
+  if (user.isBanned) {
+    res.status(403);
+    throw new Error('Compte banni. Contactez le support.');
+  }
+
+  user.phoneOtpCode = undefined;
+  user.phoneOtpExpires = undefined;
+  await user.save();
+
+  const response = {
+    id: user._id,
+    fullName: user.fullName,
+    email: user.email,
+    phone: user.phone,
+    country: user.country,
+    role: user.role,
+    token: generateToken(user._id)
+  };
+
+  if (user.role === 'VENDOR' && user.vendor) {
+    const vendor = await Vendor.findById(user.vendor);
+    if (vendor) {
+      response.vendor = {
+        id: vendor._id,
+        shopName: vendor.shopName,
+        slug: vendor.slug,
+        status: vendor.status
+      };
+    }
+  }
+
+  res.json(response);
+});
+
+module.exports = { loginUser, registerUser, loginAdmin, forgotPassword, resetPassword, sendPhoneOtp, verifyPhoneOtp };

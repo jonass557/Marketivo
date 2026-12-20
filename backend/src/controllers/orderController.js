@@ -9,6 +9,8 @@ const UserSubscription = require('../models/UserSubscription');
 const { sendOrderNotifications, generateWhatsAppLink } = require('../services/notificationService');
 const { createNotification } = require('./notificationController');
 const { addPendingEscrowToVendors, creditOrderWallets } = require('../services/walletService');
+const { estimateCrossBorderQuote, buildTrackingUrl, checkProhibitedForCountry } = require('../services/shippingCustomsService');
+const { convertAmount } = require('../services/fxService');
 
 // Configuration admin
 const ADMIN_CONFIG = {
@@ -16,6 +18,62 @@ const ADMIN_CONFIG = {
   whatsapp: process.env.ADMIN_WHATSAPP || '237600000000',
   phone: process.env.ADMIN_PHONE || '237600000000'
 };
+
+// @desc    Estimer les frais d'expédition transfrontalière, poids volumétrique et douane (Sections 15.4 & 15.5)
+// @route   POST /api/orders/estimate-shipping
+// @access  Public
+const estimateShippingEndpoint = asyncHandler(async (req, res) => {
+  const { items = [], destinationCountry = 'Cameroun', carrier = 'DHL', customsMode = 'DAP' } = req.body;
+  const settings = await Settings.findById('main').lean();
+
+  const restrictedList = (settings?.restrictedCountries || []).map(c => c.toLowerCase().trim());
+  if (restrictedList.includes(String(destinationCountry).toLowerCase().trim())) {
+    res.status(403);
+    throw new Error(`Les livraisons vers ${destinationCountry} sont restreintes.`);
+  }
+
+  const productIds = items.map(i => i.productId).filter(Boolean);
+  const docs = productIds.length > 0
+    ? await Product.find({ _id: { $in: productIds } }).populate('category', 'name').lean()
+    : [];
+
+  const prohibitedIssues = [];
+  const enrichedForQuote = items.map(it => {
+    const doc = docs.find(d => d._id.toString() === String(it.productId));
+    if (doc) {
+      const check = checkProhibitedForCountry(
+        { name: doc.name, description: doc.description, categoryName: doc.category?.name || '' },
+        destinationCountry,
+        settings
+      );
+      if (!check.allowed) {
+        prohibitedIssues.push({ product: doc.name, keywords: check.blockedKeywords });
+      }
+    }
+    return {
+      productType: doc?.productType || it.productType || 'PHYSICAL',
+      price: doc?.price ?? it.price ?? 0,
+      quantity: it.quantity || 1,
+      weight: doc?.weight ?? it.weight ?? 0.5,
+      dimensions: doc?.dimensions || it.dimensions || {},
+      volumetricWeight: doc?.volumetricWeight || 0,
+      originCountry: doc?.originCountry || 'Cameroun'
+    };
+  });
+
+  const quote = estimateCrossBorderQuote({
+    items: enrichedForQuote,
+    destinationCountry,
+    carrier,
+    customsMode,
+    settings
+  });
+
+  res.json({
+    ...quote,
+    prohibitedIssues
+  });
+});
 
 // @desc    Create new order (Hybride, Multi-vendeurs, Code promo, Sous-commandes)
 // @route   POST /api/orders
@@ -34,7 +92,13 @@ const createOrder = asyncHandler(async (req, res) => {
     guestName,
     guestEmail,
     guestPhone,
-    deliveryMethod = 'STANDARD'
+    deliveryMethod = 'STANDARD',
+    buyerCurrency = 'XAF',
+    destinationCountry = 'Cameroun',
+    shippingMode = 'LOCAL',
+    carrier = '',
+    customsMode = 'DAP',
+    gdprConsent = true
   } = req.body;
 
   if (!items || items.length === 0) {
@@ -96,13 +160,23 @@ const createOrder = asyncHandler(async (req, res) => {
     }
   }
 
-  // Paramètres globaux (commissions & séquestre)
+  // Paramètres globaux (commissions, conformité import & séquestre)
   const settings = await Settings.findById('main');
+  const destCountry = String(destinationCountry || 'Cameroun').trim();
+
+  // Vérifier si le pays de destination est bloqué
+  const restrictedList = (settings?.restrictedCountries || []).map(c => c.toLowerCase().trim());
+  if (restrictedList.includes(destCountry.toLowerCase())) {
+    res.status(403);
+    throw new Error(`Les livraisons vers ${destCountry} sont actuellement restreintes.`);
+  }
 
   // Enrichir les articles avec les métadonnées vendeur et digitales
   let totalCommission = 0;
+  let hasInternationalPhysical = false;
+  const vendorMonthlyTotals = {};
   const enrichedItems = await Promise.all(items.map(async (item) => {
-    const product = await Product.findById(item.productId).populate('vendor');
+    const product = await Product.findById(item.productId).populate('vendor').populate('category', 'name');
     let vendorId = null;
     let commission = 0;
     let commissionAmount = 0;
@@ -114,8 +188,27 @@ const createOrder = asyncHandler(async (req, res) => {
     let digitalAccessLink = '';
     let digitalInstructions = '';
     let downloadLimit = 0;
+    let originalCurrency = 'XAF';
+    let originalPrice = item.price;
 
     if (product) {
+      // Vérification produits interdits à l'importation par pays (Section 15.5)
+      const prohibitedCheck = checkProhibitedForCountry(
+        { name: product.name, description: product.description, categoryName: product.category?.name || '' },
+        destCountry,
+        settings
+      );
+      if (!prohibitedCheck.allowed) {
+        res.status(400);
+        throw new Error(`"${product.name}" est interdit à l'importation vers ${destCountry} (${prohibitedCheck.blockedKeywords.join(', ')}).`);
+      }
+
+      if (product.productType !== 'DIGITAL' && product.originCountry && product.originCountry.toLowerCase() !== destCountry.toLowerCase()) {
+        hasInternationalPhysical = true;
+      }
+      originalCurrency = product.originalCurrency || 'XAF';
+      originalPrice = product.originalPrice ?? product.price;
+
       if (product.productType === 'DIGITAL') {
         isItemDigital = true;
         digitalType = product.digitalType || 'EBOOK';
@@ -129,6 +222,17 @@ const createOrder = asyncHandler(async (req, res) => {
       if (product.vendor) {
         vendorId = product.vendor._id;
         const vendor = await Vendor.findById(vendorId);
+
+        // Vérifier le plafond de vente progressif des nouveaux vendeurs étrangers (Section 15.1)
+        if (vendor && vendor.monthlySalesCap > 0) {
+          const lineTotal = (item.price || 0) * (item.quantity || 1);
+          vendorMonthlyTotals[vendorId.toString()] = (vendorMonthlyTotals[vendorId.toString()] || 0) + lineTotal;
+          if ((vendor.totalRevenue || 0) + vendorMonthlyTotals[vendorId.toString()] > vendor.monthlySalesCap) {
+            res.status(400);
+            throw new Error(`La boutique ${vendor.shopName} a atteint son plafond progressif de vente (${vendor.monthlySalesCap.toLocaleString('fr-FR')} FCFA).`);
+          }
+        }
+
         const settingsRate = isItemDigital
           ? (settings?.digitalCommissionPercentage ?? 10)
           : (settings?.physicalCommissionPercentage ?? 10);
@@ -158,6 +262,8 @@ const createOrder = asyncHandler(async (req, res) => {
       name: item.name || product?.name || 'Article',
       quantity: item.quantity,
       price: item.price,
+      originalCurrency,
+      originalPrice,
       commission,
       commissionAmount,
       productType: isItemDigital ? 'DIGITAL' : 'PHYSICAL',
@@ -180,9 +286,52 @@ const createOrder = asyncHandler(async (req, res) => {
     res.status(400);
     throw new Error('Le paiement à la livraison n\'est pas autorisé pour les produits digitaux. Veuillez choisir Mobile Money ou un paiement en ligne.');
   }
-  const actualShippingCost = isDigitalOnly ? 0 : parseFloat(shippingCost) || 0;
+
+  // Devis expédition transfrontalière, douane DDP/DAP & multi-devises (Sections 15.2 - 15.5)
+  const productDocsForQuote = await Product.find({ _id: { $in: items.map(i => i.productId) } })
+    .select('weight dimensions volumetricWeight originCountry productType price')
+    .lean();
+  const quoteItems = enrichedItems.map((it) => {
+    const doc = productDocsForQuote.find(d => d._id.toString() === it.product.toString());
+    return {
+      ...it,
+      weight: doc?.weight || 0.5,
+      dimensions: doc?.dimensions || {},
+      volumetricWeight: doc?.volumetricWeight || 0,
+      originCountry: doc?.originCountry || 'Cameroun'
+    };
+  });
+  const intlQuote = (!isDigitalOnly && (hasInternationalPhysical || shippingMode !== 'LOCAL'))
+    ? estimateCrossBorderQuote({
+        items: quoteItems,
+        destinationCountry: destCountry,
+        carrier: carrier || (shippingMode === 'PARTNER_HUB' ? 'PARTNER_HUB' : 'DHL'),
+        customsMode: customsMode === 'DDP' ? 'DDP' : 'DAP',
+        settings
+      })
+    : {
+        isInternational: false,
+        shippingFeeXaf: parseFloat(shippingCost) || 0,
+        dutyChargedAtCheckoutXaf: 0,
+        customsDutyXaf: 0,
+        taxXaf: 0,
+        crossBorderFeeXaf: 0,
+        estimatedDeliveryRange: settings?.estimatedDelivery || '24-48h',
+        carrierCode: ''
+      };
+
+  const actualShippingCost = isDigitalOnly
+    ? 0
+    : (parseFloat(shippingCost) > 0 ? parseFloat(shippingCost) : intlQuote.shippingFeeXaf);
   const actualServiceFee = parseFloat(serviceFee) || 0;
-  const total = Math.max(0, subtotal + actualShippingCost + actualServiceFee - discountAmount);
+  const customsCharged = isDigitalOnly ? 0 : (intlQuote.dutyChargedAtCheckoutXaf || 0);
+  const crossBorderFee = isDigitalOnly ? 0 : (intlQuote.crossBorderFeeXaf || 0);
+  const total = Math.max(0, subtotal + actualShippingCost + actualServiceFee + customsCharged + crossBorderFee - discountAmount);
+
+  const cleanBuyerCurrency = String(buyerCurrency || 'XAF').toUpperCase().trim();
+  const ratesMap = settings?.exchangeRates || {};
+  const buyerCurrencyRate = cleanBuyerCurrency === 'XAF' ? 1 : (Number(ratesMap[cleanBuyerCurrency]) || 1);
+  const totalInBuyerCurrency = convertAmount(total, 'XAF', cleanBuyerCurrency, ratesMap, 0);
 
   // Génération des numéros uniques
   const orderNumber = `CMD-${new Date().getFullYear()}-${Date.now().toString().slice(-5)}${Math.floor(10 + Math.random() * 90)}`;
@@ -226,9 +375,28 @@ const createOrder = asyncHandler(async (req, res) => {
     };
   }));
 
-  // Paramètres séquestre (Escrow)
-  const escrowDays = settings?.escrowHoldDays || 3;
+  // Paramètres séquestre (Escrow adapté à l'international - Section 15.3)
+  const isIntlOrder = Boolean(intlQuote.isInternational || hasInternationalPhysical);
+  const escrowDays = isIntlOrder
+    ? (settings?.internationalEscrowHoldDays || 14)
+    : (settings?.escrowHoldDays || 3);
   const escrowReleaseDate = new Date(Date.now() + (escrowDays * 24 * 60 * 60 * 1000));
+
+  // Détection de fraude renforcée (Section 15.7)
+  let fraudRiskScore = 0;
+  const fraudFlags = [];
+  if (isIntlOrder && total >= (settings?.amlKycEnhancedThreshold || 500000)) {
+    fraudRiskScore += 35;
+    fraudFlags.push('HIGH_VALUE_CROSS_BORDER');
+  }
+  if (req.user?.duplicateAccountWarning) {
+    fraudRiskScore += 40;
+    fraudFlags.push('DUPLICATE_ACCOUNT_PHONE');
+  }
+  if (isIntlOrder && cleanBuyerCurrency !== 'XAF' && cleanBuyerCurrency !== 'XOF') {
+    fraudRiskScore += 10;
+  }
+  const fraudReviewRequired = fraudRiskScore >= 50;
 
   // Créer la commande
   const order = await Order.create({
@@ -256,6 +424,29 @@ const createOrder = asyncHandler(async (req, res) => {
     paymentMethod: paymentMethod || 'cod',
     deliveryMethod,
     deliveryCode,
+    buyerCurrency: cleanBuyerCurrency,
+    buyerCurrencyRate,
+    totalInBuyerCurrency,
+    destinationCountry: destCountry,
+    isInternationalOrder: isIntlOrder,
+    shippingMode: isDigitalOnly ? 'LOCAL' : (['LOCAL', 'DIRECT_CARRIER', 'PARTNER_HUB', 'FORWARDER'].includes(shippingMode) ? shippingMode : (isIntlOrder ? 'DIRECT_CARRIER' : 'LOCAL')),
+    carrier: carrier || intlQuote.carrierCode || '',
+    estimatedDeliveryRange: intlQuote.estimatedDeliveryRange || '',
+    customsMode: customsMode === 'DDP' ? 'DDP' : 'DAP',
+    customsEstimateAmount: intlQuote.customsDutyXaf || 0,
+    taxEstimateAmount: intlQuote.taxXaf || 0,
+    crossBorderFeeAmount: crossBorderFee,
+    gdprConsent: Boolean(gdprConsent),
+    fraudRiskScore,
+    fraudFlags,
+    fraudReviewRequired,
+    trackingHistory: [{
+      status: 'PENDING',
+      location: destCountry,
+      description: isIntlOrder
+        ? `Commande internationale créée (${customsMode === 'DDP' ? 'DDP taxes incluses' : 'DAP taxes à l\'arrivée'})`
+        : 'Commande enregistrée'
+    }],
     status: 'PENDING',
     escrowStatus: 'HELD',
     escrowReleaseDate,
@@ -503,15 +694,29 @@ const getOrderInvoice = asyncHandler(async (req, res) => {
       type: item.productType,
       quantity: item.quantity,
       price: item.price,
+      originalCurrency: item.originalCurrency || 'XAF',
+      originalPrice: item.originalPrice ?? item.price,
       total: item.price * item.quantity
     })),
     subtotal: order.subTotal || order.items.reduce((acc, i) => acc + (i.price * i.quantity), 0),
     shippingCost: order.shippingCost || 0,
     serviceFee: order.serviceFee || 0,
+    customsEstimateAmount: order.customsEstimateAmount || 0,
+    taxEstimateAmount: order.taxEstimateAmount || 0,
+    crossBorderFeeAmount: order.crossBorderFeeAmount || 0,
+    customsMode: order.customsMode || 'DAP',
+    destinationCountry: order.destinationCountry || 'Cameroun',
+    isInternationalOrder: Boolean(order.isInternationalOrder),
+    carrier: order.carrier || '',
+    trackingNumber: order.trackingNumber || '',
+    trackingUrl: order.trackingUrl || '',
     discountAmount: order.discountAmount || 0,
     couponCode: order.couponCode || '',
     total: order.totalAmount,
     currency: settings?.currencySymbol || 'FCFA',
+    buyerCurrency: order.buyerCurrency || 'XAF',
+    buyerCurrencyRate: order.buyerCurrencyRate || 1,
+    totalInBuyerCurrency: order.totalInBuyerCurrency ?? order.totalAmount,
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     deliveryCode: order.deliveryCode,
@@ -597,10 +802,10 @@ const getAllOrders = asyncHandler(async (req, res) => {
 // @route   PUT /api/orders/:id/status
 // @access  Private/Admin
 const updateOrderStatus = asyncHandler(async (req, res) => {
-  const { status } = req.body;
+  const { status, trackingNumber, carrier, location, description } = req.body;
 
   const validStatuses = [
-    'PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED',
+    'PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS_CLEARANCE',
     'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'RETURNED'
   ];
   if (!validStatuses.includes(status)) {
@@ -608,7 +813,25 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
     throw new Error(`Statut invalide: ${status}`);
   }
 
+  const existingOrder = await Order.findById(req.params.id);
+  if (!existingOrder) {
+    res.status(404);
+    throw new Error('Commande non trouvée');
+  }
+
+  const effectiveTracking = (trackingNumber || existingOrder.trackingNumber || '').trim();
+  if (existingOrder.isInternationalOrder && !existingOrder.isDigitalOnly && ['SHIPPED', 'IN_TRANSIT'].includes(status) && !effectiveTracking) {
+    res.status(400);
+    throw new Error('Numéro de suivi obligatoire pour expédier une commande internationale (Section 15.4).');
+  }
+
   const updateFields = { status };
+  if (trackingNumber) {
+    const cleanCarrier = carrier || existingOrder.carrier || 'DHL';
+    updateFields.trackingNumber = effectiveTracking;
+    updateFields.carrier = cleanCarrier;
+    updateFields.trackingUrl = buildTrackingUrl(cleanCarrier, effectiveTracking);
+  }
   if (status === 'DELIVERED') {
     updateFields.escrowStatus = 'RELEASED';
     updateFields.paymentStatus = 'PAID';
@@ -616,9 +839,16 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
     updateFields.escrowStatus = 'REFUNDED';
   }
 
+  const historyEntry = {
+    status,
+    location: location || existingOrder.destinationCountry || 'Hub International',
+    description: description || `Statut mis à jour : ${status}`,
+    timestamp: new Date()
+  };
+
   const order = await Order.findByIdAndUpdate(
     req.params.id,
-    updateFields,
+    { $set: updateFields, $push: { trackingHistory: historyEntry } },
     { new: true }
   )
     .populate('user', 'fullName email phone')
@@ -648,7 +878,9 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   const statusMessages = {
     CONFIRMED: 'Votre commande a été confirmée !',
     PROCESSING: 'Votre commande est en cours de préparation.',
-    SHIPPED: 'Votre commande a été expédiée.',
+    SHIPPED: 'Votre commande a été expédiée avec numéro de suivi.',
+    IN_TRANSIT: 'Votre colis est en transit international.',
+    CUSTOMS_CLEARANCE: 'Votre colis est en cours de dédouanement.',
     OUT_FOR_DELIVERY: 'Votre livreur est en route vers votre adresse !',
     DELIVERED: 'Votre commande a été livrée !',
     CANCELLED: 'Votre commande a été annulée.',
@@ -835,8 +1067,70 @@ const updateDeliveryOrderStatus = asyncHandler(async (req, res) => {
   res.json({ message: `Statut mis à jour : ${status}`, order: responseObj });
 });
 
+// @desc    Update international tracking & status by Vendor or Admin (Section 15.4)
+// @route   PUT /api/orders/:id/tracking
+// @access  Private/VendorOrAdmin
+const updateOrderTracking = asyncHandler(async (req, res) => {
+  const { status, trackingNumber, carrier, location, description } = req.body;
+  const order = await Order.findById(req.params.id);
+  if (!order) {
+    res.status(404);
+    throw new Error('Commande introuvable');
+  }
+
+  if (req.user.role === 'VENDOR') {
+    const VendorModel = require('../models/Vendor');
+    const resolveActiveVendor = require('../utils/resolveActiveVendor');
+    const vendor = await resolveActiveVendor(req.user) || await VendorModel.findOne({ user: req.user._id });
+    const ownsItem = vendor && order.items.some(i => i.vendor && i.vendor.toString() === vendor._id.toString());
+    if (!ownsItem) {
+      res.status(403);
+      throw new Error('Non autorisé sur cette commande');
+    }
+  }
+
+  const nextStatus = status || order.status;
+  const effectiveTracking = (trackingNumber !== undefined ? trackingNumber : order.trackingNumber || '').trim();
+  if (order.isInternationalOrder && !order.isDigitalOnly && ['SHIPPED', 'IN_TRANSIT'].includes(nextStatus) && !effectiveTracking) {
+    res.status(400);
+    throw new Error('Un numéro de suivi transporteur est obligatoire pour expédier à l\'international.');
+  }
+
+  const effectiveCarrier = carrier || order.carrier || 'DHL';
+  if (trackingNumber !== undefined) {
+    order.trackingNumber = effectiveTracking;
+    order.carrier = effectiveCarrier;
+    order.trackingUrl = buildTrackingUrl(effectiveCarrier, effectiveTracking);
+  }
+  if (status) {
+    order.status = status;
+  }
+  order.trackingHistory = order.trackingHistory || [];
+  order.trackingHistory.push({
+    status: order.status,
+    location: location || effectiveCarrier || 'Transit',
+    description: description || (effectiveTracking ? `Suivi ${effectiveCarrier} : ${effectiveTracking}` : `Mise à jour : ${order.status}`),
+    timestamp: new Date()
+  });
+
+  await order.save();
+
+  if (order.user) {
+    await createNotification(
+      'ORDER',
+      `Suivi commande #${order.orderNumber} : ${order.status}`,
+      effectiveTracking ? `Transporteur ${effectiveCarrier} • N° suivi : ${effectiveTracking}` : (description || order.status),
+      order._id,
+      order.user
+    );
+  }
+
+  res.json({ success: true, order });
+});
+
 module.exports = {
   createOrder,
+  estimateShippingEndpoint,
   confirmDelivery,
   adminRefundOrder,
   getOrderInvoice,
@@ -845,6 +1139,7 @@ module.exports = {
   getOrderById,
   getAllOrders,
   updateOrderStatus,
+  updateOrderTracking,
   deleteOrder,
   getDeliveryOrders,
   updateDeliveryOrderStatus

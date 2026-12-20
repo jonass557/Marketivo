@@ -47,6 +47,14 @@ const vendorSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
+  isForeignVendor: {
+    type: Boolean,
+    default: false
+  },
+  residenceCountry: {
+    type: String,
+    default: 'Cameroun'
+  },
   originCountry: {
     type: String,
     default: 'Cameroun'
@@ -60,11 +68,35 @@ const vendorSchema = new mongoose.Schema({
     default: 'XAF',
     uppercase: true
   },
+  preferredSettlementCurrency: {
+    type: String,
+    default: 'XAF',
+    uppercase: true
+  },
+  monthlySalesCap: {
+    type: Number,
+    default: 0 // 0 = illimité ; plafond progressif pour nouveaux vendeurs étrangers
+  },
   payoutMethod: {
     type: String,
     enum: ['MOBILE_MONEY', 'BANK_TRANSFER', 'WISE', 'PAYONEER'],
     default: 'MOBILE_MONEY'
   },
+  payoutDetails: {
+    bankName: { type: String, default: '' },
+    accountHolder: { type: String, default: '' },
+    iban: { type: String, default: '' },
+    swiftBic: { type: String, default: '' },
+    wiseEmail: { type: String, default: '' },
+    payoneerEmail: { type: String, default: '' },
+    mobileOperator: { type: String, default: '' },
+    mobileNumber: { type: String, default: '' }
+  },
+  shippingRatesByCountry: [{
+    country: { type: String, required: true },
+    feeXaf: { type: Number, default: 0 },
+    estimatedDays: { type: String, default: '5-12 jours' }
+  }],
   warehouseAddress: {
     address: { type: String, default: '' },
     city: { type: String, default: '' },

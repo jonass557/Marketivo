@@ -12,6 +12,23 @@ const VendorOrders = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [trackingForm, setTrackingForm] = useState({ status: 'IN_TRANSIT', carrier: 'DHL', trackingNumber: '', location: '' });
+  const [trackingSaving, setTrackingSaving] = useState(false);
+
+  const handleSaveTracking = async (orderId) => {
+    try {
+      setTrackingSaving(true);
+      await axios.put(`${API_URL}/api/orders/${orderId}/tracking`, trackingForm, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      fetchOrders();
+      alert('Suivi d\'expédition mis à jour !');
+    } catch (err) {
+      alert(err.response?.data?.message || 'Erreur lors de la mise à jour du suivi');
+    } finally {
+      setTrackingSaving(false);
+    }
+  };
 
   useEffect(() => { fetchOrders(); }, [page, filter]);
 
@@ -121,7 +138,7 @@ const VendorOrders = () => {
                     <div className="grid grid-cols-2 gap-3 text-sm">
                       <div>
                         <span className="text-gray-500">Client:</span>
-                        <span className="ml-2 font-medium">{order.user?.fullName}</span>
+                        <span className="ml-2 font-medium">{order.user?.fullName || order.guestCheckout?.name}</span>
                       </div>
                       <div>
                         <span className="text-gray-500">Téléphone:</span>
@@ -129,13 +146,66 @@ const VendorOrders = () => {
                       </div>
                       <div>
                         <span className="text-gray-500">Adresse:</span>
-                        <span className="ml-2 font-medium">{order.shippingAddress}</span>
+                        <span className="ml-2 font-medium">{order.shippingAddress} ({order.destinationCountry || 'Cameroun'})</span>
                       </div>
                       <div>
                         <span className="text-gray-500">Paiement:</span>
                         <span className="ml-2 font-medium">{order.paymentMethod}</span>
                       </div>
                     </div>
+
+                    {/* Suivi transporteur international (Section 15.4) */}
+                    {!order.isDigitalOnly && (
+                      <div className="mt-3 p-3 bg-blue-50/70 rounded-xl border border-blue-100 space-y-2">
+                        <p className="text-xs font-bold text-blue-900">
+                          🚚 Expédition &amp; Numéro de suivi {order.isInternationalOrder ? '(Obligatoire pour envoi international)' : ''}
+                        </p>
+                        {order.trackingNumber && (
+                          <p className="text-xs text-blue-800">
+                            Suivi actuel : <strong>{order.carrier}</strong> — <code>{order.trackingNumber}</code>
+                          </p>
+                        )}
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                          <select
+                            value={trackingForm.status}
+                            onChange={(e) => setTrackingForm(prev => ({ ...prev, status: e.target.value }))}
+                            className="px-2.5 py-1.5 border rounded-lg bg-white"
+                          >
+                            <option value="PROCESSING">En préparation</option>
+                            <option value="SHIPPED">Expédiée (SHIPPED)</option>
+                            <option value="IN_TRANSIT">En transit international</option>
+                            <option value="CUSTOMS_CLEARANCE">En douane</option>
+                            <option value="OUT_FOR_DELIVERY">En cours de livraison</option>
+                          </select>
+                          <select
+                            value={trackingForm.carrier}
+                            onChange={(e) => setTrackingForm(prev => ({ ...prev, carrier: e.target.value }))}
+                            className="px-2.5 py-1.5 border rounded-lg bg-white"
+                          >
+                            <option value="DHL">DHL Express</option>
+                            <option value="FEDEX">FedEx</option>
+                            <option value="UPS">UPS</option>
+                            <option value="EMS">EMS / Poste</option>
+                            <option value="PARTNER_HUB">Hub Douala / Transitaire</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={trackingForm.trackingNumber}
+                            onChange={(e) => setTrackingForm(prev => ({ ...prev, trackingNumber: e.target.value }))}
+                            placeholder="N° de suivi (Tracking)..."
+                            className="px-2.5 py-1.5 border rounded-lg bg-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={trackingSaving}
+                            onClick={() => handleSaveTracking(order._id || order.id)}
+                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-bold disabled:opacity-50"
+                          >
+                            {trackingSaving ? 'Envoi...' : 'Mettre à jour suivi'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

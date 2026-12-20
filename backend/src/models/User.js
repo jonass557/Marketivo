@@ -24,11 +24,34 @@ const userSchema = new mongoose.Schema({
   address: String,
   phone: String,
   avatar: String,
-  // Pays de résidence (Section 15 International)
+  // Pays de résidence, langue, devise & fuseau horaire (Section 15 International)
   country: {
     type: String,
     default: 'Cameroun'
   },
+  preferredLanguage: {
+    type: String,
+    default: 'fr'
+  },
+  preferredCurrency: {
+    type: String,
+    default: 'XAF',
+    uppercase: true
+  },
+  timezone: {
+    type: String,
+    default: 'Africa/Douala'
+  },
+  phoneOtpCode: String,
+  phoneOtpExpires: Date,
+  phoneOtpChannel: {
+    type: String,
+    enum: ['SMS', 'WHATSAPP', ''],
+    default: ''
+  },
+  gdprConsentAt: Date,
+  duplicateAccountWarning: { type: Boolean, default: false },
+  riskFlags: { type: [String], default: [] },
   // Référence vers le profil vendeur (si role === VENDOR)
   vendor: {
     type: mongoose.Schema.Types.ObjectId,

@@ -104,9 +104,15 @@ const settingsSchema = new mongoose.Schema({
 
   // Extension internationale (Cahier des charges Section 15)
   internationalEnabled: { type: Boolean, default: true },
+  rolloutStage: {
+    type: String,
+    enum: ['STAGE_1_AFRICA', 'STAGE_2_ASIA', 'STAGE_3_GLOBAL'],
+    default: 'STAGE_3_GLOBAL'
+  },
+  cdnBaseUrl: { type: String, default: '' },
   allowedOriginCountries: {
     type: [String],
-    default: ['Cameroun', 'Chine', 'Nigeria', 'Côte d\'Ivoire', 'France', 'Turquie', 'Émirats Arabes Unis', 'USA', 'Ghana', 'Sénégal']
+    default: ['Cameroun', 'Chine', 'Nigeria', 'Côte d\'Ivoire', 'France', 'Turquie', 'Émirats Arabes Unis', 'USA', 'Ghana', 'Sénégal', 'Royaume-Uni', 'Allemagne', 'Canada', 'Maroc', 'Belgique']
   },
   restrictedCountries: {
     type: [String],
@@ -118,12 +124,36 @@ const settingsSchema = new mongoose.Schema({
     default: {
       XAF: 1,
       XOF: 1,
-      CNY: 85.5,   // 1 Yuan ≈ 85.5 FCFA
-      NGN: 0.42,   // 1 Naira ≈ 0.42 FCFA
-      USD: 618.0,  // 1 USD ≈ 618 FCFA
-      EUR: 655.957 // 1 EUR = 655.957 FCFA
+      CNY: 85.5,
+      NGN: 0.42,
+      USD: 618.0,
+      EUR: 655.957,
+      GBP: 785.0,
+      GHS: 41.0,
+      KES: 4.8,
+      ZAR: 34.0,
+      MAD: 62.0,
+      TND: 198.0,
+      CAD: 445.0,
+      TRY: 18.0,
+      AED: 168.0
     }
   },
+  lastFxSyncAt: Date,
+  fxSpreadPercentage: { type: Number, default: 1.5, min: 0, max: 50 },
+  crossBorderFeePercentage: { type: Number, default: 2, min: 0, max: 50 },
+  internationalEscrowHoldDays: { type: Number, default: 14, min: 1 },
+  internationalEscrowMaxDays: { type: Number, default: 30, min: 1 },
+  newForeignVendorSalesCap: { type: Number, default: 500000, min: 0 },
+  amlDailyLimit: { type: Number, default: 2000000, min: 0 },
+  amlKycEnhancedThreshold: { type: Number, default: 500000, min: 0 },
+  prohibitedImportRules: [{
+    country: { type: String, default: 'ALL' },
+    keywords: { type: [String], default: [] }
+  }],
+  translationApiEnabled: { type: Boolean, default: true },
+  gdprComplianceEnabled: { type: Boolean, default: true },
+  internationalTermsUrl: { type: String, default: '/page/conditions-internationales' },
 
   // Module Transitaires (Cahier des charges Section 16)
   forwarderCommissionPercentage: { type: Number, default: 5 }, // 5% commission plateforme sur le transit

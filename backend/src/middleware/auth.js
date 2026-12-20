@@ -12,7 +12,7 @@ const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-      const user = await User.findById(decoded.id).select('email role fullName vendor forwarder isBanned bannedReason');
+      const user = await User.findById(decoded.id).select('email role fullName vendor forwarder isBanned bannedReason duplicateAccountWarning');
 
       if (!user) {
         return res.status(401).json({ message: 'Utilisateur non trouvé' });
@@ -31,7 +31,8 @@ const protect = async (req, res, next) => {
         role: user.role,
         fullName: user.fullName,
         vendor: user.vendor || null,
-        forwarder: user.forwarder || null
+        forwarder: user.forwarder || null,
+        duplicateAccountWarning: Boolean(user.duplicateAccountWarning)
       };
 
       return next();
@@ -53,7 +54,7 @@ const optionalProtect = async (req, res, next) => {
     try {
       const token = req.headers.authorization.split(' ')[1];
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
-      const user = await User.findById(decoded.id).select('email role fullName vendor forwarder');
+      const user = await User.findById(decoded.id).select('email role fullName vendor forwarder duplicateAccountWarning');
       if (user) {
         req.user = {
           _id: user._id,
@@ -62,7 +63,8 @@ const optionalProtect = async (req, res, next) => {
           role: user.role,
           fullName: user.fullName,
           vendor: user.vendor || null,
-          forwarder: user.forwarder || null
+          forwarder: user.forwarder || null,
+          duplicateAccountWarning: Boolean(user.duplicateAccountWarning)
         };
       }
     } catch (error) {

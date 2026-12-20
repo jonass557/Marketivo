@@ -13,6 +13,7 @@ const {
   getAllVendorsAdmin,
   updateVendorStatus,
   updateVendorCommission,
+  updateVendorSalesCap,
   submitKYC,
   getKYCStatus,
   adminUpdateKYC,
@@ -48,6 +49,7 @@ router.get('/kyc', protect, vendor, getKYCStatus);
 router.get('/admin/all', protect, admin, getAllVendorsAdmin);
 router.put('/admin/:id/status', protect, admin, updateVendorStatus);
 router.put('/admin/:id/commission', protect, admin, updateVendorCommission);
+router.put('/admin/:id/sales-cap', protect, admin, updateVendorSalesCap);
 router.put('/admin/:id/kyc', protect, admin, adminUpdateKYC);
 
 module.exports = router;

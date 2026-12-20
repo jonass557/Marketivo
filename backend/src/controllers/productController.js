@@ -6,6 +6,9 @@ const Vendor = require('../models/Vendor');
 const Settings = require('../models/Settings');
 const UserSubscription = require('../models/UserSubscription');
 const resolveActiveVendor = require('../utils/resolveActiveVendor');
+const { convertAmount } = require('../services/fxService');
+const { calculateVolumetricWeight, checkProhibitedForCountry } = require('../services/shippingCustomsService');
+const { translateProductContent } = require('../services/translationService');
 
 // Fonction pour générer un slug
 const generateSlug = (name) => {
@@ -141,11 +144,46 @@ const getProducts = asyncHandler(async (req, res) => {
     query.vendor = req.query.vendor;
   }
 
-  // Filtre par localisation du vendeur (Ville)
+  // Filtre par ville
   if (city) {
     const vendorsInCity = await Vendor.find({ city: { $regex: city, $options: 'i' } }).select('_id');
     const vendorIds = vendorsInCity.map(v => v._id);
     query.vendor = { $in: vendorIds };
+  }
+
+  // Filtre par pays d'origine ou pays de destination autorisé (Section 15.8 & 15.5)
+  if (req.query.originCountry) {
+    query.originCountry = { $regex: `^${String(req.query.originCountry).trim()}$`, $options: 'i' };
+  }
+  if (req.query.destinationCountry) {
+    const dest = String(req.query.destinationCountry).trim();
+    query.$and = [
+      ...(query.$and || []),
+      {
+        $or: [
+          { shippingCountries: { $size: 0 } },
+          { shippingCountries: dest }
+        ]
+      }
+    ];
+  }
+  // Filtre par devise d'origine et langue disponible (Section 15.8)
+  if (req.query.currency) {
+    query.originalCurrency = String(req.query.currency).toUpperCase().trim();
+  }
+  if (req.query.language && ['fr', 'en', 'zh', 'ar', 'es', 'pt'].includes(String(req.query.language).toLowerCase())) {
+    const langKey = String(req.query.language).toLowerCase();
+    if (langKey !== 'fr') {
+      query.$and = [
+        ...(query.$and || []),
+        {
+          $or: [
+            { [`translations.${langKey}.name`]: { $exists: true, $ne: '' } },
+            { productType: { $in: ['PHYSICAL', 'DIGITAL'] } }
+          ]
+        }
+      ];
+    }
   }
 
   // Options de tri
@@ -285,7 +323,15 @@ const createProduct = asyncHandler(async (req, res) => {
     downloadLimit = 0,
     courseModules = [],
     coachingDetails = {},
-    externalProduct = {}
+    externalProduct = {},
+    originalCurrency = 'XAF',
+    originalPrice = null,
+    originCountry = '',
+    shippingCountries = [],
+    customsDeclarationMode = 'DAP',
+    customsTariffEstimate = 0,
+    translations = {},
+    autoTranslate = false
   } = req.body;
 
   if (!name || !description || !price || !categoryId) {
@@ -331,9 +377,39 @@ const createProduct = asyncHandler(async (req, res) => {
     }
   }
 
-  // Modération des produits (Cahier des charges 4.3)
+  // Modération, contrôles import & conversion multi-devises (Sections 15.2, 15.4, 15.5, 15.6)
   const settings = await Settings.findById('main');
   const requireModeration = settings?.productModeration && req.user.role === 'VENDOR';
+
+  const prohibitedCheck = checkProhibitedForCountry(
+    { name, description, categoryName: category.name },
+    'ALL',
+    settings
+  );
+  if (!prohibitedCheck.allowed) {
+    res.status(400);
+    throw new Error(`Produit interdit à la publication/importation : ${prohibitedCheck.blockedKeywords.join(', ')}`);
+  }
+
+  const cleanOrigCurr = String(originalCurrency || 'XAF').toUpperCase().trim();
+  const parsedOrigPrice = originalPrice !== null && originalPrice !== undefined && originalPrice !== ''
+    ? parseFloat(originalPrice)
+    : parseFloat(price);
+  const priceInXaf = cleanOrigCurr !== 'XAF'
+    ? convertAmount(parsedOrigPrice, cleanOrigCurr, 'XAF', settings?.exchangeRates || {}, 0)
+    : parseFloat(price);
+
+  const computedVolumetric = calculateVolumetricWeight(dimensions || {});
+  const resolvedOriginCountry = originCountry || (req.user.role === 'VENDOR' ? (await resolveActiveVendor(req.user))?.originCountry : '') || 'Cameroun';
+
+  let finalTranslations = (translations && typeof translations === 'object') ? { ...translations } : {};
+  if (autoTranslate && settings?.translationApiEnabled !== false && Object.keys(finalTranslations).length === 0) {
+    finalTranslations = await translateProductContent({
+      name,
+      description,
+      targetLanguages: ['fr', 'en', 'zh', 'ar', 'es', 'pt']
+    });
+  }
 
   // Slug unique
   const baseSlug = generateSlug(name);
@@ -351,7 +427,9 @@ const createProduct = asyncHandler(async (req, res) => {
     name,
     slug,
     description,
-    price: parseFloat(price),
+    price: priceInXaf,
+    originalCurrency: cleanOrigCurr,
+    originalPrice: parsedOrigPrice,
     oldPrice: oldPrice ? parseFloat(oldPrice) : null,
     brand: brand || null,
     size: size || null,
@@ -363,6 +441,13 @@ const createProduct = asyncHandler(async (req, res) => {
     videoUrl: videoUrl || '',
     weight: parseFloat(weight) || 0,
     dimensions: dimensions || { length: 0, width: 0, height: 0 },
+    volumetricWeight: computedVolumetric,
+    originCountry: resolvedOriginCountry,
+    requiresForwarder: !isDigital && resolvedOriginCountry.toLowerCase() !== 'cameroun',
+    shippingCountries: Array.isArray(shippingCountries) ? shippingCountries : [],
+    customsDeclarationMode: customsDeclarationMode === 'DDP' ? 'DDP' : 'DAP',
+    customsTariffEstimate: Number(customsTariffEstimate) || 0,
+    translations: finalTranslations,
     variants: variants || [],
     isPopular: isPopular || false,
     isAffiliate: isAffiliate || false,
@@ -456,7 +541,26 @@ const moderateProduct = asyncHandler(async (req, res) => {
     throw new Error('Produit non trouvé');
   }
 
+  // Traduction automatique multilingue de fiche produit (Section 15.6)
+  // POST /api/products/translate
   res.json({ message: `Produit ${status}`, product });
+});
+
+const translateProductEndpoint = asyncHandler(async (req, res) => {
+  const { name = '', description = '', targetLanguages, sourceLang = 'auto' } = req.body;
+  if (!name && !description) {
+    res.status(400);
+    throw new Error('Nom ou description requis pour la traduction');
+  }
+  const translations = await translateProductContent({
+    name,
+    description,
+    targetLanguages: Array.isArray(targetLanguages) && targetLanguages.length > 0
+      ? targetLanguages
+      : ['fr', 'en', 'zh', 'ar', 'es', 'pt'],
+    sourceLang
+  });
+  res.json({ success: true, translations });
 });
 
 // @desc    Delete product
@@ -575,5 +679,6 @@ module.exports = {
   moderateProduct,
   deleteProduct,
   togglePopular,
-  importProducts
+  importProducts,
+  translateProductEndpoint
 };

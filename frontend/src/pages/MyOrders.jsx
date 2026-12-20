@@ -17,7 +17,7 @@ const MyOrders = () => {
   const { t } = useTranslation();
   const { user } = useContext(AuthContext);
   const { socket } = useSocket();
-  const { formatPrice } = useSettings();
+  const { formatPrice, formatRawCurrency } = useSettings();
   const toast = useToast();
   const [activeTab, setActiveTab] = useState('orders'); // 'orders' | 'digital'
   const [orders, setOrders] = useState([]);
@@ -823,9 +823,16 @@ const MyOrders = () => {
               <tbody className="divide-y">
                 {invoiceData.items?.map((it, idx) => (
                   <tr key={idx}>
-                    <td className="py-2 font-medium">{it.name}</td>
+                    <td className="py-2 font-medium">
+                      {it.name}
+                      {it.originalCurrency && it.originalCurrency !== 'XAF' && (
+                        <span className="block text-[10px] text-gray-400">
+                          Prix d'origine : {formatRawCurrency(it.originalPrice, it.originalCurrency)}
+                        </span>
+                      )}
+                    </td>
                     <td className="py-2 text-center">{it.quantity}</td>
-                    <td className="py-2 text-right">{formatPrice(it.unitPrice)}</td>
+                    <td className="py-2 text-right">{formatPrice(it.price ?? it.unitPrice)}</td>
                     <td className="py-2 text-right font-bold">{formatPrice(it.total)}</td>
                   </tr>
                 ))}
@@ -848,10 +855,28 @@ const MyOrders = () => {
                 <span className="text-gray-500">Frais de livraison :</span>
                 <span>{formatPrice(invoiceData.shippingCost)}</span>
               </div>
+              {invoiceData.crossBorderFeeAmount > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Frais transfrontaliers :</span>
+                  <span>{formatPrice(invoiceData.crossBorderFeeAmount)}</span>
+                </div>
+              )}
+              {invoiceData.customsEstimateAmount > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-gray-500">Douane &amp; taxes ({invoiceData.customsMode || 'DAP'}) :</span>
+                  <span>{formatPrice((invoiceData.customsEstimateAmount || 0) + (invoiceData.taxEstimateAmount || 0))}</span>
+                </div>
+              )}
               <div className="flex justify-between font-bold text-sm text-gray-900 border-t pt-1">
                 <span>TOTAL RÉGLÉ :</span>
                 <span className="text-orange-600">{formatPrice(invoiceData.total)}</span>
               </div>
+              {invoiceData.buyerCurrency && invoiceData.buyerCurrency !== 'XAF' && (
+                <div className="flex justify-between text-[11px] text-indigo-700 font-semibold">
+                  <span>Devise payée ({invoiceData.buyerCurrency}) :</span>
+                  <span>{formatRawCurrency(invoiceData.totalInBuyerCurrency, invoiceData.buyerCurrency)}</span>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-3 pt-3 border-t">

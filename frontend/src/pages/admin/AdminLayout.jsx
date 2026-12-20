@@ -21,7 +21,8 @@ import {
   CreditCard,
   Handshake,
   Wallet,
-  Smartphone
+  Smartphone,
+  Plane
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -131,6 +132,7 @@ const AdminLayout = () => {
       title: 'Marketplace',
       items: [
         { path: '/admin/vendors', icon: Store, label: 'Vendeurs & KYC' },
+        { path: '/admin/forwarders', icon: Plane, label: 'Transitaires & Fret' },
         { path: '/admin/subscriptions', icon: CreditCard, label: 'Plans & Abonnements' },
         { path: '/admin/products', icon: Package, label: 'Produits' },
         { path: '/admin/categories', icon: FolderTree, label: 'Catégories' },

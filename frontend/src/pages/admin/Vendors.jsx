@@ -346,6 +346,38 @@ const Vendors = () => {
                           <td colSpan="6" className="px-4 py-4 bg-gray-50/80">
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
                               <div>
+                                <span className="text-gray-500">Pays (Résidence / Expédition):</span>
+                                <span className="ml-2 font-bold">
+                                  {v.residenceCountry || v.country || 'Cameroun'} → {v.originCountry || v.country || 'Cameroun'}
+                                  {v.isForeignVendor && <span className="ml-1.5 text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded">International</span>}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-gray-500">Plafond progressif ventes:</span>
+                                <div className="flex items-center gap-1.5 mt-1">
+                                  <input
+                                    type="number"
+                                    defaultValue={v.monthlySalesCap || 0}
+                                    min="0"
+                                    step="50000"
+                                    onBlur={async (e) => {
+                                      const val = Number(e.target.value) || 0;
+                                      if (val !== (v.monthlySalesCap || 0)) {
+                                        try {
+                                          await axios.put(`${API_URL}/api/vendors/admin/${v._id || v.id}/sales-cap`, { monthlySalesCap: val }, {
+                                            headers: { Authorization: `Bearer ${user.token}` }
+                                          });
+                                          fetchVendors();
+                                        } catch (err) {}
+                                      }
+                                    }}
+                                    className="w-28 px-2 py-1 border rounded text-xs bg-white"
+                                    title="0 = illimité"
+                                  />
+                                  <span className="text-[11px] text-gray-500">FCFA (0 = illimité)</span>
+                                </div>
+                              </div>
+                              <div>
                                 <span className="text-gray-500">Ville:</span>
                                 <span className="ml-2 font-bold">{v.city || '-'}, {v.country}</span>
                               </div>

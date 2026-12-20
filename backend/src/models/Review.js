@@ -17,6 +17,14 @@ const reviewSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Product',
     required: true
+  },
+  isVerifiedPurchase: {
+    type: Boolean,
+    default: true
+  },
+  buyerCountry: {
+    type: String,
+    default: 'Cameroun'
   }
 }, {
   timestamps: true

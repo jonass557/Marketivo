@@ -40,6 +40,25 @@ const disputeSchema = new mongoose.Schema({
   attachments: [{
     type: String
   }],
+  evidencePhotos: [{
+    type: String
+  }],
+  mediationMessages: [{
+    sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    senderRole: { type: String, enum: ['BUYER', 'VENDOR', 'ADMIN', 'SUPPORT'], default: 'BUYER' },
+    senderName: String,
+    text: String,
+    attachments: [String],
+    createdAt: { type: Date, default: Date.now }
+  }],
+  isCrossBorder: {
+    type: Boolean,
+    default: false
+  },
+  returnPolicyApplied: {
+    type: String,
+    default: 'Politique internationale : retour/remboursement sous 14 jours si non reçu ou non conforme.'
+  },
   status: {
     type: String,
     enum: [

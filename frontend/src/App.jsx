@@ -36,6 +36,7 @@ import Pricing from './pages/Pricing';
 import ForwardersList from './pages/ForwardersList';
 import ForwarderDetail from './pages/ForwarderDetail';
 import ForwarderRegister from './pages/ForwarderRegister';
+import ForwarderDashboard from './pages/forwarder/ForwarderDashboard';
 import ShipmentDetail from './pages/ShipmentDetail';
 import MyShipments from './pages/MyShipments';
 
@@ -67,6 +68,7 @@ import Blogs from './pages/admin/Blogs';
 import Reviews from './pages/admin/Reviews';
 import Settings from './pages/admin/Settings';
 import Vendors from './pages/admin/Vendors';
+import Forwarders from './pages/admin/Forwarders';
 import Subscriptions from './pages/admin/Subscriptions';
 import ChatModeration from './pages/admin/ChatModeration';
 import Partners from './pages/admin/Partners';
@@ -145,6 +147,7 @@ function App() {
                     <Route path="/forwarders" element={<PublicLayout><ForwardersList /></PublicLayout>} />
                     <Route path="/forwarders/:id" element={<PublicLayout><ForwarderDetail /></PublicLayout>} />
                     <Route path="/forwarder/register" element={<PublicLayout><ForwarderRegister /></PublicLayout>} />
+                    <Route path="/forwarder/dashboard" element={<PublicLayout><ForwarderDashboard /></PublicLayout>} />
                     <Route path="/shipments/:id" element={<PublicLayout><ShipmentDetail /></PublicLayout>} />
                     <Route path="/my-shipments" element={<PublicLayout><MyShipments /></PublicLayout>} />
 
@@ -180,6 +183,7 @@ function App() {
                       <Route index element={<Dashboard />} />
                       <Route path="wallet" element={<AdminWallet />} />
                       <Route path="vendors" element={<Vendors />} />
+                      <Route path="forwarders" element={<Forwarders />} />
                       <Route path="subscriptions" element={<Subscriptions />} />
                       <Route path="products" element={<Products />} />
                       <Route path="products/new" element={<ProductForm />} />

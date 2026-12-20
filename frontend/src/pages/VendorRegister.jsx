@@ -5,6 +5,8 @@ import axios from 'axios';
 import API_URL from '../config/api';
 import AuthContext from '../context/AuthContext';
 
+import { INTERNATIONAL_COUNTRIES } from '../utils/intlFormat';
+
 const VendorRegister = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -30,11 +32,15 @@ const VendorRegister = () => {
     whatsapp: '',
     city: '',
     country: 'Cameroun',
+    residenceCountry: 'Cameroun',
+    originCountry: 'Cameroun',
+    preferredCurrency: 'XAF',
+    payoutMethod: 'MOBILE_MONEY',
     businessType: 'individual',
     description: ''
   });
 
-  const countries = ['Cameroun', 'Côte d\'Ivoire', 'Sénégal', 'Gabon', 'Congo', 'Tchad', 'RCA'];
+  const countries = INTERNATIONAL_COUNTRIES.map(c => c.name);
 
   useEffect(() => {
     const verifyPlanPrerequisite = async () => {
@@ -347,16 +353,50 @@ const VendorRegister = () => {
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Pays</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Pays de résidence *</label>
                   <div className="relative">
                     <Globe size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                     <select
-                      name="country" value={form.country} onChange={handleChange}
+                      name="country"
+                      value={form.country}
+                      onChange={(e) => setForm(prev => ({
+                        ...prev,
+                        country: e.target.value,
+                        residenceCountry: e.target.value,
+                        originCountry: prev.originCountry === prev.country ? e.target.value : prev.originCountry
+                      }))}
                       className="w-full pl-10 pr-4 py-3 border rounded-xl focus:ring-2 focus:ring-orange-500 focus:border-orange-500 bg-white"
                     >
                       {countries.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-blue-50/50 border border-blue-100 p-3.5 rounded-xl">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Pays d'expédition (origine produits)</label>
+                  <select
+                    name="originCountry"
+                    value={form.originCountry}
+                    onChange={handleChange}
+                    className="w-full px-3 py-2 border rounded-xl text-sm bg-white"
+                  >
+                    {countries.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Devise de publication</label>
+                  <select
+                    name="preferredCurrency"
+                    value={form.preferredCurrency}
+                    onChange={handleChange}
+                    className="w-full px-3 py-2 border rounded-xl text-sm bg-white"
+                  >
+                    {['XAF', 'XOF', 'CNY', 'NGN', 'USD', 'EUR', 'GBP', 'GHS', 'MAD', 'CAD'].map(curr => (
+                      <option key={curr} value={curr}>{curr}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
 

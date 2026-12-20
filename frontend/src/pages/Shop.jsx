@@ -58,6 +58,10 @@ const Shop = () => {
   const [selectedSubcategory, setSelectedSubcategory] = useState(searchParams.get('subcategory') || '');
   const [selectedType, setSelectedType] = useState((searchParams.get('type') || 'ALL').toUpperCase());
   const [selectedCity, setSelectedCity] = useState('');
+  const [selectedOriginCountry, setSelectedOriginCountry] = useState('');
+  const [selectedDestinationCountry, setSelectedDestinationCountry] = useState('');
+  const [selectedCurrency, setSelectedCurrency] = useState('');
+  const [selectedLanguage, setSelectedLanguage] = useState('');
   const [onlyInStock, setOnlyInStock] = useState(false);
   const [minRating, setMinRating] = useState(0);
   const [searchQuery, setSearchQuery] = useState(searchParams.get('search') || '');
@@ -168,9 +172,21 @@ const Shop = () => {
     else if (selectedType === 'EXTERNAL') matchesType = isDigital && digitalKind === 'EXTERNAL';
     else if (selectedType === 'INTERNATIONAL') matchesType = (!isDigital && product.originCountry && product.originCountry !== 'Cameroun') || product.requiresForwarder;
 
-    // Filtre ville
+    // Filtre ville & pays d'origine (Section 15.8)
     const matchesCity = !selectedCity || selectedCity === 'Toutes' ||
       (product.vendor?.city && product.vendor.city.toLowerCase().includes(selectedCity.toLowerCase()));
+    const matchesOriginCountry = !selectedOriginCountry ||
+      (product.originCountry && product.originCountry.toLowerCase() === selectedOriginCountry.toLowerCase()) ||
+      (product.vendor?.originCountry && product.vendor.originCountry.toLowerCase() === selectedOriginCountry.toLowerCase());
+    const matchesDestCountry = !selectedDestinationCountry ||
+      !Array.isArray(product.shippingCountries) ||
+      product.shippingCountries.length === 0 ||
+      product.shippingCountries.some(c => c.toLowerCase() === selectedDestinationCountry.toLowerCase());
+    const matchesCurrency = !selectedCurrency ||
+      (product.originalCurrency || 'XAF').toUpperCase() === selectedCurrency.toUpperCase();
+    const matchesLanguage = !selectedLanguage ||
+      selectedLanguage === 'fr' ||
+      Boolean(product.translations?.[selectedLanguage]?.name);
 
     // Filtre stock
     const matchesStock = !onlyInStock || isDigital || product.stock > 0;
@@ -179,7 +195,7 @@ const Shop = () => {
     const rating = product.rating || 0;
     const matchesRating = minRating === 0 || rating >= minRating;
 
-    return matchesSearch && matchesCategory && matchesSubcategory && matchesPrice && matchesType && matchesCity && matchesStock && matchesRating;
+    return matchesSearch && matchesCategory && matchesSubcategory && matchesPrice && matchesType && matchesCity && matchesOriginCountry && matchesDestCountry && matchesCurrency && matchesLanguage && matchesStock && matchesRating;
   });
 
   // Tri
@@ -208,6 +224,10 @@ const Shop = () => {
     setSelectedSubcategory('');
     setSelectedType('ALL');
     setSelectedCity('');
+    setSelectedOriginCountry('');
+    setSelectedDestinationCountry('');
+    setSelectedCurrency('');
+    setSelectedLanguage('');
     setOnlyInStock(false);
     setMinRating(0);
     setPriceRange([0, 2000000]);
@@ -379,6 +399,65 @@ const Shop = () => {
               >
                 {cities.map(c => <option key={c} value={c === 'Toutes' ? '' : c}>{c}</option>)}
               </select>
+            </div>
+
+            {/* Pays d'origine / d'expédition, livraison, devise & langue (Section 15.8) */}
+            <div className="space-y-3">
+              <div>
+                <h4 className="font-bold text-xs text-gray-700 uppercase tracking-wider mb-1.5">🌍 Pays d'origine</h4>
+                <select
+                  value={selectedOriginCountry}
+                  onChange={(e) => { setSelectedOriginCountry(e.target.value); setCurrentPage(1); }}
+                  className="w-full text-xs px-3 py-2 border rounded-xl bg-white text-gray-700 font-medium"
+                >
+                  <option value="">Tous les pays</option>
+                  {['Cameroun', 'Chine', 'Nigeria', "Côte d'Ivoire", 'Sénégal', 'France', 'Turquie', 'USA', 'Ghana', 'Maroc'].map(countryName => (
+                    <option key={countryName} value={countryName}>{countryName}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <h4 className="font-bold text-xs text-gray-700 uppercase tracking-wider mb-1.5">✈️ Pays de livraison</h4>
+                <select
+                  value={selectedDestinationCountry}
+                  onChange={(e) => { setSelectedDestinationCountry(e.target.value); setCurrentPage(1); }}
+                  className="w-full text-xs px-3 py-2 border rounded-xl bg-white text-gray-700 font-medium"
+                >
+                  <option value="">Toutes destinations</option>
+                  {['Cameroun', "Côte d'Ivoire", 'Sénégal', 'Gabon', 'Nigeria', 'France', 'USA', 'Canada'].map(c => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <h4 className="font-bold text-[11px] text-gray-700 uppercase mb-1">Devise source</h4>
+                  <select
+                    value={selectedCurrency}
+                    onChange={(e) => { setSelectedCurrency(e.target.value); setCurrentPage(1); }}
+                    className="w-full text-xs px-2 py-1.5 border rounded-xl bg-white"
+                  >
+                    <option value="">Toutes</option>
+                    {['XAF', 'USD', 'EUR', 'CNY', 'NGN'].map(cur => <option key={cur} value={cur}>{cur}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <h4 className="font-bold text-[11px] text-gray-700 uppercase mb-1">Langue fiche</h4>
+                  <select
+                    value={selectedLanguage}
+                    onChange={(e) => { setSelectedLanguage(e.target.value); setCurrentPage(1); }}
+                    className="w-full text-xs px-2 py-1.5 border rounded-xl bg-white"
+                  >
+                    <option value="">Toutes</option>
+                    <option value="fr">FR</option>
+                    <option value="en">EN</option>
+                    <option value="zh">ZH</option>
+                    <option value="ar">AR</option>
+                    <option value="es">ES</option>
+                    <option value="pt">PT</option>
+                  </select>
+                </div>
+              </div>
             </div>
 
             {/* Disponibilité en stock */}

@@ -33,6 +33,7 @@ const ProductDetail = () => {
 
   // État pour les avis
   const [reviews, setReviews] = useState([]);
+  const [countryBreakdown, setCountryBreakdown] = useState({});
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [averageRating, setAverageRating] = useState(0);
   const [totalReviews, setTotalReviews] = useState(0);
@@ -41,6 +42,9 @@ const ProductDetail = () => {
   const [reviewComment, setReviewComment] = useState('');
   const [reviewLoading, setReviewLoading] = useState(false);
   const [canReview, setCanReview] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportReason, setReportReason] = useState('Contrefaçon suspectée');
+  const [reportDesc, setReportDesc] = useState('');
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -76,6 +80,7 @@ const ProductDetail = () => {
         setReviewsLoading(true);
         const { data } = await axios.get(`${API_URL}/api/reviews/product/${id}`);
         setReviews(data.reviews || []);
+        setCountryBreakdown(data.countryBreakdown || {});
         setAverageRating(data.averageRating || 0);
         setTotalReviews(data.totalReviews || 0);
       } catch (err) {
@@ -628,7 +633,7 @@ const ProductDetail = () => {
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b">
             <div>
               <h2 className="text-lg font-bold text-gray-900">Avis des acheteurs vérifiés</h2>
-              <div className="flex items-center gap-2 mt-1 text-xs text-gray-500">
+              <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-gray-500">
                 <div className="flex text-amber-500">
                   {[...Array(5)].map((_, i) => (
                     <Star key={i} size={15} className={i < Math.floor(averageRating) ? 'fill-amber-500' : 'text-gray-200'} />
@@ -636,19 +641,82 @@ const ProductDetail = () => {
                 </div>
                 <span className="font-bold text-gray-900">{averageRating.toFixed(1)} / 5</span>
                 <span>({totalReviews} avis vérifiés)</span>
+                {Object.entries(countryBreakdown).map(([cName, cStat]) => (
+                  <span key={cName} className="bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full text-[11px] font-semibold">
+                    {cName}: ★ {cStat.avgRating} ({cStat.count})
+                  </span>
+                ))}
               </div>
             </div>
 
-            {canReview && !showReviewForm && (
+            <div className="flex flex-wrap items-center gap-2">
+              {canReview && !showReviewForm && (
+                <button
+                  type="button"
+                  onClick={() => setShowReviewForm(true)}
+                  className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors shadow flex items-center gap-1.5"
+                >
+                  <Star size={14} /> Laisser un avis vérifié
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setShowReviewForm(true)}
-                className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors shadow flex items-center gap-1.5"
+                onClick={() => {
+                  if (!user?.token) {
+                    toast.error('Connectez-vous pour signaler un produit suspect');
+                    return;
+                  }
+                  setReportModalOpen(true);
+                }}
+                className="border border-red-200 text-red-600 hover:bg-red-50 px-3 py-2 rounded-xl text-xs font-semibold transition-colors"
               >
-                <Star size={14} /> Laisser un avis vérifié
+                ⚑ Signaler contrefaçon / fraude
               </button>
-            )}
+            </div>
           </div>
+
+          {reportModalOpen && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  await axios.post(`${API_URL}/api/disputes/fraud-report`, {
+                    productId: product._id || product.id,
+                    reportType: 'COUNTERFEIT',
+                    reason: reportReason,
+                    description: reportDesc
+                  }, { headers: { Authorization: `Bearer ${user.token}` } });
+                  toast.success('Signalement envoyé à l\'équipe anti-fraude.');
+                  setReportModalOpen(false);
+                  setReportDesc('');
+                } catch (err) {
+                  toast.error(err.response?.data?.message || 'Erreur signalement');
+                }
+              }}
+              className="p-4 bg-red-50 rounded-2xl border border-red-200 space-y-3 text-xs"
+            >
+              <p className="font-bold text-red-900">Signaler ce produit à la modération anti-fraude</p>
+              <input
+                type="text"
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                className="w-full px-3 py-2 border rounded-lg bg-white"
+                required
+              />
+              <textarea
+                rows={2}
+                value={reportDesc}
+                onChange={(e) => setReportDesc(e.target.value)}
+                placeholder="Décrivez le problème (contrefaçon, produit interdit, arnaque...)"
+                className="w-full px-3 py-2 border rounded-lg bg-white"
+                required
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setReportModalOpen(false)} className="px-3 py-1.5 border rounded-lg bg-white">Annuler</button>
+                <button type="submit" className="px-4 py-1.5 bg-red-600 text-white rounded-lg font-bold">Envoyer signalement</button>
+              </div>
+            </form>
+          )}
 
           {/* Formulaire avis */}
           {showReviewForm && (

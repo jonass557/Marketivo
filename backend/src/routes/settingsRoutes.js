@@ -5,7 +5,8 @@ const {
   getSettings,
   updateSettings,
   getCurrencies,
-  getThemes
+  getThemes,
+  syncExchangeRatesEndpoint
 } = require('../controllers/settingsController');
 
 // Routes publiques
@@ -15,5 +16,6 @@ router.get('/themes', getThemes);
 
 // Routes admin
 router.put('/', protect, admin, updateSettings);
+router.post('/fx/sync', protect, admin, syncExchangeRatesEndpoint);
 
 module.exports = router;

@@ -180,6 +180,40 @@ const forwarderSchema = new mongoose.Schema({
     default: 'PENDING'
   },
 
+  // Équipe & agents gérant le compte transitaire (Section 16.2)
+  teamAgents: [{
+    name: { type: String, required: true },
+    email: { type: String, default: '' },
+    phone: { type: String, default: '' },
+    role: { type: String, enum: ['MANAGER', 'WAREHOUSE_AGENT', 'CUSTOMS_BROKER', 'SUPPORT'], default: 'WAREHOUSE_AGENT' },
+    warehouseCity: { type: String, default: '' },
+    isActive: { type: Boolean, default: true }
+  }],
+
+  // Frais annexes & conditions de responsabilité (Sections 16.2 & 16.8)
+  extraFeesConfig: {
+    packagingFeeXaf: { type: Number, default: 0 },
+    storagePerDayXaf: { type: Number, default: 500 },
+    customsHandlingFeeXaf: { type: Number, default: 0 },
+    insurancePercentage: { type: Number, default: 2.5 }
+  },
+  liabilityTerms: {
+    type: String,
+    default: 'Responsabilité plafonnée à la valeur déclarée si assurance souscrite ; inspection photographique réalisée dès réception à l\'entrepôt.'
+  },
+  avgDeliveryDays: {
+    type: Number,
+    default: 10
+  },
+  reviews: [{
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    userName: { type: String, default: 'Client' },
+    rating: { type: Number, min: 1, max: 5, required: true },
+    comment: { type: String, default: '' },
+    shipmentFolder: { type: mongoose.Schema.Types.ObjectId, ref: 'ShipmentFolder' },
+    createdAt: { type: Date, default: Date.now }
+  }],
+
   // Évaluations & Stats
   rating: {
     type: Number,
@@ -206,6 +240,14 @@ const forwarderSchema = new mongoose.Schema({
     default: 0
   },
   pendingBalance: {
+    type: Number,
+    default: 0
+  },
+  totalEarned: {
+    type: Number,
+    default: 0
+  },
+  totalWithdrawn: {
     type: Number,
     default: 0
   },

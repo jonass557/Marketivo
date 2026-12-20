@@ -331,6 +331,7 @@ const Settings = () => {
 
   const tabs = [
     { id: 'general', label: 'Général', icon: Store },
+    { id: 'international', label: 'International & AML', icon: Globe },
     { id: 'currency', label: 'Devise', icon: DollarSign },
     { id: 'notifications', label: 'Notifications', icon: MessageSquare },
     { id: 'theme', label: 'Thème', icon: Palette },
@@ -1867,6 +1868,222 @@ const Settings = () => {
                         </form>
                       </div>
                     )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* International & Conformité (Section 15) */}
+          {activeTab === 'international' && (
+            <div className="space-y-6">
+              <div className="bg-white rounded-xl shadow-sm p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+                  <div>
+                    <h2 className="font-bold text-lg text-gray-900">🌍 Extension Internationale, Devises &amp; Séquestre</h2>
+                    <p className="text-xs text-gray-500">
+                      Contrôlez les pays autorisés/restreints, les taux de change en direct (API FX), le séquestre international et les plafonds AML.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        setSaving(true);
+                        const { data } = await axios.post(`${API_URL}/api/settings/fx/sync`, {}, {
+                          headers: { Authorization: `Bearer ${user.token}` }
+                        });
+                        if (data?.rates) {
+                          setSettings(prev => ({
+                            ...prev,
+                            exchangeRates: data.rates,
+                            lastFxSyncAt: data.syncedAt
+                          }));
+                        }
+                        refreshSettings();
+                        toast.success(data?.message || 'Taux de change synchronisés !');
+                      } catch (err) {
+                        toast.error(err.response?.data?.message || 'Erreur synchro FX');
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5"
+                  >
+                    <RefreshCw size={14} /> Mettre à jour les taux FX en direct
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Pays autorisés (séparés par virgules)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={Array.isArray(settings.allowedOriginCountries) ? settings.allowedOriginCountries.join(', ') : (settings.allowedOriginCountries || '')}
+                      onChange={(e) => handleChange('allowedOriginCountries', e.target.value.split(',').map(s => s.trim()).filter(Boolean))}
+                      className="w-full px-3 py-2 border rounded-lg text-xs"
+                      placeholder="Cameroun, Chine, Nigeria, Côte d'Ivoire, France, USA..."
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Pays bloqués / restreints (sanctions / fraude)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={Array.isArray(settings.restrictedCountries) ? settings.restrictedCountries.join(', ') : (settings.restrictedCountries || '')}
+                      onChange={(e) => handleChange('restrictedCountries', e.target.value.split(',').map(s => s.trim()).filter(Boolean))}
+                      className="w-full px-3 py-2 border rounded-lg text-xs"
+                      placeholder="Laissez vide ou listez les pays restreints..."
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 bg-gray-50 p-4 rounded-xl border">
+                  {Object.entries(settings.exchangeRates || { XAF: 1, USD: 618, EUR: 655.957, CNY: 85.5, NGN: 0.42 }).map(([code, rate]) => (
+                    <div key={code}>
+                      <label className="block text-[11px] font-bold text-gray-600 mb-1">1 {code} = XAF</label>
+                      <input
+                        type="number"
+                        step="0.001"
+                        value={rate}
+                        disabled={code === 'XAF' || code === 'XOF'}
+                        onChange={(e) => handleChange('exchangeRates', {
+                          ...(settings.exchangeRates || {}),
+                          [code]: parseFloat(e.target.value) || 0
+                        })}
+                        className="w-full px-2.5 py-1.5 border rounded-lg text-xs bg-white disabled:bg-gray-100"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Séquestre international (jours)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={settings.internationalEscrowHoldDays ?? 14}
+                      onChange={(e) => handleChange('internationalEscrowHoldDays', parseInt(e.target.value) || 14)}
+                      className="w-full px-3 py-2 border rounded-lg text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Frais transfrontaliers (%)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={settings.crossBorderFeePercentage ?? 2}
+                      onChange={(e) => handleChange('crossBorderFeePercentage', Number(e.target.value) || 0)}
+                      className="w-full px-3 py-2 border rounded-lg text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Marge taux de change (%)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={settings.fxSpreadPercentage ?? 1.5}
+                      onChange={(e) => handleChange('fxSpreadPercentage', Number(e.target.value) || 0)}
+                      className="w-full px-3 py-2 border rounded-lg text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Plafond initial vendeur étranger (FCFA)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="50000"
+                      value={settings.newForeignVendorSalesCap ?? 500000}
+                      onChange={(e) => handleChange('newForeignVendorSalesCap', Number(e.target.value) || 0)}
+                      className="w-full px-3 py-2 border rounded-lg text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Seuil journalier anti-blanchiment AML (FCFA)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="100000"
+                      value={settings.amlDailyLimit ?? 2000000}
+                      onChange={(e) => handleChange('amlDailyLimit', Number(e.target.value) || 0)}
+                      className="w-full px-3 py-2 border rounded-lg text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-6 pt-2 border-t text-xs">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.translationApiEnabled !== false}
+                      onChange={(e) => handleChange('translationApiEnabled', e.target.checked)}
+                      className="rounded text-orange-500"
+                    />
+                    <span className="font-semibold text-gray-700">Traduction automatique des fiches produits (FR/EN/ZH/AR/ES/PT)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.gdprComplianceEnabled !== false}
+                      onChange={(e) => handleChange('gdprComplianceEnabled', e.target.checked)}
+                      className="rounded text-orange-500"
+                    />
+                    <span className="font-semibold text-gray-700">Conformité RGPD &amp; Conditions internationales au Checkout</span>
+                  </label>
+                </div>
+
+                {/* Déploiement progressif & CDN (Sections 15.8 & 15.9) */}
+                <div className="pt-4 border-t space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-gray-900">🚀 Stratégie de Déploiement Progressif (Section 15.9)</p>
+                      <p className="text-[11px] text-gray-500">Appliquez automatiquement les pays autorisés selon votre phase d'ouverture.</p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    {[
+                      {
+                        id: 'STAGE_1_AFRICA',
+                        title: 'Étape 1 : Afrique',
+                        desc: 'Cameroun + Nigeria, Côte d\'Ivoire, Ghana, Sénégal',
+                        countries: ['Cameroun', 'Nigeria', 'Côte d\'Ivoire', 'Ghana', 'Sénégal', 'Gabon']
+                      },
+                      {
+                        id: 'STAGE_2_ASIA',
+                        title: 'Étape 2 : Afrique + Asie / Transitaires',
+                        desc: 'Ajoute Chine (entrepôts Guangzhou/Yiwu), Turquie, EAU',
+                        countries: ['Cameroun', 'Chine', 'Nigeria', 'Côte d\'Ivoire', 'Ghana', 'Sénégal', 'Turquie', 'Émirats Arabes Unis']
+                      },
+                      {
+                        id: 'STAGE_3_GLOBAL',
+                        title: 'Étape 3 : Ouverture Mondiale',
+                        desc: 'Afrique + Asie + Europe + Amérique du Nord',
+                        countries: ['Cameroun', 'Chine', 'Nigeria', 'Côte d\'Ivoire', 'France', 'Turquie', 'Émirats Arabes Unis', 'USA', 'Ghana', 'Sénégal', 'Royaume-Uni', 'Allemagne', 'Canada', 'Maroc', 'Belgique']
+                      }
+                    ].map(st => (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => setSettings(prev => ({ ...prev, rolloutStage: st.id, allowedOriginCountries: st.countries }))}
+                        className={`p-3 rounded-xl border text-left transition ${
+                          settings.rolloutStage === st.id
+                            ? 'border-indigo-600 bg-indigo-50 text-indigo-950 font-semibold shadow-sm'
+                            : 'border-gray-200 hover:bg-gray-50'
+                        }`}
+                      >
+                        <p className="font-bold">{st.title}</p>
+                        <p className="text-[11px] text-gray-600 mt-1">{st.desc}</p>
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>

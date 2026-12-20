@@ -42,7 +42,7 @@ const getProductReviews = asyncHandler(async (req, res) => {
   const { productId } = req.params;
 
   const reviews = await Review.find({ product: productId })
-    .populate('user', 'fullName')
+    .populate('user', 'fullName country')
     .sort({ createdAt: -1 })
     .lean();
 
@@ -50,10 +50,21 @@ const getProductReviews = asyncHandler(async (req, res) => {
     ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length
     : 0;
 
+  // Ventilation par pays acheteur (Section 15.7)
+  const countryBreakdown = {};
+  reviews.forEach(r => {
+    const c = r.buyerCountry || r.user?.country || 'Cameroun';
+    if (!countryBreakdown[c]) countryBreakdown[c] = { count: 0, totalRating: 0, avgRating: 0 };
+    countryBreakdown[c].count += 1;
+    countryBreakdown[c].totalRating += r.rating || 0;
+    countryBreakdown[c].avgRating = Math.round((countryBreakdown[c].totalRating / countryBreakdown[c].count) * 10) / 10;
+  });
+
   res.json({
-    reviews: reviews.map(r => ({ ...r, id: r._id })),
+    reviews: reviews.map(r => ({ ...r, id: r._id, isVerifiedPurchase: r.isVerifiedPurchase !== false })),
     averageRating: Math.round(avgRating * 10) / 10,
-    totalReviews: reviews.length
+    totalReviews: reviews.length,
+    countryBreakdown
   });
 });
 
@@ -106,7 +117,9 @@ const createReview = asyncHandler(async (req, res) => {
     rating: parseInt(rating),
     comment: comment || '',
     user: userId,
-    product: productId
+    product: productId,
+    isVerifiedPurchase: true,
+    buyerCountry: req.body.buyerCountry || req.user?.country || 'Cameroun'
   });
 
   const populatedReview = await Review.findById(review._id)

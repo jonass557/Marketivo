@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const {
   createOrder,
+  estimateShippingEndpoint,
   confirmDelivery,
   adminRefundOrder,
   getOrderInvoice,
@@ -10,11 +11,15 @@ const {
   getOrderById,
   getAllOrders,
   updateOrderStatus,
+  updateOrderTracking,
   deleteOrder,
   getDeliveryOrders,
   updateDeliveryOrderStatus
 } = require('../controllers/orderController');
-const { protect, optionalProtect, admin, deliveryAgent } = require('../middleware/auth');
+const { protect, optionalProtect, admin, deliveryAgent, vendorOrAdmin } = require('../middleware/auth');
+
+// Devis expédition transfrontalière, poids volumétrique & douane DDP/DAP (Sections 15.4 & 15.5)
+router.post('/estimate-shipping', estimateShippingEndpoint);
 
 // Création de commande (supporte client connecté ou mode invité pour le digital)
 router.post('/', optionalProtect, createOrder);
@@ -35,6 +40,9 @@ router.post('/:id/confirm-delivery', optionalProtect, confirmDelivery);
 
 // Détail d'une commande
 router.get('/:id', protect, getOrderById);
+
+// Mise à jour suivi colis & numéro de suivi international (Vendeur ou Admin - Section 15.4)
+router.put('/:id/tracking', protect, vendorOrAdmin, updateOrderTracking);
 
 // Routes admin
 router.get('/', protect, admin, getAllOrders);

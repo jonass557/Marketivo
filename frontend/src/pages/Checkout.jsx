@@ -1,6 +1,6 @@
 import React, { useState, useContext, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { ShoppingBag, MapPin, Phone, CreditCard, Truck, CheckCircle, ArrowLeft, MessageCircle, Loader, ExternalLink, Star, X, Smartphone, AlertCircle, RefreshCw, Zap, Download, Tag, Check, ShieldCheck, Printer, FileText, Plane, Ship } from 'lucide-react';
+import { ShoppingBag, MapPin, Phone, CreditCard, Truck, CheckCircle, ArrowLeft, MessageCircle, Loader, ExternalLink, Star, X, Smartphone, AlertCircle, RefreshCw, Zap, Download, Tag, Check, ShieldCheck, Printer, FileText, Plane, Ship, Globe } from 'lucide-react';
 import CartContext from '../context/CartContext';
 import AuthContext from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -8,12 +8,13 @@ import { useSettings } from '../context/SettingsContext';
 import axios from 'axios';
 import API_URL from '../config/api';
 import { FALLBACK_IMAGE_SVG, safeImage } from '../data/defaultData';
+import { INTERNATIONAL_COUNTRIES, getCountryMeta } from '../utils/intlFormat';
 
 const Checkout = () => {
   const navigate = useNavigate();
   const { cartItems, cartTotal, clearCart } = useContext(CartContext);
   const { user } = useContext(AuthContext);
-  const { formatPrice, settings } = useSettings();
+  const { formatPrice, settings, buyerCurrency } = useSettings();
   const toast = useToast();
   
   const [loading, setLoading] = useState(false);
@@ -70,6 +71,12 @@ const Checkout = () => {
   });
   const [forwarderTransportMode, setForwarderTransportMode] = useState('AIR_FREIGHT');
   const [createdShipmentId, setCreatedShipmentId] = useState(null);
+  const [destinationCountry, setDestinationCountry] = useState('Cameroun');
+  const [shippingMode, setShippingMode] = useState('LOCAL');
+  const [carrier, setCarrier] = useState('DHL');
+  const [customsMode, setCustomsMode] = useState('DAP');
+  const [intlQuote, setIntlQuote] = useState(null);
+  const [gdprConsent, setGdprConsent] = useState(true);
   
   // Charger les données sauvegardées depuis localStorage
   const getSavedFormData = () => {
@@ -165,10 +172,40 @@ const Checkout = () => {
     }
   };
 
-  // Calcul frais de livraison dynamique selon le mode choisi (Cahier des charges 4.5)
+  const isIntlCheckout = !isDigitalOnly && (hasInternationalItems || destinationCountry !== 'Cameroun');
+
+  // Estimer les frais d'expédition transfrontalière, poids volumétrique & douane DDP/DAP
+  useEffect(() => {
+    if (cartItems.length === 0 || isDigitalOnly) {
+      setIntlQuote(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const { data } = await axios.post(`${API_URL}/api/orders/estimate-shipping`, {
+          items: cartItems.map(it => ({ productId: it.id, quantity: it.quantity, price: it.price, productType: it.productType })),
+          destinationCountry,
+          carrier: deliveryMethod === 'PARTNER_HUB' ? 'PARTNER_HUB' : carrier,
+          customsMode
+        });
+        setIntlQuote(data);
+        if (data?.isInternational && shippingMode === 'LOCAL') {
+          setShippingMode('DIRECT_CARRIER');
+        }
+      } catch (e) {
+        // fallback silencieux
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [cartItems, destinationCountry, carrier, customsMode, deliveryMethod, isDigitalOnly]);
+
+  // Calcul frais de livraison dynamique selon le mode choisi (Cahier des charges 4.5 & 15.4)
   const getCalculatedShipping = () => {
     if (isDigitalOnly) return 0;
     if (deliveryMethod === 'PICKUP') return 0;
+    if (isIntlCheckout && intlQuote?.shippingFeeXaf > 0) {
+      return intlQuote.shippingFeeXaf;
+    }
     const base = settings?.defaultShippingFee || 2000;
     if (cartTotal >= 50000) return deliveryMethod === 'EXPRESS' ? 1500 : 0;
     if (deliveryMethod === 'EXPRESS') return base + 1500;
@@ -179,7 +216,9 @@ const Checkout = () => {
   const shippingCost = enableShipping ? getCalculatedShipping() : 0;
   const subtotal = cartTotal;
   const discountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, subtotal) : 0;
-  const total = Math.max(0, subtotal - discountAmount) + shippingCost;
+  const intlCustomsCharged = isIntlCheckout ? (intlQuote?.dutyChargedAtCheckoutXaf || 0) : 0;
+  const intlCrossBorderFee = isIntlCheckout ? (intlQuote?.crossBorderFeeXaf || 0) : 0;
+  const total = Math.max(0, subtotal - discountAmount) + shippingCost + intlCustomsCharged + intlCrossBorderFee;
 
   // Sauvegarder les données du formulaire dans localStorage à chaque modification
   useEffect(() => {
@@ -322,6 +361,12 @@ const Checkout = () => {
         paymentMethod: formData.paymentMethod,
         shippingCost,
         deliveryMethod: isDigitalOnly ? 'DIGITAL' : deliveryMethod,
+        buyerCurrency: buyerCurrency || 'XAF',
+        destinationCountry,
+        shippingMode: isDigitalOnly ? 'LOCAL' : (isIntlCheckout ? (hasInternationalItems ? 'FORWARDER' : 'DIRECT_CARRIER') : 'LOCAL'),
+        carrier: isIntlCheckout ? carrier : '',
+        customsMode,
+        gdprConsent,
         couponCode: appliedCoupon?.code,
         notes: formData.notes,
         guestCheckout: !user,
@@ -1114,22 +1159,32 @@ const Checkout = () => {
                   </div>
                   
                   {!isDigitalOnly && (
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Ville *</label>
-                      <select
-                        name="city"
-                        value={formData.city}
-                        onChange={handleChange}
-                        className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
-                      >
-                        <option value="Douala">Douala</option>
-                        <option value="Yaoundé">Yaoundé</option>
-                        <option value="Bafoussam">Bafoussam</option>
-                        <option value="Bamenda">Bamenda</option>
-                        <option value="Garoua">Garoua</option>
-                        <option value="Maroua">Maroua</option>
-                      </select>
-                    </div>
+                    <>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Pays de livraison *</label>
+                        <select
+                          value={destinationCountry}
+                          onChange={(e) => setDestinationCountry(e.target.value)}
+                          className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 bg-white"
+                        >
+                          {INTERNATIONAL_COUNTRIES.map(c => (
+                            <option key={c.name} value={c.name}>{c.name} ({c.dialCode})</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Ville / Région *</label>
+                        <input
+                          type="text"
+                          name="city"
+                          value={formData.city}
+                          onChange={handleChange}
+                          placeholder={destinationCountry === 'Cameroun' ? 'Douala, Yaoundé...' : 'Ville de destination...'}
+                          className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500"
+                          required={!isDigitalOnly}
+                        />
+                      </div>
+                    </>
                   )}
                   
                   {!isDigitalOnly && (
@@ -1140,7 +1195,7 @@ const Checkout = () => {
                         name="address"
                         value={formData.address}
                         onChange={handleChange}
-                        placeholder="Quartier, rue, repère..."
+                        placeholder={getCountryMeta(destinationCountry).addressHint}
                         className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
                         required={!isDigitalOnly}
                       />
@@ -1229,6 +1284,68 @@ const Checkout = () => {
                       <p className="text-xs text-gray-500 mt-1">En boutique partenaire</p>
                       <p className="text-xs font-bold text-green-600 mt-2">0 FCFA (Gratuit)</p>
                     </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Logistique transfrontalière, Transporteur & Douane DDP/DAP (Sections 15.4 & 15.5) */}
+              {isIntlCheckout && (
+                <div className="bg-white rounded-xl shadow p-6 border border-indigo-200 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                      <Globe className="text-indigo-600" size={20} />
+                      Transporteur International &amp; Dédouanement ({destinationCountry})
+                    </h2>
+                    {intlQuote?.estimatedDeliveryRange && (
+                      <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-3 py-1 rounded-full">
+                        Délai estimé : {intlQuote.estimatedDeliveryRange}
+                      </span>
+                    )}
+                  </div>
+
+                  {intlQuote?.prohibitedIssues?.length > 0 && (
+                    <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700 font-semibold">
+                      ⛔ Produit(s) interdit(s) à l'importation vers {destinationCountry} : {intlQuote.prohibitedIssues.map(i => i.product).join(', ')}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Transporteur international</label>
+                      <select
+                        value={carrier}
+                        onChange={(e) => setCarrier(e.target.value)}
+                        className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
+                      >
+                        <option value="DHL">DHL Express International (3-6 jours)</option>
+                        <option value="FEDEX">FedEx International Priority (4-7 jours)</option>
+                        <option value="UPS">UPS Worldwide Expedited (4-8 jours)</option>
+                        <option value="EMS">EMS / Poste Nationale (10-21 jours)</option>
+                        <option value="PARTNER_HUB">Hub Partenaire Douala (Groupage, 8-15 jours)</option>
+                      </select>
+                      {intlQuote?.billableWeightKg > 0 && (
+                        <p className="text-[11px] text-gray-500 mt-1">
+                          Poids facturable : <strong>{intlQuote.billableWeightKg} kg</strong> (réel {intlQuote.actualWeightKg} kg / volumétrique {intlQuote.volumetricWeightKg} kg)
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block font-bold text-gray-700 mb-1">Régime droits de douane &amp; taxes (Import)</label>
+                      <select
+                        value={customsMode}
+                        onChange={(e) => setCustomsMode(e.target.value)}
+                        className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
+                      >
+                        <option value="DAP">DAP — Taxes payées à l'arrivée par l'acheteur</option>
+                        <option value="DDP">DDP — Taxes incluses et réglées maintenant</option>
+                      </select>
+                      {intlQuote?.totalCustomsAndTaxesXaf > 0 && (
+                        <p className="text-[11px] text-indigo-700 mt-1">
+                          Estimation ({intlQuote.customsLabel}) : ~{formatPrice(intlQuote.totalCustomsAndTaxesXaf)}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -1634,6 +1751,18 @@ const Checkout = () => {
                   <span>{shippingCost === 0 ? <span className="text-green-600 font-bold">Gratuite</span> : formatPrice(shippingCost)}</span>
                 </div>
                 )}
+                {isIntlCheckout && intlCrossBorderFee > 0 && (
+                  <div className="flex justify-between text-xs text-gray-600">
+                    <span>Frais transfrontaliers</span>
+                    <span>{formatPrice(intlCrossBorderFee)}</span>
+                  </div>
+                )}
+                {isIntlCheckout && intlCustomsCharged > 0 && (
+                  <div className="flex justify-between text-xs text-indigo-700 font-semibold">
+                    <span>Droits de douane &amp; TVA (DDP)</span>
+                    <span>{formatPrice(intlCustomsCharged)}</span>
+                  </div>
+                )}
                 {isDigitalOnly && (
                   <div className="flex justify-between text-xs text-purple-600 font-semibold">
                     <span>⚡ Livraison digitale</span>
@@ -1644,6 +1773,17 @@ const Checkout = () => {
                   <span>Total</span>
                   <span className="text-orange-500">{formatPrice(total)}</span>
                 </div>
+                <label className="flex items-start gap-2 pt-2 text-[11px] text-gray-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={gdprConsent}
+                    onChange={(e) => setGdprConsent(e.target.checked)}
+                    className="mt-0.5 rounded text-orange-500"
+                  />
+                  <span>
+                    J'accepte les conditions générales internationales et le traitement de mes données (conformité RGPD).
+                  </span>
+                </label>
               </div>
 
               {/* Bouton de validation (desktop) */}

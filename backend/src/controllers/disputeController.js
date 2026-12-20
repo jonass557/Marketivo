@@ -2,6 +2,9 @@ const asyncHandler = require('express-async-handler');
 const Dispute = require('../models/Dispute');
 const Order = require('../models/Order');
 const Vendor = require('../models/Vendor');
+const Product = require('../models/Product');
+const FraudReport = require('../models/FraudReport');
+const User = require('../models/User');
 const { creditOrderWallets } = require('../services/walletService');
 
 // @desc    Créer un litige (Acheteur)
@@ -52,6 +55,15 @@ const createDispute = asyncHandler(async (req, res) => {
     reason,
     description: description.trim(),
     attachments: Array.isArray(attachments) ? attachments : [],
+    evidencePhotos: Array.isArray(attachments) ? attachments : [],
+    isCrossBorder: Boolean(order.isInternationalOrder),
+    mediationMessages: [{
+      sender: req.user._id,
+      senderRole: 'BUYER',
+      senderName: req.user.fullName || 'Acheteur',
+      text: description.trim(),
+      attachments: Array.isArray(attachments) ? attachments : []
+    }],
     status: 'OPEN'
   });
 
@@ -231,10 +243,125 @@ const updateDisputeStatus = asyncHandler(async (req, res) => {
   res.json(dispute);
 });
 
+// @desc    Ajouter un message ou preuve photo dans la médiation d'un litige (Section 15.7)
+// @route   POST /api/disputes/:id/messages
+// @access  Private (Acheteur, Vendeur, Admin)
+const addDisputeMessage = asyncHandler(async (req, res) => {
+  const { text, attachments = [] } = req.body;
+  const dispute = await Dispute.findById(req.params.id);
+  if (!dispute) {
+    res.status(404);
+    throw new Error('Litige introuvable');
+  }
+  const role = (req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN')
+    ? 'SUPPORT'
+    : (req.user.role === 'VENDOR' ? 'VENDOR' : 'BUYER');
+
+  const msg = {
+    sender: req.user._id,
+    senderRole: role,
+    senderName: req.user.fullName || role,
+    text: String(text || '').trim() || 'Pièce justificative ajoutée',
+    attachments: Array.isArray(attachments) ? attachments : [],
+    createdAt: new Date()
+  };
+
+  dispute.mediationMessages = dispute.mediationMessages || [];
+  dispute.mediationMessages.push(msg);
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    dispute.evidencePhotos = [...new Set([...(dispute.evidencePhotos || []), ...attachments])];
+  }
+  await dispute.save();
+  res.status(201).json({ success: true, message: msg, dispute });
+});
+
+// @desc    Signaler une contrefaçon ou fraude produit (Section 15.7)
+// @route   POST /api/disputes/fraud-report
+// @access  Private
+const createFraudReport = asyncHandler(async (req, res) => {
+  const { productId, reportType = 'COUNTERFEIT', reason, description, evidenceUrls = [] } = req.body;
+  if (!reason || !description) {
+    res.status(400);
+    throw new Error('Motif et description requis pour le signalement');
+  }
+  let vendorId = null;
+  if (productId) {
+    const prod = await Product.findById(productId).select('vendor').lean();
+    if (prod?.vendor) vendorId = prod.vendor;
+  }
+  const report = await FraudReport.create({
+    reportType,
+    product: productId || null,
+    vendor: vendorId,
+    reporter: req.user._id,
+    reason,
+    description: String(description).trim(),
+    evidenceUrls: Array.isArray(evidenceUrls) ? evidenceUrls : []
+  });
+  res.status(201).json({ success: true, message: 'Signalement anti-fraude enregistré', report });
+});
+
+// @desc    Lister les signalements de contrefaçons & risques fraude / doublons (Admin - Section 15.7)
+// @route   GET /api/disputes/fraud-reports
+// @access  Private/Admin
+const getFraudReportsAdmin = asyncHandler(async (req, res) => {
+  const [reports, flaggedOrders, duplicateUsers] = await Promise.all([
+    FraudReport.find()
+      .populate('product', 'name slug images')
+      .populate('vendor', 'shopName slug')
+      .populate('reporter', 'fullName email')
+      .sort({ createdAt: -1 })
+      .limit(50)
+      .lean(),
+    Order.find({ fraudReviewRequired: true })
+      .select('orderNumber totalAmount destinationCountry fraudRiskScore fraudFlags createdAt paymentStatus')
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .lean(),
+    User.find({ duplicateAccountWarning: true })
+      .select('fullName email phone country duplicateAccountWarning createdAt')
+      .sort({ createdAt: -1 })
+      .limit(20)
+      .lean()
+  ]);
+
+  res.json({ reports, flaggedOrders, duplicateUsers });
+});
+
+// @desc    Traiter un signalement de contrefaçon (Admin)
+// @route   PUT /api/disputes/fraud-reports/:id
+// @access  Private/Admin
+const updateFraudReportAdmin = asyncHandler(async (req, res) => {
+  const { status, adminNote = '', rejectProduct = false } = req.body;
+  const report = await FraudReport.findById(req.params.id);
+  if (!report) {
+    res.status(404);
+    throw new Error('Signalement introuvable');
+  }
+  if (status) report.status = status;
+  if (adminNote) report.adminNote = adminNote;
+  report.reviewedBy = req.user._id;
+  report.reviewedAt = new Date();
+  await report.save();
+
+  if (rejectProduct && report.product) {
+    await Product.findByIdAndUpdate(report.product, {
+      moderationStatus: 'REJECTED',
+      isApproved: false,
+      rejectionReason: adminNote || 'Contrefaçon ou produit non conforme signalé'
+    });
+  }
+  res.json({ success: true, report });
+});
+
 module.exports = {
   createDispute,
   getMyDisputes,
   getAllDisputes,
   resolveDispute,
-  updateDisputeStatus
+  updateDisputeStatus,
+  addDisputeMessage,
+  createFraudReport,
+  getFraudReportsAdmin,
+  updateFraudReportAdmin
 };

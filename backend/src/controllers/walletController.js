@@ -1,6 +1,7 @@
 const asyncHandler = require('express-async-handler');
 const axios = require('axios');
 const Vendor = require('../models/Vendor');
+const Forwarder = require('../models/Forwarder');
 const Settings = require('../models/Settings');
 const Withdrawal = require('../models/Withdrawal');
 const WithdrawalFeeRule = require('../models/WithdrawalFeeRule');
@@ -11,6 +12,7 @@ const {
   creditAdminWallet,
   computeWithdrawalFee
 } = require('../services/walletService');
+const { convertAmount } = require('../services/fxService');
 
 const IKEEPAY_BASE_URL = 'https://api.ikeepay.com';
 
@@ -153,7 +155,16 @@ const getVendorWallet = asyncHandler(async (req, res) => {
 // @route   POST /api/wallet/vendor/withdraw
 // @access  Private/Vendor
 const requestVendorWithdrawal = asyncHandler(async (req, res) => {
-  const { amount, operator, phoneNumber, country = 'CM', useIkeepay = true, notes = '' } = req.body;
+  const {
+    amount,
+    operator,
+    phoneNumber,
+    country = 'CM',
+    settlementCurrency = '',
+    payoutDetails = {},
+    useIkeepay = true,
+    notes = ''
+  } = req.body;
 
   const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
@@ -162,9 +173,16 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
   }
 
   const hasSubmittedKycDocs = Boolean((vendor.kycIdDocument || vendor.idDocument) && vendor.kycSelfie);
-  if (!hasSubmittedKycDocs || vendor.kycStatus !== 'VERIFIED' || vendor.payoutsBlocked) {
+  const isForeign = Boolean(vendor.isForeignVendor || (vendor.originCountry && vendor.originCountry !== 'Cameroun'));
+  const hasEnhancedForeignDocs = !isForeign || Boolean(vendor.kycBusinessDocument && vendor.kycAddressProof);
+
+  if (!hasSubmittedKycDocs || !hasEnhancedForeignDocs || vendor.kycStatus !== 'VERIFIED' || vendor.payoutsBlocked) {
     res.status(403);
-    throw new Error('Retraits bloqués : vous devez d\'abord soumettre vos documents KYC (pièce d\'identité + selfie) et obtenir la validation de l\'administrateur.');
+    throw new Error(
+      isForeign
+        ? 'Retraits bloqués : vendeur international — passeport/CNI, selfie, registre de commerce et justificatif de domicile requis et validés par l\'administrateur.'
+        : 'Retraits bloqués : vous devez d\'abord soumettre vos documents KYC (pièce d\'identité + selfie) et obtenir la validation de l\'administrateur.'
+    );
   }
 
   const reqAmount = Math.round(Number(amount) || 0);
@@ -173,9 +191,24 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
     throw new Error('Le montant minimum de retrait est de 500 FCFA');
   }
 
-  if (!operator || !phoneNumber) {
+  if (!operator) {
     res.status(400);
-    throw new Error('Opérateur et numéro de téléphone requis');
+    throw new Error('Méthode ou opérateur de retrait requis');
+  }
+
+  const cleanOperator = String(operator).toUpperCase().trim();
+  const isIntlMethod = ['BANK_TRANSFER', 'WISE', 'PAYONEER'].includes(cleanOperator);
+  const recipientAccount = String(
+    phoneNumber ||
+    payoutDetails?.iban ||
+    payoutDetails?.wiseEmail ||
+    payoutDetails?.payoneerEmail ||
+    ''
+  ).trim();
+
+  if (!recipientAccount) {
+    res.status(400);
+    throw new Error('Numéro Mobile Money, IBAN/SWIFT, email Wise ou Payoneer requis');
   }
 
   const currentBalance = vendor.wallet?.balance || 0;
@@ -184,14 +217,43 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
     throw new Error(`Solde insuffisant. Solde disponible : ${currentBalance.toLocaleString('fr-FR')} FCFA`);
   }
 
-  const cleanOperator = String(operator).toUpperCase().trim();
+  const settings = await Settings.findById('main');
+
+  // Contrôle Anti-Blanchiment (AML - Section 15.3)
+  const amlDailyLimit = Number(settings?.amlDailyLimit ?? 2000000);
+  let amlStatus = 'CLEAR';
+  let amlReason = '';
+  if (amlDailyLimit > 0) {
+    const sinceYesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const recentWithdrawals = await Withdrawal.find({
+      vendor: vendor._id,
+      createdAt: { $gte: sinceYesterday },
+      status: { $nin: ['REJECTED', 'FAILED'] }
+    }).select('amount').lean();
+    const dailyTotal = recentWithdrawals.reduce((sum, w) => sum + (w.amount || 0), 0) + reqAmount;
+    if (dailyTotal > amlDailyLimit) {
+      amlStatus = 'FLAGGED';
+      amlReason = `Plafond journalier AML dépassé (${dailyTotal.toLocaleString('fr-FR')} / ${amlDailyLimit.toLocaleString('fr-FR')} FCFA) — revue conformité requise`;
+    }
+  }
+
   const cleanCountry = String(country || 'CM').toUpperCase().trim();
-  const cleanPhone = String(phoneNumber).replace(/[^0-9]/g, '');
+  const cleanPhone = isIntlMethod ? recipientAccount : String(recipientAccount).replace(/[^0-9]/g, '');
 
   const feeCalc = await computeWithdrawalFee(reqAmount, 'VENDOR', cleanOperator);
+  // Frais transfrontaliers supplémentaires si virement international / Wise / Payoneer ou devise étrangère
+  const targetCurrency = String(settlementCurrency || vendor.preferredSettlementCurrency || settings?.currency || 'XAF').toUpperCase().trim();
+  const crossBorderPct = (isIntlMethod || targetCurrency !== 'XAF') ? Number(settings?.crossBorderFeePercentage ?? 2) : 0;
+  const crossBorderFee = crossBorderPct > 0 ? Math.round((reqAmount * crossBorderPct) / 100) : 0;
+  const finalNetXaf = Math.max(0, feeCalc.netAmount - crossBorderFee);
+  const spreadPct = targetCurrency !== 'XAF' ? Number(settings?.fxSpreadPercentage ?? 1.5) : 0;
+  const convertedNetAmount = convertAmount(finalNetXaf, 'XAF', targetCurrency, settings?.exchangeRates || {}, spreadPct);
+  const ratesMap = settings?.exchangeRates || {};
+  const exchangeRateApplied = targetCurrency === 'XAF' ? 1 : Number(ratesMap[targetCurrency] || 1);
+
   const externalReference = `PAYOUT_VND_${Date.now()}_${vendor._id.toString().slice(-4)}`;
 
-  if (cleanCountry === 'BF' && feeCalc.netAmount % 100 !== 0) {
+  if (!isIntlMethod && cleanCountry === 'BF' && finalNetXaf % 100 !== 0) {
     res.status(400);
     throw new Error('Pour le Burkina Faso (BF), le montant net versé doit être un multiple de 100.');
   }
@@ -204,13 +266,11 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
   let status = 'PENDING';
   let providerReference = '';
 
-  const settings = await Settings.findById('main');
-
-  // Si iKeepay actif & mode Mobile Money -> tenter payout H2H automatique
-  if (useIkeepay && cleanOperator !== 'BANK_TRANSFER' && settings?.enableIkeepay && settings?.ikeepaySecretKey) {
+  // Si iKeepay actif & mode Mobile Money & AML CLEAR -> tenter payout H2H automatique
+  if (useIkeepay && !isIntlMethod && amlStatus === 'CLEAR' && settings?.enableIkeepay && settings?.ikeepaySecretKey) {
     try {
       const resp = await axios.post(`${IKEEPAY_BASE_URL}/h2h-payout`, {
-        amount: feeCalc.netAmount,
+        amount: finalNetXaf,
         currency: (settings.currency || 'XAF').toUpperCase(),
         country: cleanCountry,
         phoneNumber: cleanPhone,
@@ -244,11 +304,18 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
     amount: reqAmount,
     feePercentage: feeCalc.feePercentage,
     feeAmount: feeCalc.feeAmount,
-    netAmount: feeCalc.netAmount,
+    crossBorderFee,
+    netAmount: finalNetXaf,
     currency: settings?.currency || 'XAF',
+    settlementCurrency: targetCurrency,
+    exchangeRateApplied,
+    convertedNetAmount,
     country: cleanCountry,
     operator: cleanOperator,
     phoneNumber: cleanPhone,
+    payoutDetails,
+    amlStatus,
+    amlReason,
     status,
     externalReference,
     providerReference,
@@ -263,29 +330,32 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
     type: 'WITHDRAWAL',
     direction: 'DEBIT',
     amount: reqAmount,
-    feeAmount: feeCalc.feeAmount,
-    netAmount: feeCalc.netAmount,
+    feeAmount: feeCalc.feeAmount + crossBorderFee,
+    netAmount: finalNetXaf,
     balanceAfter: vendor.wallet.balance,
     reference: externalReference,
     withdrawal: withdrawal._id,
-    description: `Retrait ${cleanOperator} (${cleanPhone}) - Frais ${feeCalc.feePercentage}% (${feeCalc.feeAmount} FCFA)`
+    description: `Retrait ${cleanOperator} (${cleanPhone}) → ${convertedNetAmount} ${targetCurrency} - Frais ${feeCalc.feeAmount + crossBorderFee} FCFA`
   });
 
-  // Créditer le portefeuille administrateur avec le pourcentage de frais de retrait
-  if (feeCalc.feeAmount > 0) {
+  // Créditer le portefeuille administrateur avec le pourcentage de frais de retrait + frais transfrontaliers
+  const adminFeeTotal = feeCalc.feeAmount + crossBorderFee;
+  if (adminFeeTotal > 0) {
     await creditAdminWallet({
       type: 'WITHDRAWAL_FEE',
-      amount: feeCalc.feeAmount,
+      amount: adminFeeTotal,
       reference: externalReference,
       withdrawalId: withdrawal._id,
-      description: `Frais de retrait (${feeCalc.feePercentage}%) - Vendeur ${vendor.shopName}`
+      description: `Frais de retrait (${feeCalc.feePercentage}%${crossBorderFee ? ' + transfrontalier' : ''}) - Vendeur ${vendor.shopName}`
     });
   }
 
   res.status(201).json({
     success: true,
-    message: status === 'PENDING'
-      ? 'Demande de retrait enregistrée (en attente de validation admin).'
+    message: amlStatus === 'FLAGGED'
+      ? 'Demande enregistrée et placée en vérification conformité AML avant exécution.'
+      : status === 'PENDING'
+      ? 'Demande de retrait enregistrée (traitement admin ou international sous 24-48h).'
       : 'Retrait envoyé avec succès !',
     withdrawal,
     wallet: vendor.wallet
@@ -492,6 +562,107 @@ const adminProcessWithdrawal = asyncHandler(async (req, res) => {
   throw new Error('Statut invalide');
 });
 
+// ===== PORTEFEUILLE TRANSITAIRE (Section 16.6) =====
+
+// @desc    Get forwarder wallet & withdrawals
+// @route   GET /api/wallet/forwarder
+// @access  Private/Forwarder
+const getForwarderWallet = asyncHandler(async (req, res) => {
+  const forwarder = await Forwarder.findOne({ user: req.user._id });
+  if (!forwarder) {
+    res.status(404);
+    throw new Error('Profil transitaire introuvable');
+  }
+  const withdrawals = await Withdrawal.find({ ownerType: 'FORWARDER', user: req.user._id })
+    .sort({ createdAt: -1 })
+    .limit(30)
+    .lean();
+
+  res.json({
+    wallet: {
+      balance: forwarder.walletBalance || 0,
+      pendingBalance: forwarder.pendingBalance || 0,
+      totalEarned: forwarder.totalEarned || 0,
+      totalWithdrawn: forwarder.totalWithdrawn || 0
+    },
+    kycStatus: forwarder.kycStatus || 'PENDING',
+    withdrawals: withdrawals.map(w => ({ ...w, id: w._id }))
+  });
+});
+
+// @desc    Request forwarder withdrawal
+// @route   POST /api/wallet/forwarder/withdraw
+// @access  Private/Forwarder
+const requestForwarderWithdrawal = asyncHandler(async (req, res) => {
+  const { amount, operator = 'MTN', country = 'CM', settlementCurrency = 'XAF', phoneNumber, notes = '' } = req.body;
+  const forwarder = await Forwarder.findOne({ user: req.user._id });
+  if (!forwarder) {
+    res.status(404);
+    throw new Error('Profil transitaire introuvable');
+  }
+  if (forwarder.status !== 'APPROVED') {
+    res.status(403);
+    throw new Error('Votre compte transitaire doit être validé par l\'administrateur avant tout retrait.');
+  }
+  const reqAmount = Math.round(Number(amount) || 0);
+  if (reqAmount < 500) {
+    res.status(400);
+    throw new Error('Montant minimum de retrait : 500 FCFA');
+  }
+  if (reqAmount > (forwarder.walletBalance || 0)) {
+    res.status(400);
+    throw new Error('Solde transitaire insuffisant');
+  }
+  if (!phoneNumber) {
+    res.status(400);
+    throw new Error('Numéro ou coordonnée bancaire requis');
+  }
+
+  const feeCalc = await computeWithdrawalFee(reqAmount, 'VENDOR', operator);
+  forwarder.walletBalance = (forwarder.walletBalance || 0) - reqAmount;
+  forwarder.totalWithdrawn = (forwarder.totalWithdrawn || 0) + reqAmount;
+  await forwarder.save();
+
+  const withdrawal = await Withdrawal.create({
+    ownerType: 'FORWARDER',
+    user: req.user._id,
+    amount: reqAmount,
+    feePercentage: feeCalc.feePercentage,
+    feeAmount: feeCalc.feeAmount,
+    netAmount: feeCalc.netAmount,
+    currency: 'XAF',
+    settlementCurrency: String(settlementCurrency || 'XAF').toUpperCase(),
+    convertedNetAmount: feeCalc.netAmount,
+    country: String(country || 'CM').toUpperCase(),
+    operator: String(operator).toUpperCase(),
+    phoneNumber: String(phoneNumber).trim(),
+    status: 'PENDING',
+    externalReference: `PAYOUT_FWD_${Date.now()}`,
+    notes
+  });
+
+  if (feeCalc.feeAmount > 0) {
+    await creditAdminWallet({
+      type: 'WITHDRAWAL_FEE',
+      amount: feeCalc.feeAmount,
+      reference: withdrawal.externalReference,
+      withdrawalId: withdrawal._id,
+      description: `Frais de retrait Transitaire (${forwarder.companyName})`
+    });
+  }
+
+  res.status(201).json({
+    success: true,
+    message: 'Demande de retrait transitaire enregistrée',
+    withdrawal,
+    wallet: {
+      balance: forwarder.walletBalance,
+      totalEarned: forwarder.totalEarned,
+      totalWithdrawn: forwarder.totalWithdrawn
+    }
+  });
+});
+
 module.exports = {
   getActiveFeeRules,
   previewWithdrawalFee,
@@ -501,6 +672,8 @@ module.exports = {
   deleteFeeRule,
   getVendorWallet,
   requestVendorWithdrawal,
+  getForwarderWallet,
+  requestForwarderWithdrawal,
   getAdminWallet,
   adminWithdraw,
   adminProcessWithdrawal

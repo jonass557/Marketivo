@@ -12,6 +12,8 @@ const Disputes = () => {
   const toast = useToast();
 
   const [disputes, setDisputes] = useState([]);
+  const [fraudData, setFraudData] = useState({ reports: [], flaggedOrders: [], duplicateUsers: [] });
+  const [activeSection, setActiveSection] = useState('disputes'); // 'disputes' | 'fraud'
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [resolveModal, setResolveModal] = useState(null);
@@ -28,11 +30,15 @@ const Disputes = () => {
     if (!user?.token) return;
     try {
       setLoading(true);
-      const { data } = await axios.get(`${API_URL}/api/disputes`, {
-        params: { status: statusFilter },
-        ...authHeaders
-      });
-      setDisputes(Array.isArray(data) ? data : []);
+      const [dispRes, fraudRes] = await Promise.all([
+        axios.get(`${API_URL}/api/disputes`, {
+          params: { status: statusFilter },
+          ...authHeaders
+        }),
+        axios.get(`${API_URL}/api/disputes/fraud-reports`, authHeaders).catch(() => ({ data: { reports: [], flaggedOrders: [], duplicateUsers: [] } }))
+      ]);
+      setDisputes(Array.isArray(dispRes.data) ? dispRes.data : []);
+      if (fraudRes?.data) setFraudData(fraudRes.data);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Erreur chargement des litiges');
     } finally {
@@ -84,13 +90,97 @@ const Disputes = () => {
             Arbitrez les litiges acheteurs/vendeurs et déclenchez les remboursements ou la libération du séquestre.
           </p>
         </div>
-        <button
-          onClick={fetchDisputes}
-          className="inline-flex items-center gap-2 px-3 py-2 border rounded-xl text-sm font-medium bg-white hover:bg-gray-50"
-        >
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setActiveSection('disputes')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold ${activeSection === 'disputes' ? 'bg-red-600 text-white' : 'bg-white border text-gray-700'}`}
+          >
+            Litiges ({disputes.length})
+          </button>
+          <button
+            onClick={() => setActiveSection('fraud')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold ${activeSection === 'fraud' ? 'bg-amber-600 text-white' : 'bg-white border text-gray-700'}`}
+          >
+            Anti-Fraude &amp; Contrefaçons ({(fraudData.reports?.length || 0) + (fraudData.flaggedOrders?.length || 0) + (fraudData.duplicateUsers?.length || 0)})
+          </button>
+          <button
+            onClick={fetchDisputes}
+            className="inline-flex items-center gap-2 px-3 py-2 border rounded-xl text-sm font-medium bg-white hover:bg-gray-50"
+          >
           <RefreshCw size={15} /> Actualiser
         </button>
+        </div>
       </div>
+
+      {activeSection === 'fraud' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-white rounded-xl border p-4 space-y-2">
+              <h3 className="font-bold text-sm text-gray-900">⚠️ Commandes à risque élevé ({fraudData.flaggedOrders?.length || 0})</h3>
+              {(fraudData.flaggedOrders || []).length === 0 ? (
+                <p className="text-xs text-gray-400">Aucune commande à risque détectée.</p>
+              ) : fraudData.flaggedOrders.map(o => (
+                <div key={o._id} className="p-2.5 bg-amber-50 rounded-lg text-xs border border-amber-200 flex justify-between">
+                  <div>
+                    <p className="font-bold">{o.orderNumber} ({o.destinationCountry})</p>
+                    <p className="text-amber-800">{(o.fraudFlags || []).join(', ')} • Score: {o.fraudRiskScore}</p>
+                  </div>
+                  <span className="font-bold">{formatPrice(o.totalAmount)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="bg-white rounded-xl border p-4 space-y-2">
+              <h3 className="font-bold text-sm text-gray-900">👥 Doublons de comptes détectés ({fraudData.duplicateUsers?.length || 0})</h3>
+              {(fraudData.duplicateUsers || []).length === 0 ? (
+                <p className="text-xs text-gray-400">Aucun doublon détecté.</p>
+              ) : fraudData.duplicateUsers.map(u => (
+                <div key={u._id} className="p-2.5 bg-red-50 rounded-lg text-xs border border-red-200">
+                  <p className="font-bold">{u.fullName} ({u.country})</p>
+                  <p className="text-gray-600">{u.email} • {u.phone}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border p-4 space-y-3">
+            <h3 className="font-bold text-sm text-gray-900">🚫 Signalements de contrefaçons &amp; produits suspects ({fraudData.reports?.length || 0})</h3>
+            {(fraudData.reports || []).length === 0 ? (
+              <p className="text-xs text-gray-400">Aucun signalement enregistré.</p>
+            ) : fraudData.reports.map(r => (
+              <div key={r._id} className="p-3 bg-gray-50 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <p className="font-bold text-gray-900">{r.product?.name || 'Produit'} • {r.reportType} ({r.status})</p>
+                  <p className="text-gray-600">{r.reason} — {r.description}</p>
+                  <p className="text-[11px] text-gray-400">Signalé par {r.reporter?.fullName}</p>
+                </div>
+                {r.status === 'OPEN' && (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={async () => {
+                        await axios.put(`${API_URL}/api/disputes/fraud-reports/${r._id}`, { status: 'CONFIRMED_TAKEDOWN', rejectProduct: true }, authHeaders);
+                        toast.success('Contrefaçon confirmée — produit retiré');
+                        fetchDisputes();
+                      }}
+                      className="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold"
+                    >
+                      Retirer le produit
+                    </button>
+                    <button
+                      onClick={async () => {
+                        await axios.put(`${API_URL}/api/disputes/fraud-reports/${r._id}`, { status: 'DISMISSED' }, authHeaders);
+                        fetchDisputes();
+                      }}
+                      className="px-3 py-1.5 bg-gray-200 text-gray-700 rounded-lg font-bold"
+                    >
+                      Classer
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filtres */}
       <div className="bg-white rounded-xl p-4 shadow-sm flex flex-wrap gap-2">

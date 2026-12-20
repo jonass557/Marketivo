@@ -166,6 +166,84 @@ const ShipmentDetail = () => {
     }
   };
 
+  // Décision du vendeur sur l'entrepôt du transitaire (Section 16.8)
+  const handleVendorDecision = async (accept) => {
+    const note = accept ? '' : (window.prompt('Motif du refus d\'expédition vers cet entrepôt (optionnel) :') || '');
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.put(`${API_URL}/api/shipments/${shipment._id}/vendor-decision`, {
+        accept,
+        note
+      }, config);
+      setShipment(data.shipment);
+      toast.success(accept ? 'Expédition vers l\'entrepôt confirmée.' : 'Refus enregistré, l\'acheteur a été notifié.');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur lors de l\'enregistrement de la décision');
+    }
+  };
+
+  // Proposition de frais supplémentaires par le transitaire (Section 16.6)
+  const handleProposeAdditionalFee = async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const reason = form.reason.value.trim();
+    const amount = Number(form.amount.value);
+    if (!reason || !amount || amount <= 0) {
+      toast.error('Veuillez indiquer un motif et un montant valide.');
+      return;
+    }
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.post(`${API_URL}/api/shipments/${shipment._id}/additional-fees`, {
+        reason,
+        amount
+      }, config);
+      setShipment(data.shipment);
+      form.reset();
+      toast.success('Frais supplémentaires proposés à l\'acheteur pour validation.');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur lors de la proposition des frais');
+    }
+  };
+
+  // Réponse de l'acheteur sur les frais supplémentaires (Section 16.6)
+  const handleRespondAdditionalFee = async (feeId, approve) => {
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.put(`${API_URL}/api/shipments/${shipment._id}/additional-fees/${feeId}`, {
+        approve
+      }, config);
+      setShipment(data.shipment);
+      toast.success(approve ? 'Frais supplémentaires approuvés et ajoutés au total.' : 'Frais supplémentaires refusés.');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur lors de la réponse aux frais');
+    }
+  };
+
+  // Ouverture d'un litige tripartite (Section 16.8)
+  const handleOpenShipmentDispute = async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const reason = form.reason.value;
+    const description = form.description.value.trim();
+    if (!description) {
+      toast.error('Veuillez décrire le motif du litige.');
+      return;
+    }
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.post(`${API_URL}/api/shipments/${shipment._id}/dispute`, {
+        reason,
+        description
+      }, config);
+      setShipment(data.shipment);
+      form.reset();
+      toast.success('Litige tripartite ouvert. L\'administration a été notifiée.');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur lors de l\'ouverture du litige');
+    }
+  };
+
   // Enregistrement pesée et photos à l'entrepôt
   const handleWarehouseIntakeSubmit = async (e) => {
     e.preventDefault();
@@ -286,8 +364,10 @@ const ShipmentDetail = () => {
     );
   }
 
-  const isBuyer = shipment.buyer?._id?.toString() === user?._id?.toString();
-  const isForwarder = user?.role === 'FORWARDER' || (shipment.forwarder?.user && shipment.forwarder.user.toString() === user?._id?.toString());
+  const currentUserId = (user?._id || user?.id)?.toString();
+  const isBuyer = shipment.buyer?._id?.toString() === currentUserId || shipment.buyer?.toString() === currentUserId;
+  const isVendor = user?.role === 'VENDOR' || (shipment.vendor?.user && (shipment.vendor.user?._id || shipment.vendor.user)?.toString() === currentUserId);
+  const isForwarder = user?.role === 'FORWARDER' || (shipment.forwarder?.user && (shipment.forwarder.user?._id || shipment.forwarder.user)?.toString() === currentUserId);
   const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
 
   const statusConfig = STATUS_LABELS[shipment.status] || { label: shipment.status, color: 'bg-gray-100 text-gray-800' };
@@ -607,6 +687,186 @@ const ShipmentDetail = () => {
                   </button>
                 </div>
               </div>
+            )}
+
+            {/* Décision du Vendeur sur l'entrepôt du transitaire (Section 16.8) */}
+            {(shipment.vendorAcceptedWarehouse === null || shipment.vendorAcceptedWarehouse === undefined) ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="font-bold text-amber-900 text-sm">Confirmation d'expédition vendeur (Section 16.8)</h3>
+                    <p className="text-xs text-amber-700 mt-1">
+                      Le vendeur doit confirmer l'acceptation de l'envoi du colis vers l'entrepôt du transitaire sélectionné.
+                    </p>
+                  </div>
+                  {(isVendor || isAdmin) && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleVendorDecision(true)}
+                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition"
+                      >
+                        Accepter l'envoi à cet entrepôt
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleVendorDecision(false)}
+                        className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition"
+                      >
+                        Refuser
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : shipment.vendorAcceptedWarehouse === true ? (
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-5 py-3 text-xs text-emerald-800 font-semibold">
+                Expédition vers l'entrepôt du transitaire confirmée par le vendeur.
+              </div>
+            ) : (
+              <div className="bg-red-50 border border-red-200 rounded-2xl px-5 py-4 text-xs text-red-800">
+                <p className="font-bold">Le vendeur a refusé d'expédier vers cet entrepôt.</p>
+                {shipment.vendorWarehouseDecisionNote && (
+                  <p className="mt-1 text-red-700">Motif : {shipment.vendorWarehouseDecisionNote}</p>
+                )}
+              </div>
+            )}
+
+            {/* Frais supplémentaires en attente / approuvés (Section 16.6) */}
+            {((shipment.quote?.additionalFees && shipment.quote.additionalFees.length > 0) || isForwarder || isAdmin) && (
+              <div className="bg-white border border-gray-200 rounded-2xl p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-gray-900 text-sm">Frais supplémentaires (Section 16.6)</h3>
+                  {shipment.insuranceSelected && (
+                    <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700">
+                      Assurance incluse ({formatPrice(shipment.insuranceFeeXaf || 0)})
+                    </span>
+                  )}
+                </div>
+
+                {shipment.quote?.additionalFees && shipment.quote.additionalFees.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {shipment.quote.additionalFees.map((fee) => (
+                      <div key={fee._id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-gray-50 border border-gray-200">
+                        <div>
+                          <p className="text-xs font-bold text-gray-900">{fee.reason}</p>
+                          <p className="text-xs text-gray-600 mt-0.5">
+                            Montant : <strong>{formatPrice(fee.amount)}</strong>
+                            {' · '}
+                            <span className={fee.isApproved ? 'text-emerald-700 font-semibold' : 'text-amber-700 font-semibold'}>
+                              {fee.isApproved ? 'Approuvé par l\'acheteur' : 'En attente de validation acheteur'}
+                            </span>
+                          </p>
+                        </div>
+                        {!fee.isApproved && (isBuyer || isAdmin) && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleRespondAdditionalFee(fee._id, true)}
+                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition"
+                            >
+                              Valider et ajouter au total
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRespondAdditionalFee(fee._id, false)}
+                              className="px-3 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg text-xs font-bold transition"
+                            >
+                              Refuser
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500">Aucun frais supplémentaire facturé sur ce dossier.</p>
+                )}
+
+                {(isForwarder || isAdmin) && (
+                  <form onSubmit={handleProposeAdditionalFee} className="pt-3 border-t border-gray-100 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <input
+                      name="reason"
+                      type="text"
+                      required
+                      placeholder="Motif (ex: Surpoids réel, stockage, douane)"
+                      className="sm:col-span-1 px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                    <input
+                      name="amount"
+                      type="number"
+                      min="100"
+                      required
+                      placeholder="Montant (XAF)"
+                      className="px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-xs font-bold transition"
+                    >
+                      Proposer à l'acheteur
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            {/* Litige tripartite (Section 16.8) */}
+            {(shipment.dispute?.isOpen || shipment.status === 'DISPUTED') ? (
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-red-900 text-sm">Litige tripartite ouvert</h3>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-red-100 text-red-800">
+                    {shipment.dispute?.reason || 'LITIGE'}
+                  </span>
+                </div>
+                {shipment.dispute?.description && (
+                  <p className="text-xs text-red-800">{shipment.dispute.description}</p>
+                )}
+                {shipment.dispute?.resolutionNote && (
+                  <p className="text-xs font-semibold text-gray-800 pt-1">
+                    Décision de l'administration : {shipment.dispute.resolutionNote}
+                  </p>
+                )}
+              </div>
+            ) : (isBuyer || isVendor || isForwarder) && (
+              <details className="bg-white border border-gray-200 rounded-2xl p-5 group">
+                <summary className="cursor-pointer text-xs font-bold text-gray-700 hover:text-red-600 transition select-none">
+                  Signaler un problème / Ouvrir un litige tripartite (colis perdu, endommagé, retard, frais contestés)
+                </summary>
+                <form onSubmit={handleOpenShipmentDispute} className="mt-4 space-y-3 pt-3 border-t border-gray-100">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Motif du litige</label>
+                    <select
+                      name="reason"
+                      defaultValue="DELAY"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-red-500 focus:outline-none"
+                    >
+                      <option value="LOST_PARCEL">Colis perdu</option>
+                      <option value="DAMAGED_PARCEL">Colis endommagé</option>
+                      <option value="DELAY">Retard anormal</option>
+                      <option value="FEE_DISPUTED">Frais supplémentaires contestés</option>
+                      <option value="OTHER">Autre motif</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Description détaillée</label>
+                    <textarea
+                      name="description"
+                      rows={3}
+                      required
+                      placeholder="Décrivez précisément le problème constaté et vos demandes..."
+                      className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-red-500 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition"
+                  >
+                    Ouvrir le litige tripartite
+                  </button>
+                </form>
+              </details>
             )}
 
             {/* Historique du Suivi (14 Statuts) */}

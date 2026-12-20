@@ -130,6 +130,16 @@ const productSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // Pays de livraison autorisés (vide = tous les pays autorisés par la plateforme)
+  shippingCountries: {
+    type: [String],
+    default: []
+  },
+  // Traductions multilingues (fr, en, zh, ar, es, pt - Section 15.6)
+  translations: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
+  },
   variants: [variantSchema],
 
   // 2. Spécifique Produit Digital Téléchargeable

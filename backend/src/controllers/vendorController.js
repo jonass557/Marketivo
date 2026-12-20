@@ -30,12 +30,25 @@ const generateSlug = (name) => {
 const registerVendor = asyncHandler(async (req, res) => {
   const {
     fullName, email, password, shopName, phone, whatsapp, city, country,
+    residenceCountry, originCountry, shippingCountries, preferredCurrency, payoutMethod,
     businessType, description, planId, duration, planPaymentRef, paymentReference
   } = req.body;
 
   if (!fullName || !email || !password || !shopName || !phone) {
     res.status(400);
     throw new Error('Veuillez remplir tous les champs requis');
+  }
+
+  const resolvedOrigin = (originCountry || country || 'Cameroun').trim();
+  const resolvedResidence = (residenceCountry || country || 'Cameroun').trim();
+  const platformSettings = await Settings.findById('main').lean();
+  const blockedCountries = (platformSettings?.restrictedCountries || []).map(c => c.toLowerCase().trim());
+  if (
+    blockedCountries.includes(resolvedOrigin.toLowerCase()) ||
+    blockedCountries.includes(resolvedResidence.toLowerCase())
+  ) {
+    res.status(403);
+    throw new Error('Les inscriptions depuis ce pays sont temporairement restreintes pour des raisons de conformité.');
   }
 
   const userExists = await User.findOne({ email });
@@ -136,6 +149,9 @@ const registerVendor = asyncHandler(async (req, res) => {
     role: 'VENDOR'
   });
 
+  const isForeign = resolvedOrigin.toLowerCase() !== 'cameroun' || resolvedResidence.toLowerCase() !== 'cameroun';
+  const defaultCap = isForeign ? Number(platformSettings?.newForeignVendorSalesCap ?? 500000) : 0;
+
   // Créer le profil vendeur
   const vendor = await Vendor.create({
     user: user._id,
@@ -146,7 +162,16 @@ const registerVendor = asyncHandler(async (req, res) => {
     whatsapp: whatsapp || phone,
     email,
     city: city || '',
-    country: country || 'Cameroun',
+    country: resolvedResidence,
+    residenceCountry: resolvedResidence,
+    originCountry: resolvedOrigin,
+    shippingCountries: Array.isArray(shippingCountries) && shippingCountries.length > 0 ? shippingCountries : ['Cameroun', resolvedOrigin],
+    isInternational: isForeign,
+    isForeignVendor: isForeign,
+    monthlySalesCap: defaultCap,
+    preferredCurrency: (preferredCurrency || 'XAF').toUpperCase(),
+    preferredSettlementCurrency: (preferredCurrency || 'XAF').toUpperCase(),
+    payoutMethod: ['MOBILE_MONEY', 'BANK_TRANSFER', 'WISE', 'PAYONEER'].includes(payoutMethod) ? payoutMethod : (isForeign ? 'BANK_TRANSFER' : 'MOBILE_MONEY'),
     businessType: businessType || 'individual',
     visibilityScore: selectedPlan ? (selectedPlan.visibilityLevel || 1) * 25 : 25,
     status: 'APPROVED'
@@ -273,7 +298,12 @@ const updateVendorProfile = asyncHandler(async (req, res) => {
     throw new Error('Profil vendeur non trouvé');
   }
 
-  const { shopName, description, logo, banner, phone, whatsapp, address, city, country, socialLinks, acceptedPayments, accentColor, tagline, theme } = req.body;
+  const {
+    shopName, description, logo, banner, phone, whatsapp, address, city, country,
+    residenceCountry, originCountry, shippingCountries, preferredCurrency, preferredSettlementCurrency,
+    payoutMethod, payoutDetails, shippingRatesByCountry,
+    socialLinks, acceptedPayments, accentColor, tagline, theme
+  } = req.body;
 
   if (shopName && shopName !== vendor.shopName) {
     const shopExists = await Vendor.findOne({ shopName, _id: { $ne: vendor._id } });
@@ -301,6 +331,21 @@ const updateVendorProfile = asyncHandler(async (req, res) => {
   if (address !== undefined) vendor.address = address;
   if (city !== undefined) vendor.city = city;
   if (country !== undefined) vendor.country = country;
+  if (residenceCountry !== undefined) vendor.residenceCountry = residenceCountry;
+  if (originCountry !== undefined) {
+    vendor.originCountry = originCountry;
+    const foreign = originCountry.trim().toLowerCase() !== 'cameroun';
+    vendor.isInternational = foreign;
+    vendor.isForeignVendor = foreign;
+  }
+  if (Array.isArray(shippingCountries)) vendor.shippingCountries = shippingCountries;
+  if (preferredCurrency !== undefined) vendor.preferredCurrency = String(preferredCurrency).toUpperCase();
+  if (preferredSettlementCurrency !== undefined) vendor.preferredSettlementCurrency = String(preferredSettlementCurrency).toUpperCase();
+  if (payoutMethod && ['MOBILE_MONEY', 'BANK_TRANSFER', 'WISE', 'PAYONEER'].includes(payoutMethod)) vendor.payoutMethod = payoutMethod;
+  if (payoutDetails && typeof payoutDetails === 'object') {
+    vendor.payoutDetails = { ...(vendor.payoutDetails?.toObject?.() || vendor.payoutDetails || {}), ...payoutDetails };
+  }
+  if (Array.isArray(shippingRatesByCountry)) vendor.shippingRatesByCountry = shippingRatesByCountry;
   if (accentColor !== undefined) vendor.accentColor = accentColor;
   if (tagline !== undefined) vendor.tagline = tagline;
   if (theme !== undefined) vendor.theme = theme;
@@ -722,6 +767,12 @@ const submitKYC = asyncHandler(async (req, res) => {
     throw new Error('Profil vendeur non trouvé');
   }
 
+  const isForeign = Boolean(vendor.isForeignVendor || (vendor.originCountry && vendor.originCountry.toLowerCase() !== 'cameroun'));
+  if (isForeign && (!(kycBusinessDocument || vendor.kycBusinessDocument) || !(kycAddressProof || vendor.kycAddressProof))) {
+    res.status(400);
+    throw new Error('Vendeur international : veuillez fournir le registre de commerce (ou justificatif d\'entreprise) et le justificatif de domicile en plus de la pièce d\'identité et du selfie.');
+  }
+
   vendor.idDocument = finalIdDoc;
   vendor.kycIdDocument = finalIdDoc;
   vendor.kycSelfie = finalSelfie;
@@ -1117,6 +1168,21 @@ const verifyCustomDomain = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Admin update vendor progressive monthly sales cap (Section 15.1)
+// @route   PUT /api/vendors/admin/:id/sales-cap
+// @access  Private/Admin
+const updateVendorSalesCap = asyncHandler(async (req, res) => {
+  const { monthlySalesCap } = req.body;
+  const vendor = await Vendor.findById(req.params.id);
+  if (!vendor) {
+    res.status(404);
+    throw new Error('Vendeur non trouvé');
+  }
+  vendor.monthlySalesCap = Math.max(0, Number(monthlySalesCap) || 0);
+  await vendor.save();
+  res.json({ success: true, monthlySalesCap: vendor.monthlySalesCap, vendor: { ...vendor.toObject(), id: vendor._id } });
+});
+
 module.exports = {
   registerVendor,
   getMyVendorProfile,
@@ -1130,6 +1196,7 @@ module.exports = {
   getAllVendorsAdmin,
   updateVendorStatus,
   updateVendorCommission,
+  updateVendorSalesCap,
   submitKYC,
   getKYCStatus,
   adminUpdateKYC,

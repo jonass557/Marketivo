@@ -2,8 +2,9 @@ import React, { useState, useEffect, useContext } from 'react';
 import { useNavigate, useParams, useOutletContext } from 'react-router-dom';
 import {
   Save, ArrowLeft, Upload, X, Image, Zap, Package, FileText,
-  Link as LinkIcon, Download, Video, Calendar, Key, Plus, Trash2, Box, Music, Palette, Code, Award
+  Link as LinkIcon, Download, Video, Calendar, Key, Plus, Trash2, Box, Music, Palette, Code, Award, Globe, Sparkles
 } from 'lucide-react';
+import { INTERNATIONAL_COUNTRIES } from '../../utils/intlFormat';
 import axios from 'axios';
 import API_URL from '../../config/api';
 import AuthContext from '../../context/AuthContext';
@@ -36,6 +37,12 @@ const VendorProductForm = () => {
     videoUrl: '',
     weight: '',
     dimensions: { length: '', width: '', height: '' },
+    originalCurrency: vendorData?.preferredCurrency || 'XAF',
+    originCountry: vendorData?.originCountry || vendorData?.country || 'Cameroun',
+    customsDeclarationMode: 'DAP',
+    customsTariffEstimate: '',
+    translations: {},
+    translating: false,
     variants: [],
     isPopular: false,
     productType: 'PHYSICAL', // 'PHYSICAL' ou 'DIGITAL'
@@ -92,6 +99,12 @@ const VendorProductForm = () => {
         videoUrl: data.videoUrl || '',
         weight: data.weight?.toString() || '',
         dimensions: data.dimensions || { length: '', width: '', height: '' },
+        originalCurrency: data.originalCurrency || 'XAF',
+        originCountry: data.originCountry || 'Cameroun',
+        customsDeclarationMode: data.customsDeclarationMode || 'DAP',
+        customsTariffEstimate: data.customsTariffEstimate?.toString() || '',
+        translations: data.translations || {},
+        translating: false,
         variants: data.variants || [],
         isPopular: data.isPopular || false,
         productType: data.productType || 'PHYSICAL',
@@ -227,9 +240,12 @@ const VendorProductForm = () => {
       const payload = {
         ...form,
         price: parseFloat(form.price),
+        originalPrice: parseFloat(form.price),
+        originalCurrency: form.originalCurrency || 'XAF',
         oldPrice: form.oldPrice ? parseFloat(form.oldPrice) : null,
         stock: form.productType === 'DIGITAL' ? 999999 : (parseInt(form.stock) || 0),
-        weight: form.weight ? parseFloat(form.weight) : 0
+        weight: form.weight ? parseFloat(form.weight) : 0,
+        customsTariffEstimate: form.customsTariffEstimate ? Number(form.customsTariffEstimate) : 0
       };
 
       if (isEdit) {
@@ -491,11 +507,24 @@ const VendorProductForm = () => {
             />
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">Prix de vente (FCFA) *</label>
+              <label className="block text-xs font-bold text-gray-700 mb-1">Devise de saisie *</label>
+              <select
+                value={form.originalCurrency || 'XAF'}
+                onChange={(e) => setForm({ ...form, originalCurrency: e.target.value })}
+                className="w-full text-xs px-3 py-2.5 border rounded-xl bg-white focus:ring-2 focus:ring-orange-500"
+              >
+                {['XAF', 'XOF', 'USD', 'EUR', 'CNY', 'NGN', 'GBP', 'GHS', 'MAD', 'CAD', 'TRY', 'AED'].map(c => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-gray-700 mb-1">Prix ({form.originalCurrency || 'XAF'}) *</label>
               <input
                 type="number"
+                step="0.01"
                 value={form.price}
                 onChange={(e) => setForm({ ...form, price: e.target.value })}
                 placeholder="10000"
@@ -523,6 +552,62 @@ const VendorProductForm = () => {
                   className="w-full text-xs px-3.5 py-2.5 border rounded-xl"
                   required={!isDigital}
                 />
+              </div>
+            )}
+          </div>
+
+          {/* Traduction automatique multilingue de la fiche produit (Section 15.6) */}
+          <div className="p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-100 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
+                <Globe size={14} className="text-indigo-600" /> Traductions multilingues (FR, EN, ZH, AR, ES, PT)
+              </span>
+              <button
+                type="button"
+                disabled={form.translating || (!form.name && !form.description)}
+                onClick={async () => {
+                  try {
+                    setForm(prev => ({ ...prev, translating: true }));
+                    const { data } = await axios.post(`${API_URL}/api/products/translate`, {
+                      name: form.name,
+                      description: form.description,
+                      targetLanguages: ['fr', 'en', 'zh', 'ar', 'es', 'pt']
+                    }, {
+                      headers: { Authorization: `Bearer ${user.token}` }
+                    });
+                    if (data?.translations) {
+                      setForm(prev => ({ ...prev, translations: data.translations, translating: false }));
+                    }
+                  } catch (e) {
+                    setForm(prev => ({ ...prev, translating: false }));
+                  }
+                }}
+                className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 disabled:opacity-50"
+              >
+                <Sparkles size={12} />
+                {form.translating ? 'Traduction en cours...' : 'Traduire automatiquement'}
+              </button>
+            </div>
+            {form.translations && Object.keys(form.translations).length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                {['en', 'zh', 'ar', 'es', 'pt'].map((lang) => (
+                  <div key={lang} className="bg-white p-2 rounded-lg border border-indigo-100 text-[11px]">
+                    <span className="font-bold uppercase text-indigo-700">{lang} :</span>
+                    <input
+                      type="text"
+                      value={form.translations?.[lang]?.name || ''}
+                      onChange={(e) => setForm(prev => ({
+                        ...prev,
+                        translations: {
+                          ...prev.translations,
+                          [lang]: { ...(prev.translations?.[lang] || {}), name: e.target.value }
+                        }
+                      }))}
+                      placeholder={`Titre (${lang})`}
+                      className="w-full mt-1 px-2 py-1 border rounded text-[11px]"
+                    />
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -618,6 +703,47 @@ const VendorProductForm = () => {
                   placeholder="15"
                   className="w-full px-3 py-1.5 border rounded-lg bg-white"
                 />
+              </div>
+              <div>
+                <label className="block text-gray-600 mb-1">Hauteur (cm)</label>
+                <input
+                  type="number"
+                  value={form.dimensions.height}
+                  onChange={(e) => setForm({ ...form, dimensions: { ...form.dimensions, height: e.target.value } })}
+                  placeholder="10"
+                  className="w-full px-3 py-1.5 border rounded-lg bg-white"
+                />
+              </div>
+            </div>
+
+            {/* Expédition internationale & Douane DDP/DAP (Section 15.4 & 15.5) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white p-3 rounded-xl border border-blue-100">
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Pays d'expédition (origine)</label>
+                <select
+                  value={form.originCountry || 'Cameroun'}
+                  onChange={(e) => setForm({ ...form, originCountry: e.target.value })}
+                  className="w-full px-3 py-1.5 border rounded-lg bg-white"
+                >
+                  {INTERNATIONAL_COUNTRIES.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-gray-700 mb-1">Régime douane par défaut</label>
+                <select
+                  value={form.customsDeclarationMode || 'DAP'}
+                  onChange={(e) => setForm({ ...form, customsDeclarationMode: e.target.value })}
+                  className="w-full px-3 py-1.5 border rounded-lg bg-white"
+                >
+                  <option value="DAP">DAP (Droits/taxes à la charge acheteur)</option>
+                  <option value="DDP">DDP (Droits/taxes inclus au paiement)</option>
+                </select>
+              </div>
+              <div className="flex flex-col justify-center">
+                <span className="text-gray-500">Poids volumétrique (L×l×h / 5000) :</span>
+                <span className="font-bold text-blue-700 text-sm">
+                  {(((Number(form.dimensions?.length) || 0) * (Number(form.dimensions?.width) || 0) * (Number(form.dimensions?.height) || 0)) / 5000).toFixed(2)} kg
+                </span>
               </div>
             </div>
 

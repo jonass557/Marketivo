@@ -9,6 +9,8 @@ import axios from 'axios';
 import API_URL from '../../config/api';
 import AuthContext from '../../context/AuthContext';
 
+import { INTERNATIONAL_COUNTRIES } from '../../utils/intlFormat';
+
 const VendorSettings = () => {
   const { user } = useContext(AuthContext);
   const { vendorData, shops = [], maxShopsPerVendor = 3, fetchVendorProfile, handleSwitchShop, openCreateShopModal } = useOutletContext();
@@ -44,6 +46,11 @@ const VendorSettings = () => {
     address: '',
     city: '',
     country: 'Cameroun',
+    residenceCountry: 'Cameroun',
+    originCountry: 'Cameroun',
+    preferredCurrency: 'XAF',
+    preferredSettlementCurrency: 'XAF',
+    payoutMethod: 'MOBILE_MONEY',
     logo: '',
     banner: '',
     socialLinks: { facebook: '', instagram: '', twitter: '', tiktok: '', youtube: '', linkedin: '', website: '' },
@@ -62,6 +69,11 @@ const VendorSettings = () => {
         address: vendorData.address || '',
         city: vendorData.city || '',
         country: vendorData.country || 'Cameroun',
+        residenceCountry: vendorData.residenceCountry || vendorData.country || 'Cameroun',
+        originCountry: vendorData.originCountry || vendorData.country || 'Cameroun',
+        preferredCurrency: vendorData.preferredCurrency || 'XAF',
+        preferredSettlementCurrency: vendorData.preferredSettlementCurrency || vendorData.preferredCurrency || 'XAF',
+        payoutMethod: vendorData.payoutMethod || 'MOBILE_MONEY',
         logo: vendorData.logo || '',
         banner: vendorData.banner || '',
         socialLinks: {
@@ -214,7 +226,7 @@ const VendorSettings = () => {
     }
   };
 
-  const countries = ['Cameroun', "Côte d'Ivoire", 'Sénégal', 'Gabon', 'Congo', 'Tchad', 'RCA'];
+  const countries = INTERNATIONAL_COUNTRIES.map(c => c.name);
 
   const kycStatus = vendorData?.kycStatus || 'NOT_SUBMITTED';
 
@@ -788,15 +800,62 @@ const VendorSettings = () => {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">Pays</label>
+            <label className="block text-xs font-semibold text-gray-700 mb-1">Pays de résidence</label>
             <select
               value={form.country}
-              onChange={(e) => setForm({ ...form, country: e.target.value })}
+              onChange={(e) => setForm({ ...form, country: e.target.value, residenceCountry: e.target.value })}
               className="w-full px-4 py-2.5 border rounded-xl focus:ring-2 focus:ring-orange-500 bg-white text-sm"
             >
               {countries.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           </div>
+        </div>
+
+        {/* Paramètres internationaux du vendeur (Sections 15.1 - 15.3) */}
+        <div className="bg-blue-50/60 border border-blue-100 rounded-xl p-4 space-y-3">
+          <p className="text-xs font-bold text-blue-900">🌍 Commerce International, Devise &amp; Règlement</p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Pays d'expédition</label>
+              <select
+                value={form.originCountry}
+                onChange={(e) => setForm({ ...form, originCountry: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl bg-white text-xs"
+              >
+                {countries.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Devise des prix / règlement</label>
+              <select
+                value={form.preferredSettlementCurrency}
+                onChange={(e) => setForm({ ...form, preferredCurrency: e.target.value, preferredSettlementCurrency: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl bg-white text-xs"
+              >
+                {['XAF', 'XOF', 'CNY', 'NGN', 'USD', 'EUR', 'GBP', 'MAD', 'CAD', 'TRY', 'AED'].map(c => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Mode de retrait par défaut</label>
+              <select
+                value={form.payoutMethod}
+                onChange={(e) => setForm({ ...form, payoutMethod: e.target.value })}
+                className="w-full px-3 py-2 border rounded-xl bg-white text-xs"
+              >
+                <option value="MOBILE_MONEY">Mobile Money</option>
+                <option value="BANK_TRANSFER">Virement bancaire international</option>
+                <option value="WISE">Wise</option>
+                <option value="PAYONEER">Payoneer</option>
+              </select>
+            </div>
+          </div>
+          {vendorData?.originCountry && vendorData.originCountry !== 'Cameroun' && (
+            <p className="text-[11px] text-blue-800">
+              ℹ️ Vendeur international ({vendorData.originCountry}) : fournissez passeport/CNI, selfie, registre de commerce et justificatif de domicile dans le bloc KYC ci-dessus pour débloquer vos retraits.
+            </p>
+          )}
         </div>
 
         <button

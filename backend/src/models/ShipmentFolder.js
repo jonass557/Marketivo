@@ -241,6 +241,36 @@ const shipmentFolderSchema = new mongoose.Schema({
   },
   deliveredAt: Date,
 
+  // Assurance optionnelle & Acceptation entrepôt par le vendeur (Section 16.8)
+  insuranceSelected: {
+    type: Boolean,
+    default: false
+  },
+  insuranceFeeXaf: {
+    type: Number,
+    default: 0
+  },
+  vendorAcceptedWarehouse: {
+    type: Boolean,
+    default: null // null = en attente, true = accepté, false = refusé par vendeur
+  },
+  vendorWarehouseDecisionNote: {
+    type: String,
+    default: ''
+  },
+  // Litige tripartite sur dossier d'expédition (Section 16.8)
+  dispute: {
+    isOpen: { type: Boolean, default: false },
+    reason: { type: String, enum: ['LOST_PARCEL', 'DAMAGED_PARCEL', 'DELAY', 'FEE_DISPUTED', 'OTHER', ''], default: '' },
+    description: { type: String, default: '' },
+    openedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    openedByRole: { type: String, default: '' },
+    evidenceUrls: [String],
+    status: { type: String, enum: ['NONE', 'OPEN', 'RESOLVED_BUYER', 'RESOLVED_FORWARDER', 'RESOLVED_VENDOR'], default: 'NONE' },
+    resolutionNote: { type: String, default: '' },
+    resolvedAt: Date
+  },
+
   // Destination finale de livraison
   destinationAddress: {
     fullName: String,

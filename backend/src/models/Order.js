@@ -21,6 +21,15 @@ const orderItemSchema = new mongoose.Schema({
     type: Number,
     required: true
   },
+  originalCurrency: {
+    type: String,
+    default: 'XAF',
+    uppercase: true
+  },
+  originalPrice: {
+    type: Number,
+    default: null
+  },
   commission: {
     type: Number,
     default: 0
@@ -78,7 +87,7 @@ const subOrderSchema = new mongoose.Schema({
   commissionAmount: { type: Number, default: 0 },
   status: {
     type: String,
-    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'RETURNED'],
+    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS_CLEARANCE', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'RETURNED'],
     default: 'PENDING'
   },
   escrowStatus: {
@@ -152,7 +161,7 @@ const orderSchema = new mongoose.Schema({
   // Statuts de livraison conformes au Cahier des Charges 4.7
   status: {
     type: String,
-    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'RETURNED'],
+    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS_CLEARANCE', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'RETURNED'],
     default: 'PENDING'
   },
 
@@ -163,9 +172,38 @@ const orderSchema = new mongoose.Schema({
   },
   deliveryMethod: {
     type: String,
-    enum: ['STANDARD', 'EXPRESS', 'PICKUP', 'VENDOR_DIRECT'],
+    enum: ['STANDARD', 'EXPRESS', 'PICKUP', 'VENDOR_DIRECT', 'PARTNER_HUB', 'FORWARDER'],
     default: 'STANDARD'
   },
+  // Multi-devises & Extension internationale (Sections 15.2 - 15.5)
+  buyerCurrency: { type: String, default: 'XAF', uppercase: true },
+  buyerCurrencyRate: { type: Number, default: 1 },
+  totalInBuyerCurrency: { type: Number, default: null },
+  destinationCountry: { type: String, default: 'Cameroun' },
+  isInternationalOrder: { type: Boolean, default: false },
+  shippingMode: {
+    type: String,
+    enum: ['LOCAL', 'DIRECT_CARRIER', 'PARTNER_HUB', 'FORWARDER'],
+    default: 'LOCAL'
+  },
+  carrier: { type: String, default: '' }, // DHL, FEDEX, UPS, EMS, PARTNER_HUB
+  trackingNumber: { type: String, default: '' },
+  trackingUrl: { type: String, default: '' },
+  estimatedDeliveryRange: { type: String, default: '' },
+  customsMode: { type: String, enum: ['DDP', 'DAP'], default: 'DAP' },
+  customsEstimateAmount: { type: Number, default: 0 },
+  taxEstimateAmount: { type: Number, default: 0 },
+  crossBorderFeeAmount: { type: Number, default: 0 },
+  gdprConsent: { type: Boolean, default: true },
+  fraudRiskScore: { type: Number, default: 0 },
+  fraudFlags: { type: [String], default: [] },
+  fraudReviewRequired: { type: Boolean, default: false },
+  trackingHistory: [{
+    status: String,
+    location: String,
+    description: String,
+    timestamp: { type: Date, default: Date.now }
+  }],
 
   // Système de Séquestre (Escrow - Cahier des charges 4.6)
   escrowStatus: {

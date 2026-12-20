@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { protect, admin, vendor } = require('../middleware/auth');
+const { protect, admin, vendor, forwarder } = require('../middleware/auth');
 const {
   getActiveFeeRules,
   previewWithdrawalFee,
@@ -10,6 +10,8 @@ const {
   deleteFeeRule,
   getVendorWallet,
   requestVendorWithdrawal,
+  getForwarderWallet,
+  requestForwarderWithdrawal,
   getAdminWallet,
   adminWithdraw,
   adminProcessWithdrawal
@@ -22,6 +24,10 @@ router.post('/fee-preview', protect, previewWithdrawalFee);
 // Portefeuille Vendeur
 router.get('/vendor', protect, vendor, getVendorWallet);
 router.post('/vendor/withdraw', protect, vendor, requestVendorWithdrawal);
+
+// Portefeuille Transitaire (Section 16.6)
+router.get('/forwarder', protect, forwarder, getForwarderWallet);
+router.post('/forwarder/withdraw', protect, forwarder, requestForwarderWithdrawal);
 
 // Portefeuille Admin & CRUD pourcentages de retrait
 router.get('/admin', protect, admin, getAdminWallet);

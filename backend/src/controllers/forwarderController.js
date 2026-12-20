@@ -1,12 +1,13 @@
 const asyncHandler = require('express-async-handler');
 const Forwarder = require('../models/Forwarder');
+const ShipmentFolder = require('../models/ShipmentFolder');
 const User = require('../models/User');
 
-// @desc    Get all approved forwarders with filters (Public)
+// @desc    Get all approved forwarders with filters & sort (Public)
 // @route   GET /api/forwarders
 // @access  Public
 const getForwarders = asyncHandler(async (req, res) => {
-  const { originCountry, destinationCountry, mode, verifiedOnly, search } = req.query;
+  const { originCountry, destinationCountry, mode, service, verifiedOnly, search, sort } = req.query;
 
   const query = { status: 'APPROVED' };
 
@@ -26,6 +27,10 @@ const getForwarders = asyncHandler(async (req, res) => {
     query['routes.mode'] = mode.toUpperCase();
   }
 
+  if (service) {
+    query.services = service.toUpperCase();
+  }
+
   if (search) {
     query.$or = [
       { companyName: { $regex: search, $options: 'i' } },
@@ -33,11 +38,44 @@ const getForwarders = asyncHandler(async (req, res) => {
     ];
   }
 
+  let sortObj = { rating: -1, totalShipments: -1 };
+  if (sort === 'days_asc') sortObj = { avgDeliveryDays: 1, rating: -1 };
+  if (sort === 'price_asc') sortObj = { 'routes.pricePerKg': 1 };
+
   const forwarders = await Forwarder.find(query)
     .populate('user', 'fullName email phone')
-    .sort({ rating: -1, totalShipments: -1 });
+    .sort(sortObj);
 
   res.json(forwarders);
+});
+
+// @desc    Get own forwarder profile + KPIs (Private/Forwarder)
+// @route   GET /api/forwarders/my-profile
+// @access  Private/Forwarder
+const getMyForwarderProfile = asyncHandler(async (req, res) => {
+  const forwarder = await Forwarder.findOne({ user: req.user._id }).populate('user', 'fullName email phone');
+  if (!forwarder) {
+    res.status(404);
+    throw new Error('Profil transitaire introuvable');
+  }
+
+  const shipments = await ShipmentFolder.find({ forwarder: forwarder._id }).lean();
+  const activeCount = shipments.filter(s => !['DELIVERED', 'CANCELLED'].includes(s.status)).length;
+  const completedCount = shipments.filter(s => s.status === 'DELIVERED').length;
+
+  res.json({
+    ...forwarder.toObject(),
+    id: forwarder._id,
+    stats: {
+      totalFolders: shipments.length,
+      activeCount,
+      completedCount,
+      walletBalance: forwarder.walletBalance || 0,
+      totalEarned: forwarder.totalEarned || 0,
+      avgDeliveryDays: forwarder.avgDeliveryDays || 10,
+      rating: forwarder.rating || 5
+    }
+  });
 });
 
 // @desc    Get forwarder by ID or slug (Public)
@@ -153,19 +191,22 @@ const registerForwarder = asyncHandler(async (req, res) => {
     businessRegistrationNumber: businessRegistrationNumber || '',
     transportLicenseDoc: transportLicenseDoc || '',
     managerIdDoc: managerIdDoc || '',
-    kycStatus: (businessRegistrationNumber || transportLicenseDoc) ? 'PENDING' : 'NOT_SUBMITTED',
-    status: 'APPROVED', // Actif pour démarrage immédiat (Phase 1)
-    isVerified: true
+    kycStatus: (businessRegistrationNumber || transportLicenseDoc || managerIdDoc) ? 'PENDING' : 'NOT_SUBMITTED',
+    status: 'PENDING', // Validation administrateur avant publication publique (Section 16.2)
+    isVerified: false
   });
 
   // Mettre à jour l'utilisateur
-  req.user.role = 'FORWARDER';
-  req.user.forwarder = forwarder._id;
-  await req.user.save();
+  await User.findByIdAndUpdate(req.user._id, {
+    $set: {
+      role: (req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN') ? req.user.role : 'FORWARDER',
+      forwarder: forwarder._id
+    }
+  });
 
   res.status(201).json({
     success: true,
-    message: 'Compte transitaire créé et activé avec succès',
+    message: 'Dossier transitaire enregistré ! En attente de validation KYC par l\'administrateur avant publication publique.',
     forwarder
   });
 });
@@ -187,11 +228,17 @@ const updateForwarderProfile = asyncHandler(async (req, res) => {
     phone,
     whatsapp,
     email,
+    headquarters,
     warehouses,
     routes,
     services,
+    teamAgents,
+    extraFeesConfig,
+    liabilityTerms,
+    avgDeliveryDays,
     businessRegistrationNumber,
-    transportLicenseDoc
+    transportLicenseDoc,
+    managerIdDoc
   } = req.body;
 
   if (companyName) forwarder.companyName = companyName;
@@ -200,11 +247,19 @@ const updateForwarderProfile = asyncHandler(async (req, res) => {
   if (phone) forwarder.phone = phone;
   if (whatsapp) forwarder.whatsapp = whatsapp;
   if (email) forwarder.email = email;
-  if (warehouses) forwarder.warehouses = warehouses;
-  if (routes) forwarder.routes = routes;
-  if (services) forwarder.services = services;
+  if (headquarters) forwarder.headquarters = headquarters;
+  if (Array.isArray(warehouses)) forwarder.warehouses = warehouses;
+  if (Array.isArray(routes)) forwarder.routes = routes;
+  if (Array.isArray(services)) forwarder.services = services;
+  if (Array.isArray(teamAgents)) forwarder.teamAgents = teamAgents;
+  if (extraFeesConfig && typeof extraFeesConfig === 'object') {
+    forwarder.extraFeesConfig = { ...(forwarder.extraFeesConfig?.toObject?.() || forwarder.extraFeesConfig || {}), ...extraFeesConfig };
+  }
+  if (liabilityTerms !== undefined) forwarder.liabilityTerms = liabilityTerms;
+  if (avgDeliveryDays !== undefined) forwarder.avgDeliveryDays = Number(avgDeliveryDays) || 10;
   if (businessRegistrationNumber) forwarder.businessRegistrationNumber = businessRegistrationNumber;
   if (transportLicenseDoc) forwarder.transportLicenseDoc = transportLicenseDoc;
+  if (managerIdDoc) forwarder.managerIdDoc = managerIdDoc;
 
   await forwarder.save();
 
@@ -226,11 +281,38 @@ const adminGetForwarders = asyncHandler(async (req, res) => {
   res.json(forwarders);
 });
 
-// @desc    Admin: Approve or suspend forwarder
+// @desc    Add review & rating for forwarder (Section 16.2)
+// @route   POST /api/forwarders/:id/reviews
+// @access  Private
+const addForwarderReview = asyncHandler(async (req, res) => {
+  const { rating, comment = '', shipmentId } = req.body;
+  const forwarder = await Forwarder.findById(req.params.id);
+  if (!forwarder) {
+    res.status(404);
+    throw new Error('Transitaire introuvable');
+  }
+  const numRating = Math.min(5, Math.max(1, Number(rating) || 5));
+  forwarder.reviews = forwarder.reviews || [];
+  forwarder.reviews.unshift({
+    user: req.user._id,
+    userName: req.user.fullName || 'Client',
+    rating: numRating,
+    comment: String(comment).trim(),
+    shipmentFolder: shipmentId || undefined
+  });
+  forwarder.totalReviews = forwarder.reviews.length;
+  forwarder.rating = Number(
+    (forwarder.reviews.reduce((s, r) => s + r.rating, 0) / forwarder.reviews.length).toFixed(1)
+  );
+  await forwarder.save();
+  res.status(201).json({ success: true, rating: forwarder.rating, totalReviews: forwarder.totalReviews, reviews: forwarder.reviews });
+});
+
+// @desc    Admin: Approve, verify, suspend or ban forwarder
 // @route   PUT /api/forwarders/admin/:id/status
 // @access  Private/Admin
 const adminUpdateForwarderStatus = asyncHandler(async (req, res) => {
-  const { status, isVerified, commissionRate } = req.body;
+  const { status, isVerified, kycStatus, commissionRate } = req.body;
   const forwarder = await Forwarder.findById(req.params.id);
 
   if (!forwarder) {
@@ -240,7 +322,15 @@ const adminUpdateForwarderStatus = asyncHandler(async (req, res) => {
 
   if (status) forwarder.status = status;
   if (isVerified !== undefined) forwarder.isVerified = isVerified;
-  if (commissionRate !== undefined) forwarder.commissionRate = commissionRate;
+  if (kycStatus) {
+    forwarder.kycStatus = kycStatus;
+    if (kycStatus === 'VERIFIED') forwarder.isVerified = true;
+  }
+  if (status === 'APPROVED' && forwarder.kycStatus === 'PENDING') {
+    forwarder.kycStatus = 'VERIFIED';
+    forwarder.isVerified = true;
+  }
+  if (commissionRate !== undefined) forwarder.commissionRate = Number(commissionRate);
 
   await forwarder.save();
 
@@ -251,11 +341,26 @@ const adminUpdateForwarderStatus = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Admin: Delete forwarder
+// @route   DELETE /api/forwarders/admin/:id
+// @access  Private/Admin
+const adminDeleteForwarder = asyncHandler(async (req, res) => {
+  const forwarder = await Forwarder.findByIdAndDelete(req.params.id);
+  if (!forwarder) {
+    res.status(404);
+    throw new Error('Transitaire introuvable');
+  }
+  res.json({ success: true, message: 'Transitaire supprimé' });
+});
+
 module.exports = {
   getForwarders,
   getForwarderById,
+  getMyForwarderProfile,
   registerForwarder,
   updateForwarderProfile,
+  addForwarderReview,
   adminGetForwarders,
-  adminUpdateForwarderStatus
+  adminUpdateForwarderStatus,
+  adminDeleteForwarder
 };

@@ -5,12 +5,16 @@ import CartContext from '../context/CartContext';
 import { useToast } from '../context/ToastContext';
 import { useSettings } from '../context/SettingsContext';
 import { FALLBACK_IMAGE_SVG, safeImage } from '../data/defaultData';
+import { useTranslation } from 'react-i18next';
+import { getLocalizedProductText } from '../utils/intlFormat';
 
 const ProductCard = ({ product }) => {
   const { addToCart } = useContext(CartContext);
+  const { i18n } = useTranslation();
   const navigate = useNavigate();
   const toast = useToast();
   const { formatPrice } = useSettings();
+  const localizedText = getLocalizedProductText(product, i18n.language);
   const {
     id,
     name,
@@ -170,7 +174,7 @@ const ProductCard = ({ product }) => {
       {/* Contenu */}
       <div className="p-2 sm:p-3">
         <h3 className="text-xs sm:text-sm font-medium text-gray-800 line-clamp-2 mb-1 sm:mb-2 min-h-[32px] sm:min-h-[40px]">
-          {name}
+          {localizedText.name || name}
         </h3>
 
         {/* Vendeur */}
