@@ -5,7 +5,7 @@ const vendorSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
     required: true,
-    unique: true
+    index: true
   },
   shopName: {
     type: String,
@@ -85,6 +85,20 @@ const vendorSchema = new mongoose.Schema({
     type: String,
     default: 'modern'
   },
+  // Nom de domaine personnalisé (Cahier des charges 4.2)
+  customDomain: {
+    type: String,
+    default: '',
+    lowercase: true,
+    trim: true,
+    index: true
+  },
+  customDomainStatus: {
+    type: String,
+    enum: ['NONE', 'PENDING_DNS', 'VERIFIED'],
+    default: 'NONE'
+  },
+  customDomainVerifiedAt: Date,
   // Business info
   businessType: {
     type: String,

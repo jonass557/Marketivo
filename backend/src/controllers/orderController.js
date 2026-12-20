@@ -96,6 +96,9 @@ const createOrder = asyncHandler(async (req, res) => {
     }
   }
 
+  // Paramètres globaux (commissions & séquestre)
+  const settings = await Settings.findById('main');
+
   // Enrichir les articles avec les métadonnées vendeur et digitales
   let totalCommission = 0;
   const enrichedItems = await Promise.all(items.map(async (item) => {
@@ -126,14 +129,21 @@ const createOrder = asyncHandler(async (req, res) => {
       if (product.vendor) {
         vendorId = product.vendor._id;
         const vendor = await Vendor.findById(vendorId);
+        const settingsRate = isItemDigital
+          ? (settings?.digitalCommissionPercentage ?? 10)
+          : (settings?.physicalCommissionPercentage ?? 10);
 
-        // Déterminer le taux de commission
+        // Déterminer le taux de commission (override vendeur > paramètres globaux > plan abonnement)
         if (vendor && vendor.commissionOverride !== null && vendor.commissionOverride !== undefined) {
           commission = vendor.commissionOverride;
+        } else if (settings?.applySettingsCommission !== false) {
+          commission = Number(settingsRate) || 0;
         } else {
           const subscription = await UserSubscription.findOne({ vendor: vendorId, status: 'ACTIVE' });
-          if (subscription) {
+          if (subscription && subscription.planSnapshot?.commission !== undefined) {
             commission = subscription.planSnapshot.commission || 0;
+          } else {
+            commission = Number(settingsRate) || 0;
           }
         }
 
@@ -164,6 +174,12 @@ const createOrder = asyncHandler(async (req, res) => {
 
   const hasDigitalItems = enrichedItems.some(i => i.productType === 'DIGITAL');
   const isDigitalOnly = enrichedItems.length > 0 && enrichedItems.every(i => i.productType === 'DIGITAL');
+  const normalizedMethod = String(paymentMethod || 'cod').toLowerCase();
+
+  if (hasDigitalItems && normalizedMethod === 'cod') {
+    res.status(400);
+    throw new Error('Le paiement à la livraison n\'est pas autorisé pour les produits digitaux. Veuillez choisir Mobile Money ou un paiement en ligne.');
+  }
   const actualShippingCost = isDigitalOnly ? 0 : parseFloat(shippingCost) || 0;
   const actualServiceFee = parseFloat(serviceFee) || 0;
   const total = Math.max(0, subtotal + actualShippingCost + actualServiceFee - discountAmount);
@@ -211,7 +227,6 @@ const createOrder = asyncHandler(async (req, res) => {
   }));
 
   // Paramètres séquestre (Escrow)
-  const settings = await Settings.findById('main');
   const escrowDays = settings?.escrowHoldDays || 3;
   const escrowReleaseDate = new Date(Date.now() + (escrowDays * 24 * 60 * 60 * 1000));
 
@@ -249,11 +264,13 @@ const createOrder = asyncHandler(async (req, res) => {
     isDigitalOnly
   });
 
-  // Ajouter le séquestre physique au portefeuille en attente des vendeurs
-  try {
-    await addPendingEscrowToVendors(order);
-  } catch (walletErr) {
-    console.error('Erreur ajout séquestre vendeur:', walletErr);
+  // Ajouter le séquestre physique en attente uniquement pour les paiements à la livraison (les paiements en ligne créditent le portefeuille vendeur dès confirmation)
+  if ((order.paymentMethod || 'cod').toLowerCase() === 'cod') {
+    try {
+      await addPendingEscrowToVendors(order);
+    } catch (walletErr) {
+      console.error('Erreur ajout séquestre vendeur:', walletErr);
+    }
   }
 
   // Populate pour la réponse

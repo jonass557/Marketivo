@@ -13,6 +13,12 @@ const VendorLayout = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [vendorData, setVendorData] = useState(null);
+  const [shops, setShops] = useState([]);
+  const [maxShopsPerVendor, setMaxShopsPerVendor] = useState(3);
+  const [showCreateShopModal, setShowCreateShopModal] = useState(false);
+  const [newShopForm, setNewShopForm] = useState({ shopName: '', city: '', phone: '', description: '' });
+  const [creatingShop, setCreatingShop] = useState(false);
+  const [shopError, setShopError] = useState('');
   const { user, logout } = useContext(AuthContext);
   const location = useLocation();
   const navigate = useNavigate();
@@ -31,12 +37,50 @@ const VendorLayout = () => {
 
   const fetchVendorProfile = async () => {
     try {
-      const { data } = await axios.get(`${API_URL}/api/vendors/me`, {
-        headers: { Authorization: `Bearer ${user.token}` }
-      });
-      setVendorData(data);
+      const headers = { Authorization: `Bearer ${user.token}` };
+      const [meRes, shopsRes] = await Promise.allSettled([
+        axios.get(`${API_URL}/api/vendors/me`, { headers }),
+        axios.get(`${API_URL}/api/vendors/shops`, { headers })
+      ]);
+      if (meRes.status === 'fulfilled') {
+        setVendorData(meRes.value.data);
+      }
+      if (shopsRes.status === 'fulfilled' && shopsRes.value?.data) {
+        setShops(shopsRes.value.data.shops || []);
+        setMaxShopsPerVendor(shopsRes.value.data.maxShopsPerVendor || 3);
+      }
     } catch (err) {
       console.error('Erreur chargement profil vendeur:', err);
+    }
+  };
+
+  const handleSwitchShop = async (shopId) => {
+    if (!shopId || shopId === (vendorData?._id || vendorData?.id)) return;
+    try {
+      await axios.put(`${API_URL}/api/vendors/shops/${shopId}/switch`, {}, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      await fetchVendorProfile();
+    } catch (err) {
+      console.error('Erreur changement boutique:', err);
+    }
+  };
+
+  const handleCreateAdditionalShop = async (e) => {
+    e.preventDefault();
+    setShopError('');
+    try {
+      setCreatingShop(true);
+      await axios.post(`${API_URL}/api/vendors/shops`, newShopForm, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      setShowCreateShopModal(false);
+      setNewShopForm({ shopName: '', city: '', phone: '', description: '' });
+      await fetchVendorProfile();
+    } catch (err) {
+      setShopError(err.response?.data?.message || 'Impossible de créer la boutique');
+    } finally {
+      setCreatingShop(false);
     }
   };
 
@@ -65,17 +109,17 @@ const VendorLayout = () => {
   return (
     <div className="min-h-screen bg-gray-50 flex">
       {/* Sidebar Desktop */}
-      <aside className={`fixed inset-y-0 left-0 z-50 bg-white border-r transition-all duration-300 ${
+      <aside className={`fixed inset-y-0 left-0 z-50 h-screen bg-white border-r transition-all duration-300 ${
         sidebarOpen ? 'w-64' : 'w-20'
-      } hidden lg:block`}>
-        <div className="h-16 flex items-center justify-between px-4 border-b">
-          <Link to="/vendor/dashboard" className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center">
+      } hidden lg:flex flex-col`}>
+        <div className="h-16 flex-shrink-0 flex items-center justify-between px-4 border-b">
+          <Link to="/vendor/dashboard" className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center flex-shrink-0">
               <Store size={22} className="text-white" />
             </div>
             {sidebarOpen && (
-              <div>
-                <span className="font-bold text-gray-800 text-sm block">{vendorData?.shopName || 'Ma Boutique'}</span>
+              <div className="min-w-0">
+                <span className="font-bold text-gray-800 text-sm block truncate">{vendorData?.shopName || 'Ma Boutique'}</span>
                 <span className={`text-xs px-2 py-0.5 rounded-full ${
                   vendorData?.status === 'APPROVED' ? 'bg-green-100 text-green-700' :
                   vendorData?.status === 'PENDING' ? 'bg-yellow-100 text-yellow-700' :
@@ -92,7 +136,38 @@ const VendorLayout = () => {
           </button>
         </div>
 
-        <nav className="p-3 space-y-1">
+        {/* Sélecteur Multi-Boutiques */}
+        {sidebarOpen && (
+          <div className="p-3 border-b bg-gray-50/70 space-y-2 flex-shrink-0">
+            <div className="flex items-center justify-between text-[11px] font-bold text-gray-500 uppercase">
+              <span>Mes boutiques ({shops.length || 1}/{maxShopsPerVendor})</span>
+              {shops.length < maxShopsPerVendor && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateShopModal(true)}
+                  className="text-blue-600 hover:underline font-bold"
+                >
+                  + Créer
+                </button>
+              )}
+            </div>
+            {shops.length > 1 && (
+              <select
+                value={vendorData?._id || vendorData?.id || ''}
+                onChange={(e) => handleSwitchShop(e.target.value)}
+                className="w-full px-2.5 py-1.5 border rounded-lg text-xs font-semibold bg-white text-gray-800"
+              >
+                {shops.map(s => (
+                  <option key={s._id || s.id} value={s._id || s.id}>
+                    {s.shopName}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+
+        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
           {menuItems.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.path, item.exact);
@@ -101,24 +176,24 @@ const VendorLayout = () => {
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-xl transition-colors text-sm ${
                   active ? 'bg-blue-50 text-blue-600 font-medium' : 'text-gray-600 hover:bg-gray-100'
                 }`}>
-                <Icon size={20} />
+                <Icon size={20} className="flex-shrink-0" />
                 {sidebarOpen && <span>{item.label}</span>}
               </Link>
             );
           })}
         </nav>
 
-        <div className="absolute bottom-4 left-3 right-3 space-y-2">
+        <div className="flex-shrink-0 border-t p-3 space-y-1 bg-white">
           {vendorData?.slug && (
             <Link to={`/shop/${vendorData.slug}`} target="_blank"
-              className="flex items-center gap-2 px-3 py-2.5 text-gray-500 hover:bg-gray-100 rounded-xl text-sm">
-              <Home size={18} />
+              className="flex items-center gap-2 px-3 py-2 text-gray-500 hover:bg-gray-100 rounded-xl text-sm">
+              <Home size={18} className="flex-shrink-0" />
               {sidebarOpen && <span>Voir ma boutique</span>}
             </Link>
           )}
           <Link to="/"
-            className="flex items-center gap-2 px-3 py-2.5 text-gray-500 hover:bg-gray-100 rounded-xl text-sm">
-            <Store size={18} />
+            className="flex items-center gap-2 px-3 py-2 text-gray-500 hover:bg-gray-100 rounded-xl text-sm">
+            <Store size={18} className="flex-shrink-0" />
             {sidebarOpen && <span>Retour au site</span>}
           </Link>
         </div>
@@ -191,9 +266,81 @@ const VendorLayout = () => {
         </header>
 
         <main className="p-4 lg:p-6">
-          <Outlet context={{ vendorData, fetchVendorProfile }} />
+          <Outlet
+            key={vendorData?._id || vendorData?.id || 'vendor-outlet'}
+            context={{ vendorData, shops, maxShopsPerVendor, fetchVendorProfile, handleSwitchShop, openCreateShopModal: () => setShowCreateShopModal(true) }}
+          />
         </main>
       </div>
+
+      {/* Modal Créer une boutique supplémentaire */}
+      {showCreateShopModal && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h3 className="text-lg font-bold text-gray-900">Créer une nouvelle boutique ({shops.length}/{maxShopsPerVendor})</h3>
+              <button type="button" onClick={() => setShowCreateShopModal(false)} className="text-gray-400 hover:text-gray-600">
+                <X size={20} />
+              </button>
+            </div>
+            {shopError && (
+              <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs">{shopError}</div>
+            )}
+            <form onSubmit={handleCreateAdditionalShop} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Nom de la nouvelle boutique *</label>
+                <input
+                  type="text"
+                  required
+                  value={newShopForm.shopName}
+                  onChange={(e) => setNewShopForm({ ...newShopForm, shopName: e.target.value })}
+                  placeholder="Ex: Ma Boutique Tech"
+                  className="w-full px-3 py-2 border rounded-xl text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Ville</label>
+                  <input
+                    type="text"
+                    value={newShopForm.city}
+                    onChange={(e) => setNewShopForm({ ...newShopForm, city: e.target.value })}
+                    placeholder="Douala, Yaoundé..."
+                    className="w-full px-3 py-2 border rounded-xl text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Téléphone</label>
+                  <input
+                    type="tel"
+                    value={newShopForm.phone}
+                    onChange={(e) => setNewShopForm({ ...newShopForm, phone: e.target.value })}
+                    placeholder="+2376..."
+                    className="w-full px-3 py-2 border rounded-xl text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Description</label>
+                <textarea
+                  rows={2}
+                  value={newShopForm.description}
+                  onChange={(e) => setNewShopForm({ ...newShopForm, description: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-xl text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowCreateShopModal(false)} className="px-4 py-2 border rounded-xl text-xs font-semibold">
+                  Annuler
+                </button>
+                <button type="submit" disabled={creatingShop} className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold disabled:opacity-50">
+                  {creatingShop ? 'Création...' : 'Créer la boutique'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

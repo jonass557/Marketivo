@@ -99,7 +99,13 @@ const Settings = () => {
     escrowHoldDays: 3,
     serviceFeePercentage: 0,
     serviceFeeFixed: 0,
-    deliveryZones: []
+    deliveryZones: [],
+    maxShopsPerVendor: 3,
+    vendorWithdrawalFeePercentage: 2.5,
+    vendorWithdrawalFixedFee: 0,
+    physicalCommissionPercentage: 10,
+    digitalCommissionPercentage: 10,
+    applySettingsCommission: true
   });
 
   const location = useLocation();
@@ -554,6 +560,25 @@ const Settings = () => {
                     <p className="text-[11px] text-gray-500 mt-1">
                       Séparez les catégories et mots-clés interdits par des virgules. Les vendeurs devront respecter ces règles lors de la publication.
                     </p>
+                  </div>
+                  {/* Limite multi-boutiques par vendeur */}
+                  <div className="p-4 border rounded-xl bg-blue-50/50 space-y-2">
+                    <label className="block text-sm font-medium text-gray-900">
+                      Nombre maximum de boutiques par compte vendeur
+                    </label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <input
+                        type="number"
+                        min="1"
+                        max="50"
+                        value={settings.maxShopsPerVendor ?? 3}
+                        onChange={(e) => handleChange('maxShopsPerVendor', Math.max(1, parseInt(e.target.value) || 1))}
+                        className="w-32 px-4 py-2 border rounded-lg bg-white focus:ring-2 focus:ring-orange-500 text-sm font-bold"
+                      />
+                      <span className="text-xs text-gray-600">
+                        Chaque vendeur pourra créer jusqu'à <strong>{settings.maxShopsPerVendor ?? 3}</strong> boutique(s) et y connecter un nom de domaine personnalisé.
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -1099,6 +1124,145 @@ const Settings = () => {
           {/* Paiement */}
           {activeTab === 'payment' && (
             <div className="space-y-6">
+              {/* Commissions globales sur les ventes de produits (Physiques & Digitaux) */}
+              <div className="bg-white rounded-xl shadow-sm p-6 space-y-4 border border-orange-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-4">
+                  <div>
+                    <h2 className="font-bold text-lg text-gray-900">💰 Commissions sur les Produits (Physiques &amp; Digitaux)</h2>
+                    <p className="text-xs text-gray-500">
+                      Prélevées automatiquement sur chaque vente et versées dans votre Portefeuille Administrateur. Le solde net est crédité au portefeuille du vendeur qui a publié le produit.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleSave(
+                      {
+                        ...settings,
+                        physicalCommissionPercentage: Number(settings.physicalCommissionPercentage) || 0,
+                        digitalCommissionPercentage: Number(settings.digitalCommissionPercentage) || 0,
+                        applySettingsCommission: settings.applySettingsCommission !== false
+                      },
+                      'Commissions sur les produits enregistrées !'
+                    )}
+                    className="px-4 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                  >
+                    Enregistrer ces commissions
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Commission produits physiques (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      value={settings.physicalCommissionPercentage ?? 10}
+                      onChange={(e) => handleChange('physicalCommissionPercentage', e.target.value)}
+                      className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Appliquée sur chaque article physique vendu par un vendeur.
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Commission produits digitaux (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      value={settings.digitalCommissionPercentage ?? 10}
+                      onChange={(e) => handleChange('digitalCommissionPercentage', e.target.value)}
+                      className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-purple-500"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Appliquée sur chaque Ebook, formation, template, logiciel, coaching ou autre produit digital.
+                    </p>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-sm text-gray-700 pt-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={settings.applySettingsCommission !== false}
+                    onChange={(e) => handleChange('applySettingsCommission', e.target.checked)}
+                    className="rounded text-orange-500 focus:ring-orange-500"
+                  />
+                  <span>
+                    Appliquer ces taux à tous les produits (prioritaire sur le taux du plan d'abonnement, sauf taux personnalisé sur un vendeur spécifique)
+                  </span>
+                </label>
+              </div>
+
+              {/* Commissions sur les retraits vendeurs */}
+              <div className="bg-white rounded-xl shadow-sm p-6 space-y-4 border border-emerald-100">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-4">
+                  <div>
+                    <h2 className="font-bold text-lg text-gray-900">💸 Commission sur les Retraits Vendeurs</h2>
+                    <p className="text-xs text-gray-500">
+                      Pourcentage prélevé par la plateforme et versé au Portefeuille Admin lorsque les vendeurs (KYC validé) retirent leurs fonds.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleSave(
+                      {
+                        ...settings,
+                        vendorWithdrawalFeePercentage: Number(settings.vendorWithdrawalFeePercentage) || 0,
+                        vendorWithdrawalFixedFee: Number(settings.vendorWithdrawalFixedFee) || 0
+                      },
+                      'Commission sur les retraits vendeurs enregistrée !'
+                    )}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                  >
+                    Enregistrer la commission
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Commission sur retrait (%)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      max="100"
+                      value={settings.vendorWithdrawalFeePercentage ?? 2.5}
+                      onChange={(e) => handleChange('vendorWithdrawalFeePercentage', e.target.value)}
+                      className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Ex: 2.5% prélevés sur chaque retrait vendeur (ex: 250 {settings.currencySymbol} sur 10 000 {settings.currencySymbol}).
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Frais fixes supplémentaires par retrait ({settings.currencySymbol})
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={settings.vendorWithdrawalFixedFee ?? 0}
+                      onChange={(e) => handleChange('vendorWithdrawalFixedFee', e.target.value)}
+                      className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Laissez à 0 pour appliquer uniquement le pourcentage.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               {/* Paiements locaux */}
               <div className="bg-white rounded-xl shadow-sm p-6 space-y-4">
                 <h2 className="font-bold text-lg border-b pb-4">💵 Paiements locaux</h2>

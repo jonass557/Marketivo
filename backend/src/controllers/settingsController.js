@@ -1,5 +1,6 @@
 const asyncHandler = require('express-async-handler');
 const Settings = require('../models/Settings');
+const WithdrawalFeeRule = require('../models/WithdrawalFeeRule');
 
 // Liste des devises supportées
 const CURRENCIES = [
@@ -115,6 +116,14 @@ const updateSettings = asyncHandler(async (req, res) => {
     enableIkeepay,
     ikeepayPublicKey,
     ikeepaySecretKey,
+    // Multi-boutiques & Retraits vendeurs
+    maxShopsPerVendor,
+    vendorWithdrawalFeePercentage,
+    vendorWithdrawalFixedFee,
+    // Commissions produits
+    physicalCommissionPercentage,
+    digitalCommissionPercentage,
+    applySettingsCommission,
     // SEO
     metaTitle,
     metaDescription,
@@ -186,6 +195,12 @@ const updateSettings = asyncHandler(async (req, res) => {
     cinetpayMode: cinetpayMode ?? settings.cinetpayMode,
     enableIkeepay: enableIkeepay !== undefined ? enableIkeepay : settings.enableIkeepay,
     ikeepayPublicKey: ikeepayPublicKey !== undefined ? String(ikeepayPublicKey).trim() : settings.ikeepayPublicKey,
+    maxShopsPerVendor: maxShopsPerVendor !== undefined ? Math.max(1, parseInt(maxShopsPerVendor) || 1) : settings.maxShopsPerVendor,
+    vendorWithdrawalFeePercentage: vendorWithdrawalFeePercentage !== undefined ? Math.max(0, Math.min(100, Number(vendorWithdrawalFeePercentage) || 0)) : settings.vendorWithdrawalFeePercentage,
+    vendorWithdrawalFixedFee: vendorWithdrawalFixedFee !== undefined ? Math.max(0, Number(vendorWithdrawalFixedFee) || 0) : settings.vendorWithdrawalFixedFee,
+    physicalCommissionPercentage: physicalCommissionPercentage !== undefined ? Math.max(0, Math.min(100, Number(physicalCommissionPercentage) || 0)) : settings.physicalCommissionPercentage,
+    digitalCommissionPercentage: digitalCommissionPercentage !== undefined ? Math.max(0, Math.min(100, Number(digitalCommissionPercentage) || 0)) : settings.digitalCommissionPercentage,
+    applySettingsCommission: applySettingsCommission !== undefined ? Boolean(applySettingsCommission) : settings.applySettingsCommission,
     metaTitle: metaTitle ?? settings.metaTitle,
     metaDescription: metaDescription ?? settings.metaDescription,
     footerEmail: footerEmail ?? settings.footerEmail,
@@ -199,6 +214,32 @@ const updateSettings = asyncHandler(async (req, res) => {
   }
 
   const updatedSettings = await Settings.findByIdAndUpdate('main', updateData, { new: true });
+
+  // Synchroniser la règle par défaut des commissions sur retraits vendeurs
+  if (vendorWithdrawalFeePercentage !== undefined || vendorWithdrawalFixedFee !== undefined) {
+    const pct = Number(updatedSettings.vendorWithdrawalFeePercentage || 0);
+    const fixed = Number(updatedSettings.vendorWithdrawalFixedFee || 0);
+    const defaultRule = await WithdrawalFeeRule.findOne({ targetRole: 'VENDOR', method: 'ALL' });
+    if (defaultRule) {
+      defaultRule.percentage = pct;
+      defaultRule.fixedFee = fixed;
+      defaultRule.isActive = true;
+      await defaultRule.save();
+    } else {
+      await WithdrawalFeeRule.create({
+        name: 'Commission retrait vendeurs (Paramètres)',
+        targetRole: 'VENDOR',
+        method: 'ALL',
+        percentage: pct,
+        fixedFee: fixed,
+        minAmount: 500,
+        maxAmount: 0,
+        description: 'Commission configurée depuis Paramètres Admin',
+        isActive: true
+      });
+    }
+  }
+
   const hasIkeepaySecretKey = !!updatedSettings.ikeepaySecretKey;
 
   res.json({

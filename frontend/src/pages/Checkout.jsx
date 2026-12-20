@@ -230,15 +230,29 @@ const Checkout = () => {
   const fetchPaymentMethods = async () => {
     try {
       const { data } = await axios.get(`${API_URL}/api/payments/methods`);
-      setPaymentMethods(data);
-      // Sélectionner le premier moyen de paiement par défaut
-      if (data.length > 0 && !formData.paymentMethod) {
-        setFormData(prev => ({ ...prev, paymentMethod: data[0].id }));
+      const usableMethods = hasDigitalItems
+        ? (data || []).filter(m => m.id !== 'cod' && m.type !== 'cash')
+        : (data || []);
+      setPaymentMethods(usableMethods);
+      // Sélectionner le premier moyen de paiement valide (jamais 'cod' pour du digital)
+      if (usableMethods.length > 0) {
+        setFormData(prev => {
+          const isPrevValid = prev.paymentMethod && usableMethods.some(m => m.id === prev.paymentMethod);
+          return isPrevValid ? prev : { ...prev, paymentMethod: usableMethods[0].id };
+        });
       }
     } catch (error) {
       console.error('Erreur chargement moyens de paiement:', error);
     }
   };
+
+  // Si le panier passe à digital pendant la session checkout, exclure immédiatement le paiement à la livraison
+  useEffect(() => {
+    if (hasDigitalItems && formData.paymentMethod === 'cod') {
+      const firstOnline = paymentMethods.find(m => m.id !== 'cod' && m.type !== 'cash');
+      setFormData(prev => ({ ...prev, paymentMethod: firstOnline ? firstOnline.id : '' }));
+    }
+  }, [hasDigitalItems, formData.paymentMethod, paymentMethods]);
 
   const handleChange = (e) => {
     const newFormData = { ...formData, [e.target.name]: e.target.value };
@@ -1348,19 +1362,28 @@ const Checkout = () => {
 
               {/* Mode de paiement */}
               <div className="bg-white rounded-xl shadow p-6">
-                <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
+                <h2 className="text-lg font-bold mb-2 flex items-center gap-2">
                   <CreditCard className="text-orange-500" size={20} />
                   Mode de paiement
                 </h2>
-                
-                {paymentMethods.length === 0 ? (
-                  <div className="text-center py-8 text-gray-500">
-                    <Loader className="animate-spin mx-auto mb-2" size={24} />
-                    <p>Chargement des moyens de paiement...</p>
+                {hasDigitalItems && (
+                  <div className="mb-4 p-3 rounded-lg bg-purple-50 border border-purple-200 text-xs text-purple-900">
+                    ⚡ <strong>Produits digitaux dans votre panier :</strong> le paiement à la livraison est désactivé. Réglez par Mobile Money ou paiement en ligne pour recevoir vos accès instantanément.
                   </div>
-                ) : (
-                  <div className="space-y-3">
-                    {paymentMethods.map((method) => (
+                )}
+
+                {(() => {
+                  const visiblePaymentMethods = hasDigitalItems
+                    ? paymentMethods.filter(m => m.id !== 'cod' && m.type !== 'cash')
+                    : paymentMethods;
+                  return visiblePaymentMethods.length === 0 ? (
+                    <div className="text-center py-8 text-gray-500">
+                      <Loader className="animate-spin mx-auto mb-2" size={24} />
+                      <p>Chargement des moyens de paiement...</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {visiblePaymentMethods.map((method) => (
                       <label 
                         key={method.id}
                         className={`flex items-center gap-3 p-4 border-2 rounded-lg cursor-pointer transition-all ${
@@ -1393,9 +1416,10 @@ const Checkout = () => {
                           <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Sécurisé</span>
                         )}
                       </label>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 {/* Formulaire spécifique Mobile Money iKeepay */}
                 {formData.paymentMethod === 'ikeepay' && (

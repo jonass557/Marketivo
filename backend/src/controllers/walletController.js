@@ -5,6 +5,7 @@ const Settings = require('../models/Settings');
 const Withdrawal = require('../models/Withdrawal');
 const WithdrawalFeeRule = require('../models/WithdrawalFeeRule');
 const WalletTransaction = require('../models/WalletTransaction');
+const resolveActiveVendor = require('../utils/resolveActiveVendor');
 const {
   ensureAdminWallet,
   creditAdminWallet,
@@ -115,7 +116,7 @@ const deleteFeeRule = asyncHandler(async (req, res) => {
 // @route   GET /api/wallet/vendor
 // @access  Private/Vendor
 const getVendorWallet = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
     res.status(404);
     throw new Error('Profil vendeur non trouvé');
@@ -154,15 +155,16 @@ const getVendorWallet = asyncHandler(async (req, res) => {
 const requestVendorWithdrawal = asyncHandler(async (req, res) => {
   const { amount, operator, phoneNumber, country = 'CM', useIkeepay = true, notes = '' } = req.body;
 
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
     res.status(404);
     throw new Error('Profil vendeur non trouvé');
   }
 
-  if (vendor.kycStatus !== 'VERIFIED' || vendor.payoutsBlocked) {
+  const hasSubmittedKycDocs = Boolean((vendor.kycIdDocument || vendor.idDocument) && vendor.kycSelfie);
+  if (!hasSubmittedKycDocs || vendor.kycStatus !== 'VERIFIED' || vendor.payoutsBlocked) {
     res.status(403);
-    throw new Error('Retraits bloqués : votre KYC doit être vérifié et approuvé par l\'administrateur.');
+    throw new Error('Retraits bloqués : vous devez d\'abord soumettre vos documents KYC (pièce d\'identité + selfie) et obtenir la validation de l\'administrateur.');
   }
 
   const reqAmount = Math.round(Number(amount) || 0);

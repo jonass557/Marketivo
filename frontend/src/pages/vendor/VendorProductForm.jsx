@@ -2,7 +2,7 @@ import React, { useState, useEffect, useContext } from 'react';
 import { useNavigate, useParams, useOutletContext } from 'react-router-dom';
 import {
   Save, ArrowLeft, Upload, X, Image, Zap, Package, FileText,
-  Link as LinkIcon, Download, Video, Calendar, Key, Plus, Trash2, Box
+  Link as LinkIcon, Download, Video, Calendar, Key, Plus, Trash2, Box, Music, Palette, Code, Award
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -259,6 +259,33 @@ const VendorProductForm = () => {
 
   const isDigital = form.productType === 'DIGITAL';
 
+  // Filtrer les catégories disponibles selon Physique vs Digital
+  const filteredCategories = categories.filter((c) => {
+    const cType = (c.type || 'ALL').toUpperCase();
+    return cType === 'ALL' || cType === form.productType;
+  });
+  const effectiveCategories = filteredCategories.length > 0 ? filteredCategories : categories;
+  const selectedCategoryObj = categories.find(c => (c._id || c.id) === form.categoryId);
+  const availableSubcategories = Array.isArray(selectedCategoryObj?.subcategories)
+    ? selectedCategoryObj.subcategories
+    : [];
+
+  const handleProductTypeChange = (nextType) => {
+    setForm(prev => {
+      const matchingCats = categories.filter(c => (c.type || 'ALL').toUpperCase() === nextType || c.type === 'ALL');
+      const currentStillValid = matchingCats.some(c => (c._id || c.id) === prev.categoryId);
+      const nextCat = currentStillValid
+        ? categories.find(c => (c._id || c.id) === prev.categoryId)
+        : (matchingCats[0] || null);
+      return {
+        ...prev,
+        productType: nextType,
+        categoryId: currentStillValid ? prev.categoryId : (nextCat?._id || nextCat?.id || ''),
+        subcategory: currentStillValid ? prev.subcategory : (nextCat?.subcategories?.[0] || '')
+      };
+    });
+  };
+
   return (
     <div className="max-w-3xl mx-auto space-y-6 pb-12">
       <div className="flex items-center gap-3">
@@ -284,7 +311,7 @@ const VendorProductForm = () => {
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => setForm(prev => ({ ...prev, productType: 'PHYSICAL' }))}
+              onClick={() => handleProductTypeChange('PHYSICAL')}
               className={`p-4 rounded-2xl border-2 flex items-center gap-3 text-left transition-all ${
                 !isDigital
                   ? 'border-blue-500 bg-blue-50/60 text-blue-950 font-bold shadow-sm'
@@ -296,13 +323,13 @@ const VendorProductForm = () => {
               </div>
               <div>
                 <p className="text-sm font-bold">1. Produit physique (Jumia)</p>
-                <p className="text-[11px] opacity-75">Livraison, stock, variantes, poids & dimensions</p>
+                <p className="text-[11px] opacity-75">Livraison, stock, variantes, poids &amp; dimensions</p>
               </div>
             </button>
 
             <button
               type="button"
-              onClick={() => setForm(prev => ({ ...prev, productType: 'DIGITAL' }))}
+              onClick={() => handleProductTypeChange('DIGITAL')}
               className={`p-4 rounded-2xl border-2 flex items-center gap-3 text-left transition-all ${
                 isDigital
                   ? 'border-purple-500 bg-purple-50/60 text-purple-950 font-bold shadow-sm'
@@ -313,27 +340,38 @@ const VendorProductForm = () => {
                 <Zap size={22} />
               </div>
               <div>
-                <p className="text-sm font-bold">2. Produit digital (Chariow)</p>
-                <p className="text-[11px] opacity-75">Téléchargement instantané, formation, coaching</p>
+                <p className="text-sm font-bold">2. Produit digital (Illimité)</p>
+                <p className="text-[11px] opacity-75">Ebooks, cours, logiciels, templates, audio, coaching...</p>
               </div>
             </button>
           </div>
         </div>
 
-        {/* SI DIGITAL : TYPE SPÉCIFIQUE (Ebook, Formation, Coaching, Externe) */}
+        {/* SI DIGITAL : TYPE SPÉCIFIQUE (Toutes catégories digitales sans limite) */}
         {isDigital && (
           <div className="p-4 rounded-2xl bg-purple-50/60 border border-purple-200 space-y-3">
-            <label className="block text-xs font-bold text-purple-900 uppercase tracking-wider">
-              Catégorie de produit digital (Modèle Chariow)
-            </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-bold text-purple-900 uppercase tracking-wider">
+                Type de produit digital (Publication illimitée)
+              </label>
+              <span className="text-[10px] font-bold bg-purple-600 text-white px-2.5 py-0.5 rounded-full">
+                Paiement Mobile Money obligatoire
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
               {[
-                { id: 'EBOOK', label: 'Ebook & Guide PDF', icon: FileText },
-                { id: 'COURSE', label: 'Formation en ligne', icon: Video },
-                { id: 'COACHING', label: 'Coaching / Consultation', icon: Calendar },
-                { id: 'EXTERNAL', label: 'Produit Externe / Licence', icon: Key },
+                { id: 'EBOOK', label: 'Ebooks & PDF', icon: FileText },
+                { id: 'COURSE', label: 'Formations & Cours', icon: Video },
                 { id: 'TEMPLATE', label: 'Templates & Maquettes', icon: Zap },
-                { id: 'SOFTWARE', label: 'Logiciel & Scripts', icon: Download }
+                { id: 'SOFTWARE', label: 'Logiciels & Apps', icon: Download },
+                { id: 'SCRIPT', label: 'Scripts & Code', icon: Code },
+                { id: 'COACHING', label: 'Coaching & Consult.', icon: Calendar },
+                { id: 'AUDIO', label: 'Audio & Podcasts', icon: Music },
+                { id: 'DESIGN', label: 'Design & Graphisme', icon: Palette },
+                { id: 'PHOTO', label: 'Photos & Vidéos Stock', icon: Image },
+                { id: 'DOCUMENT', label: 'Documents & Modèles', icon: FileText },
+                { id: 'SUBSCRIPTION', label: 'Accès / Membre', icon: Award },
+                { id: 'EXTERNAL', label: 'Externe / Licence', icon: Key }
               ].map(t => {
                 const Icon = t.icon;
                 const isSelected = form.digitalType === t.id;
@@ -373,27 +411,71 @@ const VendorProductForm = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">Catégorie *</label>
+              <label className="block text-xs font-bold text-gray-700 mb-1">
+                Catégorie {isDigital ? 'Digitale' : 'Physique'} *
+              </label>
               <select
                 value={form.categoryId}
-                onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
+                onChange={(e) => {
+                  const nextCatId = e.target.value;
+                  const nextCat = categories.find(c => (c._id || c.id) === nextCatId);
+                  setForm(prev => ({
+                    ...prev,
+                    categoryId: nextCatId,
+                    subcategory: nextCat?.subcategories?.[0] || ''
+                  }));
+                }}
                 className="w-full text-xs px-3.5 py-2.5 border rounded-xl bg-white focus:ring-2 focus:ring-orange-500"
                 required
               >
-                <option value="">Sélectionner une catégorie</option>
-                {categories.map(c => <option key={c._id || c.id} value={c._id || c.id}>{c.name}</option>)}
+                <option value="">
+                  Sélectionner une catégorie {isDigital ? 'digitale' : 'physique'}
+                </option>
+                {effectiveCategories.map(c => (
+                  <option key={c._id || c.id} value={c._id || c.id}>{c.name}</option>
+                ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">Sous-catégorie (optionnel)</label>
-              <input
-                type="text"
-                value={form.subcategory}
-                onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
-                placeholder="Ex: Informatique, Ebooks Business..."
-                className="w-full text-xs px-3.5 py-2.5 border rounded-xl focus:ring-2 focus:ring-orange-500"
-              />
+              <label className="block text-xs font-bold text-gray-700 mb-1">
+                Sous-catégorie {isDigital ? 'Digitale' : 'Physique'}
+              </label>
+              {availableSubcategories.length > 0 ? (
+                <div className="space-y-2">
+                  <select
+                    value={availableSubcategories.includes(form.subcategory) ? form.subcategory : '__CUSTOM__'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setForm(prev => ({ ...prev, subcategory: val === '__CUSTOM__' ? '' : val }));
+                    }}
+                    className="w-full text-xs px-3.5 py-2.5 border rounded-xl bg-white focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="">Choisir une sous-catégorie...</option>
+                    {availableSubcategories.map((sub) => (
+                      <option key={sub} value={sub}>{sub}</option>
+                    ))}
+                    <option value="__CUSTOM__">Autre sous-catégorie (personnalisée)...</option>
+                  </select>
+                  {!availableSubcategories.includes(form.subcategory) && (
+                    <input
+                      type="text"
+                      value={form.subcategory}
+                      onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
+                      placeholder={isDigital ? 'Ex: Ebook Finance, Pack Notion...' : 'Ex: Chargeur rapide, T-shirt...'}
+                      className="w-full text-xs px-3.5 py-2 border rounded-xl focus:ring-2 focus:ring-orange-500"
+                    />
+                  )}
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  value={form.subcategory}
+                  onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
+                  placeholder={isDigital ? 'Ex: Ebooks, Formations, Templates...' : 'Ex: Smartphones, Chaussures...'}
+                  className="w-full text-xs px-3.5 py-2.5 border rounded-xl focus:ring-2 focus:ring-orange-500"
+                />
+              )}
             </div>
           </div>
 

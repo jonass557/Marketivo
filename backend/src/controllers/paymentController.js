@@ -7,6 +7,7 @@ const Withdrawal = require('../models/Withdrawal');
 const PlanPayment = require('../models/PlanPayment');
 const { createNotification } = require('./notificationController');
 const { creditOrderWallets } = require('../services/walletService');
+const resolveActiveVendor = require('../utils/resolveActiveVendor');
 const axios = require('axios');
 
 // ============================================
@@ -63,8 +64,8 @@ const confirmStripePayment = asyncHandler(async (req, res) => {
       paymentId: paymentIntentId
     }, { new: true });
 
-    if (updatedOrder && updatedOrder.hasDigitalItems) {
-      await creditOrderWallets(updatedOrder, { digitalOnly: true });
+    if (updatedOrder) {
+      await creditOrderWallets(updatedOrder, { digitalOnly: false });
     }
 
     res.json({ success: true, message: 'Paiement confirmé' });
@@ -101,8 +102,8 @@ const stripeWebhook = asyncHandler(async (req, res) => {
       paymentId: paymentIntent.id
     }, { new: true });
 
-    if (updatedOrder && updatedOrder.hasDigitalItems) {
-      await creditOrderWallets(updatedOrder, { digitalOnly: true });
+    if (updatedOrder) {
+      await creditOrderWallets(updatedOrder, { digitalOnly: false });
     }
   }
 
@@ -222,8 +223,8 @@ const capturePayPalPayment = asyncHandler(async (req, res) => {
       paymentId: paypalOrderId
     }, { new: true });
 
-    if (updatedOrder && updatedOrder.hasDigitalItems) {
-      await creditOrderWallets(updatedOrder, { digitalOnly: true });
+    if (updatedOrder) {
+      await creditOrderWallets(updatedOrder, { digitalOnly: false });
     }
 
     res.json({ success: true, message: 'Paiement PayPal confirmé' });
@@ -327,8 +328,8 @@ const cinetPayNotify = asyncHandler(async (req, res) => {
       paymentMethod: 'CINETPAY'
     }, { new: true });
 
-    if (updatedOrder && updatedOrder.hasDigitalItems) {
-      await creditOrderWallets(updatedOrder, { digitalOnly: true });
+    if (updatedOrder) {
+      await creditOrderWallets(updatedOrder, { digitalOnly: false });
     }
   }
 
@@ -402,13 +403,11 @@ const applyIkeepayOrderStatus = async (order, txStatus, providerReference, io) =
     }
     await order.save();
 
-    // Créditer immédiatement le portefeuille vendeur pour les ventes digitales payées
-    if (order.hasDigitalItems) {
-      try {
-        await creditOrderWallets(order, { digitalOnly: true });
-      } catch (wErr) {
-        console.error('Erreur crédit digital iKeepay:', wErr);
-      }
+    // Créditer immédiatement le portefeuille du ou des vendeurs (produits physiques et digitaux) et les commissions admin
+    try {
+      await creditOrderWallets(order, { digitalOnly: false });
+    } catch (wErr) {
+      console.error('Erreur crédit portefeuille iKeepay:', wErr);
     }
 
     if (io) {
@@ -749,8 +748,9 @@ const initiateIkeepayPayout = asyncHandler(async (req, res) => {
 
   // Si c'est un vendeur qui demande un retrait, vérification KYC obligatoire
   if (role === 'VENDOR') {
-    vendorDoc = await Vendor.findOne({ user: req.user._id });
-    if (!vendorDoc || vendorDoc.kycStatus !== 'VERIFIED' || vendorDoc.payoutsBlocked) {
+    vendorDoc = await resolveActiveVendor(req.user);
+    const hasDocs = Boolean(vendorDoc && (vendorDoc.kycIdDocument || vendorDoc.idDocument) && vendorDoc.kycSelfie);
+    if (!vendorDoc || !hasDocs || vendorDoc.kycStatus !== 'VERIFIED' || vendorDoc.payoutsBlocked) {
       res.status(403);
       throw new Error('Retraits bloqués : Votre identité (KYC) doit être vérifiée et approuvée par l\'administrateur avant de pouvoir retirer des fonds.');
     }

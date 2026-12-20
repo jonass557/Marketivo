@@ -87,6 +87,16 @@ const settingsSchema = new mongoose.Schema({
   cinetpaySecretKey: String,
   cinetpayMode: { type: String, default: 'test' },
 
+  // Multi-boutiques & Commissions sur les retraits vendeurs
+  maxShopsPerVendor: { type: Number, default: 3, min: 1 },
+  vendorWithdrawalFeePercentage: { type: Number, default: 2.5, min: 0, max: 100 },
+  vendorWithdrawalFixedFee: { type: Number, default: 0, min: 0 },
+
+  // Commissions globales sur les produits (Physiques & Digitaux)
+  physicalCommissionPercentage: { type: Number, default: 10, min: 0, max: 100 },
+  digitalCommissionPercentage: { type: Number, default: 10, min: 0, max: 100 },
+  applySettingsCommission: { type: Boolean, default: true },
+
   // iKeepay Mobile Money (H2H - Live)
   enableIkeepay: { type: Boolean, default: true },
   ikeepayPublicKey: String,

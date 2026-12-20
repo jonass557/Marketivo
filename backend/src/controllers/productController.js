@@ -5,6 +5,7 @@ const Review = require('../models/Review');
 const Vendor = require('../models/Vendor');
 const Settings = require('../models/Settings');
 const UserSubscription = require('../models/UserSubscription');
+const resolveActiveVendor = require('../utils/resolveActiveVendor');
 
 // Fonction pour générer un slug
 const generateSlug = (name) => {
@@ -70,6 +71,7 @@ const getSearchSuggestions = asyncHandler(async (req, res) => {
 const getProducts = asyncHandler(async (req, res) => {
   const {
     category,
+    subcategory,
     search,
     minPrice,
     maxPrice,
@@ -103,6 +105,11 @@ const getProducts = asyncHandler(async (req, res) => {
     if (cat) {
       query.category = cat._id;
     }
+  }
+
+  // Filtre par sous-catégorie
+  if (subcategory) {
+    query.subcategory = { $regex: `^${subcategory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' };
   }
 
   // Filtre par recherche
@@ -296,7 +303,7 @@ const createProduct = asyncHandler(async (req, res) => {
   let visibilityScore = 0;
 
   if (req.user.role === 'VENDOR') {
-    const vendor = await Vendor.findOne({ user: req.user._id });
+    const vendor = await resolveActiveVendor(req.user);
     if (!vendor) {
       res.status(400);
       throw new Error('Profil vendeur non trouvé');
@@ -308,13 +315,18 @@ const createProduct = asyncHandler(async (req, res) => {
     vendorId = vendor._id;
     visibilityScore = vendor.visibilityScore || 0;
 
-    // Vérifier la limite de produits de l'abonnement
-    const subscription = await UserSubscription.findOne({ vendor: vendor._id, status: 'ACTIVE' });
-    if (subscription && subscription.planSnapshot.maxProducts > 0) {
-      const currentCount = await Product.countDocuments({ vendor: vendor._id });
-      if (currentCount >= subscription.planSnapshot.maxProducts) {
-        res.status(400);
-        throw new Error(`Limite de ${subscription.planSnapshot.maxProducts} produits atteinte. Veuillez mettre à niveau votre plan.`);
+    // Vérifier la limite de produits de l'abonnement (les produits digitaux sont publiables sans limite)
+    if (productType !== 'DIGITAL') {
+      const subscription = await UserSubscription.findOne({ vendor: vendor._id, status: 'ACTIVE' });
+      if (subscription && subscription.planSnapshot.maxProducts > 0) {
+        const currentCount = await Product.countDocuments({
+          vendor: vendor._id,
+          productType: { $ne: 'DIGITAL' }
+        });
+        if (currentCount >= subscription.planSnapshot.maxProducts) {
+          res.status(400);
+          throw new Error(`Limite de ${subscription.planSnapshot.maxProducts} produits physiques atteinte. Veuillez mettre à niveau votre plan.`);
+        }
       }
     }
   }
@@ -389,7 +401,7 @@ const updateProduct = asyncHandler(async (req, res) => {
   }
 
   if (req.user.role === 'VENDOR') {
-    const vendor = await Vendor.findOne({ user: req.user._id });
+    const vendor = await resolveActiveVendor(req.user);
     if (!vendor || !existingProduct.vendor || existingProduct.vendor.toString() !== vendor._id.toString()) {
       res.status(403);
       throw new Error('Vous ne pouvez modifier que vos propres produits');
@@ -460,7 +472,7 @@ const deleteProduct = asyncHandler(async (req, res) => {
   }
 
   if (req.user.role === 'VENDOR') {
-    const vendor = await Vendor.findOne({ user: req.user._id });
+    const vendor = await resolveActiveVendor(req.user);
     if (!vendor || !product.vendor || product.vendor.toString() !== vendor._id.toString()) {
       res.status(403);
       throw new Error('Vous ne pouvez supprimer que vos propres produits');

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Truck, Shield, Headphones, CreditCard, Zap, ChevronDown, Calendar, User, ArrowRight, Store, TrendingUp, Users, Package, Star, CheckCircle, Sparkles, Award, MapPin } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Truck, Shield, Headphones, CreditCard, Zap, ChevronDown, Calendar, User, ArrowRight, Store, TrendingUp, Users, Package, Star, CheckCircle, Sparkles, Award, MapPin, Box } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ProductCard from '../components/ProductCard';
 import { useSettings } from '../context/SettingsContext';
@@ -89,6 +89,8 @@ const Home = () => {
     }
   ]);
   const [productTypeTab, setProductTypeTab] = useState('ALL'); // ALL | DIGITAL | PHYSICAL
+  const [digitalSubFilter, setDigitalSubFilter] = useState('ALL');
+  const [physicalSubFilter, setPhysicalSubFilter] = useState('ALL');
   const [currentPage, setCurrentPage] = useState(1);
   const [heroVisible, setHeroVisible] = useState(false);
   const productsPerPage = 12;
@@ -165,11 +167,43 @@ const Home = () => {
     return () => { isMounted = false; };
   }, [location.key]);
 
-  // Séparer les produits digitaux, populaires et en promotion
+  // Catégories séparées Physiques vs Digitales (avec sous-catégories)
+  const digitalCategories = categories.filter(cat =>
+    cat.type === 'DIGITAL' || (cat.slug || '').toLowerCase().includes('digital')
+  );
+  const physicalCategories = categories.filter(cat =>
+    cat.type !== 'DIGITAL' && !(cat.slug || '').toLowerCase().includes('digital')
+  );
+
+  // Séparer les produits digitaux, physiques, populaires et en promotion
   const realDigitalProducts = products.filter(p => p.productType === 'DIGITAL');
-  const digitalProducts = (realDigitalProducts.length > 0
+  const allDigitalSource = realDigitalProducts.length > 0
     ? realDigitalProducts
-    : DEFAULT_PRODUCTS.filter(p => p.productType === 'DIGITAL')).slice(0, 6);
+    : DEFAULT_PRODUCTS.filter(p => p.productType === 'DIGITAL');
+
+  const digitalSubcategoriesList = Array.from(new Set([
+    ...digitalCategories.flatMap(c => Array.isArray(c.subcategories) ? c.subcategories : []),
+    ...allDigitalSource.map(p => p.subcategory).filter(Boolean)
+  ]));
+
+  const digitalProducts = allDigitalSource
+    .filter(p => digitalSubFilter === 'ALL' || (p.subcategory || '').toLowerCase() === digitalSubFilter.toLowerCase())
+    .slice(0, 12);
+
+  const realPhysicalProducts = products.filter(p => p.productType !== 'DIGITAL');
+  const allPhysicalSource = realPhysicalProducts.length > 0
+    ? realPhysicalProducts
+    : DEFAULT_PRODUCTS.filter(p => p.productType !== 'DIGITAL');
+
+  const physicalSubcategoriesList = Array.from(new Set([
+    ...physicalCategories.flatMap(c => Array.isArray(c.subcategories) ? c.subcategories : []),
+    ...allPhysicalSource.map(p => p.subcategory).filter(Boolean)
+  ]));
+
+  const physicalProducts = allPhysicalSource
+    .filter(p => physicalSubFilter === 'ALL' || (p.subcategory || '').toLowerCase() === physicalSubFilter.toLowerCase())
+    .slice(0, 12);
+
   const flashProducts = products.filter(p => p.isPopular).slice(0, 6);
   const popularProducts = products.slice(0, 6);
 
@@ -314,43 +348,103 @@ const Home = () => {
         </div>
       </section>
 
-      {/* ========== CATÉGORIES ========== */}
+      {/* ========== CATÉGORIES PHYSIQUES & DIGITALES ========== */}
       {categories.length > 0 && (
-        <section className="container mx-auto px-4 py-4">
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-                <span className="w-1 h-5 bg-orange-500 rounded-full inline-block" />
-                Catégories populaires
-              </h2>
-              <Link to="/shop" className="text-orange-500 hover:underline text-sm font-medium">Voir tout →</Link>
+        <section className="container mx-auto px-4 py-4 space-y-4">
+          {/* 1. Catégorie Produits Physiques + Sous-catégories */}
+          <div className="bg-white rounded-xl shadow-sm border border-blue-100 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="flex items-center gap-2">
+                <span className="w-1 h-5 bg-blue-600 rounded-full inline-block" />
+                <Box className="text-blue-600 w-5 h-5" />
+                <h2 className="text-base sm:text-lg font-bold text-gray-800">Produits Physiques — Catégories &amp; Sous-catégories</h2>
+              </div>
+              <Link to="/shop?type=PHYSICAL" className="text-blue-600 hover:underline text-xs sm:text-sm font-semibold">Tout le physique →</Link>
             </div>
-            <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 gap-3">
-              {categories.slice(0, 8).map((cat) => (
-                <Link key={cat.id || cat._id} to={`/shop?category=${cat.slug}`}
-                  className="flex flex-col items-center gap-1.5 group">
-                  <div className="w-14 h-14 bg-orange-50 rounded-2xl overflow-hidden flex items-center justify-center group-hover:bg-orange-100 transition-colors border border-orange-100">
-                    {cat.image
-                      ? <img src={cat.image} alt={cat.name} loading="lazy" onError={(e) => { e.target.onerror = null; e.target.src = FALLBACK_IMAGE_SVG; }} className="w-full h-full object-cover" />
-                      : <span className="text-2xl">🛍️</span>}
-                  </div>
-                  <span className="text-[11px] text-center text-gray-600 group-hover:text-orange-500 transition-colors font-medium leading-tight">{cat.name}</span>
-                </Link>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+              {physicalCategories.map((cat) => (
+                <div key={cat.id || cat._id} className="rounded-xl border border-gray-100 p-2.5 hover:border-blue-300 hover:shadow-sm transition-all bg-blue-50/20">
+                  <Link to={`/shop?type=PHYSICAL&category=${cat.slug}`} className="flex items-center gap-2.5 group mb-2">
+                    <div className="w-10 h-10 bg-blue-50 rounded-xl overflow-hidden flex items-center justify-center flex-shrink-0 border border-blue-100">
+                      {cat.image
+                        ? <img src={cat.image} alt={cat.name} loading="lazy" onError={(e) => { e.target.onerror = null; e.target.src = FALLBACK_IMAGE_SVG; }} className="w-full h-full object-cover" />
+                        : <span className="text-lg">📦</span>}
+                    </div>
+                    <span className="text-xs font-bold text-gray-800 group-hover:text-blue-600 transition-colors leading-tight">{cat.name}</span>
+                  </Link>
+                  {Array.isArray(cat.subcategories) && cat.subcategories.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {cat.subcategories.slice(0, 3).map((sub) => (
+                        <Link
+                          key={sub}
+                          to={`/shop?type=PHYSICAL&category=${cat.slug}&subcategory=${encodeURIComponent(sub)}`}
+                          className="text-[10px] bg-white border border-gray-200 text-gray-600 hover:border-blue-400 hover:text-blue-700 px-1.5 py-0.5 rounded truncate max-w-full"
+                        >
+                          {sub}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           </div>
+
+          {/* 2. Catégorie Produits Digitaux + Sous-catégories */}
+          {digitalCategories.length > 0 && (
+            <div className="bg-gradient-to-r from-purple-50/70 via-white to-indigo-50/70 rounded-xl shadow-sm border border-purple-200 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <span className="w-1 h-5 bg-purple-600 rounded-full inline-block" />
+                  <Zap className="text-purple-600 w-5 h-5" />
+                  <h2 className="text-base sm:text-lg font-bold text-gray-800">Produits Digitaux — Catégories &amp; Sous-catégories</h2>
+                </div>
+                <Link to="/shop?type=DIGITAL" className="text-purple-600 hover:underline text-xs sm:text-sm font-semibold">Tout le digital →</Link>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {digitalCategories.map((cat) => (
+                  <div key={cat.id || cat._id} className="rounded-xl border border-purple-100 p-3 bg-white shadow-sm">
+                    <Link to={`/shop?type=DIGITAL&category=${cat.slug}`} className="flex items-center gap-3 group mb-2.5">
+                      <div className="w-11 h-11 bg-purple-50 rounded-xl overflow-hidden flex items-center justify-center flex-shrink-0 border border-purple-100">
+                        {cat.image
+                          ? <img src={cat.image} alt={cat.name} loading="lazy" onError={(e) => { e.target.onerror = null; e.target.src = FALLBACK_IMAGE_SVG; }} className="w-full h-full object-cover" />
+                          : <span className="text-xl">⚡</span>}
+                      </div>
+                      <div>
+                        <span className="text-sm font-bold text-gray-900 group-hover:text-purple-600 transition-colors block">{cat.name}</span>
+                        <span className="text-[11px] text-purple-600 font-medium">Paiement Mobile Money • Accès instantané</span>
+                      </div>
+                    </Link>
+                    {Array.isArray(cat.subcategories) && cat.subcategories.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {cat.subcategories.map((sub) => (
+                          <Link
+                            key={sub}
+                            to={`/shop?type=DIGITAL&category=${cat.slug}&subcategory=${encodeURIComponent(sub)}`}
+                            className="text-[11px] bg-purple-50 text-purple-800 hover:bg-purple-600 hover:text-white px-2 py-0.5 rounded-full font-medium transition-colors"
+                          >
+                            {sub}
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
       {/* ========== PRODUITS DIGITAUX (LIVRAISON INSTANTANÉE) ========== */}
-      {digitalProducts.length > 0 && (
+      {allDigitalSource.length > 0 && (
         <section className="container mx-auto px-4 py-4">
           <div className="bg-gradient-to-br from-purple-50 via-white to-indigo-50 rounded-xl shadow-sm border border-purple-200">
             <div className="flex flex-wrap items-center justify-between gap-2 p-4 border-b border-purple-100">
               <div className="flex items-center gap-2">
                 <div className="w-1 h-5 bg-purple-600 rounded-full" />
                 <Sparkles className="text-purple-600 w-5 h-5" />
-                <h2 className="text-base sm:text-lg font-bold text-gray-900">Produits Digitaux & Formations</h2>
+                <h2 className="text-base sm:text-lg font-bold text-gray-900">Produits Digitaux &amp; Formations</h2>
                 <span className="bg-purple-600 text-white text-[10px] px-2.5 py-0.5 rounded-full font-bold">
                   Livraison Instantanée
                 </span>
@@ -359,10 +453,90 @@ const Home = () => {
                 Tout le catalogue digital →
               </Link>
             </div>
-            <div className="p-3 sm:p-4">
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-4">
-                {digitalProducts.map((p) => <ProductCard key={p.id || p._id} product={p} />)}
+            {digitalSubcategoriesList.length > 0 && (
+              <div className="px-4 pt-3 flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
+                <button
+                  onClick={() => setDigitalSubFilter('ALL')}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                    digitalSubFilter === 'ALL' ? 'bg-purple-600 text-white' : 'bg-white text-purple-800 border border-purple-200 hover:bg-purple-50'
+                  }`}
+                >
+                  Tous ({allDigitalSource.length})
+                </button>
+                {digitalSubcategoriesList.map((sub) => (
+                  <button
+                    key={sub}
+                    onClick={() => setDigitalSubFilter(sub)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                      digitalSubFilter === sub ? 'bg-purple-600 text-white' : 'bg-white text-gray-700 border border-gray-200 hover:bg-purple-50'
+                    }`}
+                  >
+                    {sub}
+                  </button>
+                ))}
               </div>
+            )}
+            <div className="p-3 sm:p-4">
+              {digitalProducts.length === 0 ? (
+                <p className="text-center text-xs text-gray-500 py-6">Aucun produit digital dans cette sous-catégorie pour le moment.</p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-4">
+                  {digitalProducts.map((p) => <ProductCard key={p.id || p._id} product={p} />)}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ========== PRODUITS PHYSIQUES ========== */}
+      {allPhysicalSource.length > 0 && (
+        <section className="container mx-auto px-4 py-4">
+          <div className="bg-white rounded-xl shadow-sm border border-blue-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-4 border-b border-blue-100">
+              <div className="flex items-center gap-2">
+                <div className="w-1 h-5 bg-blue-600 rounded-full" />
+                <Box className="text-blue-600 w-5 h-5" />
+                <h2 className="text-base sm:text-lg font-bold text-gray-900">Produits Physiques</h2>
+                <span className="bg-blue-600 text-white text-[10px] px-2.5 py-0.5 rounded-full font-bold">
+                  Mobile Money &amp; Livraison
+                </span>
+              </div>
+              <Link to="/shop?type=PHYSICAL" className="text-blue-600 hover:underline text-xs sm:text-sm font-semibold">
+                Tout le catalogue physique →
+              </Link>
+            </div>
+            {physicalSubcategoriesList.length > 0 && (
+              <div className="px-4 pt-3 flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
+                <button
+                  onClick={() => setPhysicalSubFilter('ALL')}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                    physicalSubFilter === 'ALL' ? 'bg-blue-600 text-white' : 'bg-white text-blue-800 border border-blue-200 hover:bg-blue-50'
+                  }`}
+                >
+                  Tous ({allPhysicalSource.length})
+                </button>
+                {physicalSubcategoriesList.slice(0, 12).map((sub) => (
+                  <button
+                    key={sub}
+                    onClick={() => setPhysicalSubFilter(sub)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${
+                      physicalSubFilter === sub ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 border border-gray-200 hover:bg-blue-50'
+                    }`}
+                  >
+                    {sub}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="p-3 sm:p-4">
+              {physicalProducts.length === 0 ? (
+                <p className="text-center text-xs text-gray-500 py-6">Aucun produit physique dans cette sous-catégorie pour le moment.</p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-4">
+                  {physicalProducts.map((p) => <ProductCard key={p.id || p._id} product={p} />)}
+                </div>
+              )}
             </div>
           </div>
         </section>

@@ -18,7 +18,13 @@ const Categories = () => {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
 
-  const [formData, setFormData] = useState({ name: '', description: '', image: '' });
+  const [formData, setFormData] = useState({
+    name: '',
+    description: '',
+    image: '',
+    type: 'PHYSICAL',
+    subcategories: ''
+  });
 
   // Fetch categories from API
   const fetchCategories = async () => {
@@ -46,14 +52,16 @@ const Categories = () => {
     setError('');
     if (category) {
       setEditingCategory(category);
-      setFormData({ 
-        name: category.name, 
-        description: category.description || '', 
-        image: category.image || '' 
+      setFormData({
+        name: category.name,
+        description: category.description || '',
+        image: category.image || '',
+        type: category.type || 'ALL',
+        subcategories: Array.isArray(category.subcategories) ? category.subcategories.join(', ') : ''
       });
     } else {
       setEditingCategory(null);
-      setFormData({ name: '', description: '', image: '' });
+      setFormData({ name: '', description: '', image: '', type: 'PHYSICAL', subcategories: '' });
     }
     setShowModal(true);
   };
@@ -61,7 +69,7 @@ const Categories = () => {
   const closeModal = () => {
     setShowModal(false);
     setEditingCategory(null);
-    setFormData({ name: '', description: '', image: '' });
+    setFormData({ name: '', description: '', image: '', type: 'PHYSICAL', subcategories: '' });
     setError('');
   };
 
@@ -211,8 +219,31 @@ const Categories = () => {
                 </div>
               </div>
               
-              <h3 className="font-bold text-gray-800 mb-1">{category.name}</h3>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <h3 className="font-bold text-gray-800">{category.name}</h3>
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  category.type === 'DIGITAL'
+                    ? 'bg-purple-100 text-purple-700'
+                    : category.type === 'PHYSICAL'
+                    ? 'bg-orange-100 text-orange-700'
+                    : 'bg-gray-100 text-gray-700'
+                }`}>
+                  {category.type === 'DIGITAL' ? 'Digital' : category.type === 'PHYSICAL' ? 'Physique' : 'Mixte'}
+                </span>
+              </div>
               <p className="text-sm text-gray-500 mb-2">/{category.slug}</p>
+              {Array.isArray(category.subcategories) && category.subcategories.length > 0 && (
+                <div className="flex flex-wrap gap-1 mb-2">
+                  {category.subcategories.slice(0, 4).map((sub, idx) => (
+                    <span key={idx} className="text-[10px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded">
+                      {sub}
+                    </span>
+                  ))}
+                  {category.subcategories.length > 4 && (
+                    <span className="text-[10px] text-gray-400">+{category.subcategories.length - 4}</span>
+                  )}
+                </div>
+              )}
               <p className="text-sm text-gray-600">
                 <span className="font-medium text-orange-500">{category.productCount || 0}</span> produits
               </p>
@@ -311,6 +342,34 @@ const Categories = () => {
                   className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
                   placeholder="Ex: Téléphones & Tablettes"
                   required
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Type de catalogue *
+                </label>
+                <select
+                  value={formData.type}
+                  onChange={(e) => setFormData({ ...formData, type: e.target.value })}
+                  className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                >
+                  <option value="PHYSICAL">📦 Produits Physiques</option>
+                  <option value="DIGITAL">⚡ Produits Digitaux</option>
+                  <option value="ALL">🌐 Mixte (Physique &amp; Digital)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Sous-catégories (séparées par des virgules)
+                </label>
+                <input
+                  type="text"
+                  value={formData.subcategories}
+                  onChange={(e) => setFormData({ ...formData, subcategories: e.target.value })}
+                  className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                  placeholder="Ex: Smartphones, Accessoires, Chargeurs..."
                 />
               </div>
 

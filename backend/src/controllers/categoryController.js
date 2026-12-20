@@ -51,11 +51,21 @@ const getCategoryBySlug = asyncHandler(async (req, res) => {
   res.json({ ...category, id: category._id, products });
 });
 
+const parseSubcategories = (raw) => {
+  if (Array.isArray(raw)) {
+    return raw.map(s => String(s).trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string') {
+    return raw.split(',').map(s => s.trim()).filter(Boolean);
+  }
+  return undefined;
+};
+
 // @desc    Create a category
 // @route   POST /api/categories
 // @access  Private/Admin
 const createCategory = asyncHandler(async (req, res) => {
-  const { name, description, image } = req.body;
+  const { name, description, image, type, subcategories } = req.body;
 
   if (!name) {
     res.status(400);
@@ -80,11 +90,16 @@ const createCategory = asyncHandler(async (req, res) => {
     throw new Error('Une catégorie avec ce nom existe déjà');
   }
 
+  const parsedSubcategories = parseSubcategories(subcategories) || [];
+  const validType = ['ALL', 'PHYSICAL', 'DIGITAL'].includes(type) ? type : 'ALL';
+
   const category = await Category.create({
     name,
     slug,
     description: description || null,
-    image: image || null
+    image: image || null,
+    type: validType,
+    subcategories: parsedSubcategories
   });
 
   res.status(201).json({ ...category.toObject(), id: category._id });
@@ -94,7 +109,7 @@ const createCategory = asyncHandler(async (req, res) => {
 // @route   PUT /api/categories/:id
 // @access  Private/Admin
 const updateCategory = asyncHandler(async (req, res) => {
-  const { name, description, image } = req.body;
+  const { name, description, image, type, subcategories } = req.body;
 
   const category = await Category.findById(req.params.id);
 
@@ -122,6 +137,14 @@ const updateCategory = asyncHandler(async (req, res) => {
     if (existingCategory) {
       slug = `${slug}-${Date.now()}`;
     }
+  }
+
+  const parsedSubcategories = parseSubcategories(subcategories);
+  if (type && ['ALL', 'PHYSICAL', 'DIGITAL'].includes(type)) {
+    category.type = type;
+  }
+  if (parsedSubcategories !== undefined) {
+    category.subcategories = parsedSubcategories;
   }
 
   category.name = name || category.name;

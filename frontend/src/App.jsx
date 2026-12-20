@@ -95,7 +95,16 @@ const PublicLayout = ({ children }) => {
   );
 };
 
+const isCustomVendorDomain = () => {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  if (!host || host === 'localhost' || host === '127.0.0.1' || host.startsWith('192.168.')) return false;
+  if (host.endsWith('.vercel.app') || host.endsWith('.onrender.com')) return false;
+  return true;
+};
+
 function App() {
+  const customDomainHost = isCustomVendorDomain() ? window.location.hostname.toLowerCase() : '';
   return (
     <ErrorBoundary>
       <SettingsProvider>
@@ -106,7 +115,7 @@ function App() {
                 <Router>
                   <Routes>
                     {/* Routes publiques */}
-                    <Route path="/" element={<PublicLayout><Home /></PublicLayout>} />
+                    <Route path="/" element={<PublicLayout>{customDomainHost ? <VendorShop customDomainHost={customDomainHost} /> : <Home />}</PublicLayout>} />
                     <Route path="/login" element={<PublicLayout><Login /></PublicLayout>} />
                     <Route path="/register" element={<PublicLayout><Register /></PublicLayout>} />
                     <Route path="/forgot-password" element={<PublicLayout><ForgotPassword /></PublicLayout>} />

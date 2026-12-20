@@ -26,6 +26,17 @@ const Shop = () => {
     return DEFAULT_PRODUCTS;
   });
 
+  const [rawCategories, setRawCategories] = useState(() => {
+    try {
+      const cached = localStorage.getItem('marketivo_categories');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+    return DEFAULT_CATEGORIES;
+  });
+
   const [categories, setCategories] = useState(() => {
     try {
       const cached = localStorage.getItem('marketivo_categories');
@@ -44,6 +55,7 @@ const Shop = () => {
   const [sortBy, setSortBy] = useState('popular');
   const [priceRange, setPriceRange] = useState([0, 2000000]);
   const [selectedCategory, setSelectedCategory] = useState(searchParams.get('category') || '');
+  const [selectedSubcategory, setSelectedSubcategory] = useState(searchParams.get('subcategory') || '');
   const [selectedType, setSelectedType] = useState((searchParams.get('type') || 'ALL').toUpperCase());
   const [selectedCity, setSelectedCity] = useState('');
   const [onlyInStock, setOnlyInStock] = useState(false);
@@ -75,6 +87,7 @@ const Shop = () => {
         }
 
         if (results[1].status === 'fulfilled' && Array.isArray(results[1].value?.data) && results[1].value.data.length > 0) {
+          setRawCategories(results[1].value.data);
           setCategories(['Tous', ...results[1].value.data.map(cat => cat.name)]);
           try { localStorage.setItem('marketivo_categories', JSON.stringify(results[1].value.data)); } catch (e) {}
         }
@@ -90,6 +103,7 @@ const Shop = () => {
   useEffect(() => {
     setSearchQuery(searchParams.get('search') || '');
     setSelectedCategory(searchParams.get('category') || '');
+    setSelectedSubcategory(searchParams.get('subcategory') || '');
     if (searchParams.get('type')) {
       setSelectedType(searchParams.get('type').toUpperCase());
     }
@@ -97,15 +111,50 @@ const Shop = () => {
 
   const cities = ['Toutes', 'Douala', 'Yaoundé', 'Bafoussam', 'Garoua', 'Maroua', 'Bamenda', 'Kribi'];
 
+  // Sous-catégories disponibles pour le filtre courant
+  const availableSubcategories = Array.from(new Set([
+    ...rawCategories
+      .filter(c => {
+        if (selectedType === 'DIGITAL' && c.type === 'PHYSICAL') return false;
+        if (selectedType === 'PHYSICAL' && c.type === 'DIGITAL') return false;
+        if (selectedCategory && selectedCategory !== 'Tous') {
+          return c.name === selectedCategory || c.slug === selectedCategory;
+        }
+        return true;
+      })
+      .flatMap(c => Array.isArray(c.subcategories) ? c.subcategories : []),
+    ...products
+      .filter(p => {
+        if (selectedType === 'DIGITAL' && p.productType !== 'DIGITAL') return false;
+        if (selectedType === 'PHYSICAL' && p.productType === 'DIGITAL') return false;
+        if (selectedCategory && selectedCategory !== 'Tous') {
+          return p.category?.name === selectedCategory || p.category?.slug === selectedCategory;
+        }
+        return true;
+      })
+      .map(p => p.subcategory)
+      .filter(Boolean)
+  ]));
+
   // Filtrer les produits côté client
   const filteredProducts = products.filter(product => {
     const productCategory = product.category?.name || '';
+    const productCategorySlug = product.category?.slug || '';
+    const productSub = (product.subcategory || '').toLowerCase();
     const productName = product.name?.toLowerCase() || '';
     const productDescription = product.description?.toLowerCase() || '';
     const query = searchQuery.toLowerCase();
 
     const matchesSearch = !searchQuery || productName.includes(query) || productDescription.includes(query);
-    const matchesCategory = !selectedCategory || selectedCategory === 'Tous' || productCategory === selectedCategory;
+    const matchesCategory =
+      !selectedCategory ||
+      selectedCategory === 'Tous' ||
+      productCategory === selectedCategory ||
+      productCategorySlug === selectedCategory;
+    const matchesSubcategory =
+      !selectedSubcategory ||
+      productSub === selectedSubcategory.toLowerCase() ||
+      (product.digitalType && product.digitalType.toLowerCase() === selectedSubcategory.toLowerCase());
     const matchesPrice = product.price >= priceRange[0] && product.price <= priceRange[1];
 
     // Filtre type de produit
@@ -130,7 +179,7 @@ const Shop = () => {
     const rating = product.rating || 0;
     const matchesRating = minRating === 0 || rating >= minRating;
 
-    return matchesSearch && matchesCategory && matchesPrice && matchesType && matchesCity && matchesStock && matchesRating;
+    return matchesSearch && matchesCategory && matchesSubcategory && matchesPrice && matchesType && matchesCity && matchesStock && matchesRating;
   });
 
   // Tri
@@ -156,6 +205,7 @@ const Shop = () => {
 
   const handleResetFilters = () => {
     setSelectedCategory('');
+    setSelectedSubcategory('');
     setSelectedType('ALL');
     setSelectedCity('');
     setOnlyInStock(false);
@@ -233,6 +283,34 @@ const Shop = () => {
             );
           })}
         </div>
+
+        {/* Sous-catégories disponibles */}
+        {availableSubcategories.length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-3 mb-4 scrollbar-hide">
+            <span className="text-[11px] font-bold text-gray-500 uppercase whitespace-nowrap">Sous-catégories :</span>
+            <button
+              onClick={() => { setSelectedSubcategory(''); setCurrentPage(1); }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                !selectedSubcategory ? 'bg-gray-900 text-white' : 'bg-white border text-gray-700 hover:bg-gray-50'
+              }`}
+            >
+              Toutes
+            </button>
+            {availableSubcategories.map(sub => (
+              <button
+                key={sub}
+                onClick={() => { setSelectedSubcategory(sub); setCurrentPage(1); }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${
+                  selectedSubcategory.toLowerCase() === sub.toLowerCase()
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'bg-white border text-gray-700 hover:bg-indigo-50'
+                }`}
+              >
+                {sub}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="flex gap-6 items-start">
           {/* SIDEBAR FILTRES (Desktop) */}

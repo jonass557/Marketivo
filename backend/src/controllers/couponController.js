@@ -1,5 +1,6 @@
 const Coupon = require('../models/Coupon');
 const Vendor = require('../models/Vendor');
+const resolveActiveVendor = require('../utils/resolveActiveVendor');
 
 // Valider un code promo (Utilisé par le client au panier / checkout)
 exports.validateCoupon = async (req, res) => {
@@ -67,7 +68,7 @@ exports.getCoupons = async (req, res) => {
   try {
     let filter = {};
     if (req.user.role === 'VENDOR') {
-      const vendor = await Vendor.findOne({ user: req.user._id });
+      const vendor = await resolveActiveVendor(req.user);
       filter = { vendor: vendor?._id };
     }
 
@@ -105,7 +106,7 @@ exports.createCoupon = async (req, res) => {
 
     let vendorId = null;
     if (req.user.role === 'VENDOR') {
-      const vendor = await Vendor.findOne({ user: req.user._id });
+      const vendor = await resolveActiveVendor(req.user);
       if (!vendor) return res.status(403).json({ message: 'Boutique vendeur non trouvée' });
       vendorId = vendor._id;
     }
@@ -140,7 +141,7 @@ exports.deleteCoupon = async (req, res) => {
 
     // Vérifier les droits
     if (req.user.role === 'VENDOR') {
-      const vendor = await Vendor.findOne({ user: req.user._id });
+      const vendor = await resolveActiveVendor(req.user);
       if (!coupon.vendor || coupon.vendor.toString() !== vendor?._id?.toString()) {
         return res.status(403).json({ message: 'Non autorisé' });
       }

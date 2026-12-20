@@ -11,12 +11,15 @@ import AuthContext from '../../context/AuthContext';
 
 const VendorSettings = () => {
   const { user } = useContext(AuthContext);
-  const { vendorData, fetchVendorProfile } = useOutletContext();
+  const { vendorData, shops = [], maxShopsPerVendor = 3, fetchVendorProfile, handleSwitchShop, openCreateShopModal } = useOutletContext();
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
   const [copiedShop, setCopiedShop] = useState(false);
   const [copiedBoutique, setCopiedBoutique] = useState(false);
+  const [customDomainInput, setCustomDomainInput] = useState('');
+  const [domainLoading, setDomainLoading] = useState(false);
+  const [domainMsg, setDomainMsg] = useState('');
 
   // KYC state
   const [kycForm, setKycForm] = useState({
@@ -72,6 +75,10 @@ const VendorSettings = () => {
         },
         acceptedPayments: vendorData.acceptedPayments?.length ? vendorData.acceptedPayments : ['cod']
       });
+
+      if (vendorData.customDomain !== undefined) {
+        setCustomDomainInput(vendorData.customDomain || '');
+      }
 
       if (vendorData.kycIdDocument || vendorData.kycSelfie || vendorData.idDocument || vendorData.kycBusinessDocument || vendorData.kycAddressProof || (vendorData.kycDocuments && vendorData.kycDocuments.length > 0)) {
         setKycForm(prev => ({
@@ -267,6 +274,138 @@ const VendorSettings = () => {
           </div>
         </div>
       )}
+
+      {/* 1B. MULTI-BOUTIQUES & NOM DE DOMAINE PERSONNALISÉ */}
+      <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+          <div>
+            <h3 className="font-bold text-gray-900 text-base flex items-center gap-2">
+              <Globe className="text-blue-600" size={18} />
+              Mes Boutiques ({shops.length || 1}/{maxShopsPerVendor}) & Domaine Personnalisé
+            </h3>
+            <p className="text-xs text-gray-500">
+              Gérez vos différentes boutiques et connectez un nom de domaine personnalisé à votre boutique active.
+            </p>
+          </div>
+          {shops.length < maxShopsPerVendor && openCreateShopModal && (
+            <button
+              type="button"
+              onClick={openCreateShopModal}
+              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold"
+            >
+              + Créer une nouvelle boutique
+            </button>
+          )}
+        </div>
+
+        {shops.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {shops.map(s => {
+              const sid = s._id || s.id;
+              const isCurrent = sid === (vendorData?._id || vendorData?.id);
+              return (
+                <button
+                  key={sid}
+                  type="button"
+                  onClick={() => handleSwitchShop && handleSwitchShop(sid)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                    isCurrent
+                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  {s.shopName} {isCurrent ? '✓ (Active)' : ''}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="bg-gray-50 rounded-xl border border-gray-200 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-bold text-gray-800">
+              Nom de domaine personnalisé pour « {vendorData?.shopName} »
+            </label>
+            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+              vendorData?.customDomainStatus === 'VERIFIED'
+                ? 'bg-emerald-100 text-emerald-700'
+                : vendorData?.customDomainStatus === 'PENDING_DNS'
+                ? 'bg-amber-100 text-amber-800'
+                : 'bg-gray-200 text-gray-600'
+            }`}>
+              {vendorData?.customDomainStatus === 'VERIFIED'
+                ? '✓ Domaine vérifié'
+                : vendorData?.customDomainStatus === 'PENDING_DNS'
+                ? '⏳ En attente DNS'
+                : 'Aucun domaine connecté'}
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={customDomainInput}
+              onChange={(e) => setCustomDomainInput(e.target.value)}
+              placeholder="Ex: boutique.mondomaine.com"
+              className="flex-1 px-3 py-2 border rounded-xl text-sm bg-white font-mono"
+            />
+            <button
+              type="button"
+              disabled={domainLoading}
+              onClick={async () => {
+                try {
+                  setDomainLoading(true); setDomainMsg('');
+                  const { data } = await axios.put(`${API_URL}/api/vendors/me/domain`, { customDomain: customDomainInput }, {
+                    headers: { Authorization: `Bearer ${user.token}` }
+                  });
+                  setDomainMsg(data.message || 'Domaine enregistré');
+                  if (fetchVendorProfile) fetchVendorProfile();
+                } catch (err) {
+                  setDomainMsg(err.response?.data?.message || 'Erreur domaine');
+                } finally {
+                  setDomainLoading(false);
+                }
+              }}
+              className="px-4 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-bold disabled:opacity-50"
+            >
+              Enregistrer domaine
+            </button>
+            {vendorData?.customDomain && (
+              <button
+                type="button"
+                disabled={domainLoading}
+                onClick={async () => {
+                  try {
+                    setDomainLoading(true); setDomainMsg('');
+                    const { data } = await axios.post(`${API_URL}/api/vendors/me/domain/verify`, {}, {
+                      headers: { Authorization: `Bearer ${user.token}` }
+                    });
+                    setDomainMsg(data.message || 'Vérification effectuée');
+                    if (fetchVendorProfile) fetchVendorProfile();
+                  } catch (err) {
+                    setDomainMsg(err.response?.data?.message || 'Erreur vérification DNS');
+                  } finally {
+                    setDomainLoading(false);
+                  }
+                }}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
+              >
+                Vérifier DNS
+              </button>
+            )}
+          </div>
+
+          <div className="text-[11px] text-gray-600 bg-white border rounded-lg p-3 space-y-1">
+            <p className="font-semibold text-gray-800">Configuration DNS requise chez votre hébergeur (Namecheap, OVH, Cloudflare...) :</p>
+            <p>• Pour un sous-domaine (<code className="bg-gray-100 px-1 rounded">boutique.mondomaine.com</code>) : créez un enregistrement <strong>CNAME</strong> pointant vers <code className="bg-gray-100 px-1 rounded font-bold">cname.vercel-dns.com</code>.</p>
+            <p>• Pour un domaine racine (<code className="bg-gray-100 px-1 rounded">mondomaine.com</code>) : créez un enregistrement <strong>A</strong> pointant vers <code className="bg-gray-100 px-1 rounded font-bold">76.76.21.21</code>.</p>
+          </div>
+
+          {domainMsg && (
+            <p className="text-xs font-semibold text-blue-700">{domainMsg}</p>
+          )}
+        </div>
+      </div>
 
       {/* 2. MODULE VÉRIFICATION D'IDENTITÉ (KYC) */}
       <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4">

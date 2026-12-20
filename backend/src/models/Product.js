@@ -78,10 +78,14 @@ const productSchema = new mongoose.Schema({
     enum: ['PHYSICAL', 'DIGITAL'],
     default: 'PHYSICAL'
   },
-  // Sous-catégorisation digitale (Chariow : Ebook, Cours, Service/Coaching, Externe, etc.)
+  // Sous-catégorisation digitale (Chariow : Ebook, Cours, Service/Coaching, Externe, Audio, Design, etc.)
   digitalType: {
     type: String,
-    enum: ['EBOOK', 'COURSE', 'TEMPLATE', 'SOFTWARE', 'COACHING', 'FILE', 'EXTERNAL', 'OTHER'],
+    enum: [
+      'EBOOK', 'COURSE', 'TEMPLATE', 'SOFTWARE', 'COACHING',
+      'AUDIO', 'VIDEO', 'DESIGN', 'PHOTO', 'SCRIPT', 'SUBSCRIPTION', 'DOCUMENT',
+      'FILE', 'EXTERNAL', 'OTHER'
+    ],
     default: 'EBOOK'
   },
 

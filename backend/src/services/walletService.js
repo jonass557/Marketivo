@@ -2,6 +2,7 @@ const AdminWallet = require('../models/AdminWallet');
 const Vendor = require('../models/Vendor');
 const WalletTransaction = require('../models/WalletTransaction');
 const WithdrawalFeeRule = require('../models/WithdrawalFeeRule');
+const Settings = require('../models/Settings');
 const Order = require('../models/Order');
 
 /**
@@ -88,8 +89,17 @@ const computeWithdrawalFee = async (amount, targetRole = 'VENDOR', method = 'ALL
     }) || rules[0];
   }
 
-  const feePercentage = matchedRule ? Number(matchedRule.percentage || 0) : 0;
-  const fixedFee = matchedRule ? Number(matchedRule.fixedFee || 0) : 0;
+  let feePercentage = matchedRule ? Number(matchedRule.percentage || 0) : 0;
+  let fixedFee = matchedRule ? Number(matchedRule.fixedFee || 0) : 0;
+
+  if (!matchedRule && (targetRole === 'VENDOR' || targetRole === 'ALL')) {
+    const settings = await Settings.findById('main').lean();
+    if (settings) {
+      feePercentage = Number(settings.vendorWithdrawalFeePercentage || 0);
+      fixedFee = Number(settings.vendorWithdrawalFixedFee || 0);
+    }
+  }
+
   const feeAmount = Math.round((numericAmount * feePercentage) / 100 + fixedFee);
   const netAmount = Math.max(0, numericAmount - feeAmount);
 

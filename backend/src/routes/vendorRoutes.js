@@ -5,6 +5,7 @@ const {
   getMyVendorProfile,
   updateVendorProfile,
   getVendorShop,
+  getVendorShopByDomain,
   getVendors,
   getTopVendors,
   getVendorStats,
@@ -14,7 +15,12 @@ const {
   updateVendorCommission,
   submitKYC,
   getKYCStatus,
-  adminUpdateKYC
+  adminUpdateKYC,
+  getMyShops,
+  createAdditionalShop,
+  switchActiveShop,
+  updateCustomDomain,
+  verifyCustomDomain
 } = require('../controllers/vendorController');
 const { protect, admin, vendor } = require('../middleware/auth');
 
@@ -23,8 +29,14 @@ router.post('/register', registerVendor);
 router.get('/', getVendors);
 router.get('/top', getTopVendors);
 router.get('/shop/:slug', getVendorShop);
+router.get('/by-domain/:domain', getVendorShopByDomain);
 
 // Routes vendeur (protégées)
+router.get('/shops', protect, vendor, getMyShops);
+router.post('/shops', protect, vendor, createAdditionalShop);
+router.put('/shops/:id/switch', protect, vendor, switchActiveShop);
+router.put('/me/domain', protect, vendor, updateCustomDomain);
+router.post('/me/domain/verify', protect, vendor, verifyCustomDomain);
 router.get('/me', protect, vendor, getMyVendorProfile);
 router.put('/me', protect, vendor, updateVendorProfile);
 router.get('/me/stats', protect, vendor, getVendorStats);

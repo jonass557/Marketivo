@@ -7,6 +7,7 @@ const Settings = require('../models/Settings');
 const Vendor = require('../models/Vendor');
 const Product = require('../models/Product');
 const { creditAdminWallet } = require('../services/walletService');
+const resolveActiveVendor = require('../utils/resolveActiveVendor');
 
 const IKEEPAY_BASE_URL = 'https://api.ikeepay.com';
 
@@ -29,7 +30,7 @@ const getActivePlans = asyncHandler(async (req, res) => {
 // @route   GET /api/subscriptions/me
 // @access  Private/Vendor
 const getMySubscription = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
     res.status(404);
     throw new Error('Profil vendeur non trouvé');
@@ -58,7 +59,7 @@ const getMySubscription = asyncHandler(async (req, res) => {
 const subscribeToPlan = asyncHandler(async (req, res) => {
   const { planId, paymentMethod, paymentReference, duration } = req.body;
 
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
     res.status(404);
     throw new Error('Profil vendeur non trouvé');

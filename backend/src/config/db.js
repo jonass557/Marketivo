@@ -9,6 +9,8 @@ const connectDB = async () => {
       family: 4 // Force IPv4
     });
     console.log(`MongoDB connecté: ${conn.connection.host}`);
+    // Supprimer l'ancien index unique user_1 sur vendors pour autoriser plusieurs boutiques par vendeur
+    mongoose.connection.collection('vendors').dropIndex('user_1').catch(() => {});
   } catch (error) {
     console.error(`Erreur MongoDB: ${error.message}`);
     console.error('URI utilisée:', process.env.MONGODB_URI?.substring(0, 30) + '...');

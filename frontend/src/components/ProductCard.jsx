@@ -1,6 +1,6 @@
 import React, { useContext, useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { Star, Heart, ShoppingCart, ExternalLink, Store, Zap, Download } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Star, Heart, ShoppingCart, ExternalLink, Store, Zap, Download, CreditCard } from 'lucide-react';
 import CartContext from '../context/CartContext';
 import { useToast } from '../context/ToastContext';
 import { useSettings } from '../context/SettingsContext';
@@ -8,6 +8,7 @@ import { FALLBACK_IMAGE_SVG, safeImage } from '../data/defaultData';
 
 const ProductCard = ({ product }) => {
   const { addToCart } = useContext(CartContext);
+  const navigate = useNavigate();
   const toast = useToast();
   const { formatPrice } = useSettings();
   const {
@@ -60,8 +61,8 @@ const ProductCard = ({ product }) => {
     window.dispatchEvent(new Event('wishlistUpdated'));
   };
 
-  // Vérifier le stock
-  const isOutOfStock = stock !== undefined && stock <= 0;
+  // Vérifier le stock (les produits digitaux sont toujours disponibles)
+  const isOutOfStock = !isDigital && stock !== undefined && stock <= 0;
   
   // Calculer la note moyenne et le nombre d'avis
   const displayRating = rating || 0;
@@ -72,8 +73,17 @@ const ProductCard = ({ product }) => {
 
   const handleAddToCart = (e) => {
     e.preventDefault();
+    e.stopPropagation();
     addToCart(product, 1);
     toast.success(`${name} ajouté au panier !`);
+  };
+
+  const handleBuyNow = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isOutOfStock) return;
+    addToCart(product, 1);
+    navigate('/checkout');
   };
 
   // Pour les produits affiliés, on redirige vers le site partenaire
@@ -223,7 +233,7 @@ const ProductCard = ({ product }) => {
           </div>
         )}
 
-        {/* Bouton Ajouter au panier ou Voir offre */}
+        {/* Boutons Ajouter au panier + Payer maintenant, ou Voir offre */}
         {isAffiliate ? (
           <div
             className="w-full mt-2 sm:mt-3 bg-blue-600 hover:bg-blue-700 text-white text-[10px] sm:text-xs font-medium py-2 sm:py-2.5 rounded flex items-center justify-center gap-1 transition-colors"
@@ -233,19 +243,36 @@ const ProductCard = ({ product }) => {
             <span className="xs:hidden">→</span>
           </div>
         ) : (
-          <button
-            onClick={handleAddToCart}
-            disabled={isOutOfStock}
-            className={`w-full mt-2 sm:mt-3 text-white text-[10px] sm:text-xs font-medium py-2 sm:py-2.5 rounded flex items-center justify-center gap-1 transition-colors active:scale-95 ${
-              isOutOfStock 
-                ? 'bg-gray-400 cursor-not-allowed' 
-                : 'bg-theme-primary bg-theme-primary-hover'
-            }`}
-          >
-            <ShoppingCart size={12} className="sm:w-[14px] sm:h-[14px]" />
-            <span className="hidden xs:inline">{isOutOfStock ? 'Indisponible' : 'Ajouter'}</span>
-            <span className="xs:hidden">{isOutOfStock ? '✗' : '+'}</span>
-          </button>
+          <div className="mt-2 sm:mt-3 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={handleAddToCart}
+              disabled={isOutOfStock}
+              title="Ajouter au panier"
+              className={`text-white text-[10px] sm:text-[11px] font-medium py-2 px-1.5 rounded flex items-center justify-center gap-1 transition-colors active:scale-95 ${
+                isOutOfStock
+                  ? 'bg-gray-400 cursor-not-allowed'
+                  : 'bg-theme-primary bg-theme-primary-hover'
+              }`}
+            >
+              <ShoppingCart size={12} className="flex-shrink-0" />
+              <span className="truncate">{isOutOfStock ? 'Épuisé' : 'Ajouter'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleBuyNow}
+              disabled={isOutOfStock}
+              title="Payer maintenant"
+              className={`text-white text-[10px] sm:text-[11px] font-bold py-2 px-1.5 rounded flex items-center justify-center gap-1 transition-colors active:scale-95 ${
+                isOutOfStock
+                  ? 'bg-gray-300 cursor-not-allowed'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              <CreditCard size={12} className="flex-shrink-0" />
+              <span className="truncate">Payer</span>
+            </button>
+          </div>
         )}
       </div>
     </CardWrapper>

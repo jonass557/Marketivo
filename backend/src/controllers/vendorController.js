@@ -1,5 +1,6 @@
 const asyncHandler = require('express-async-handler');
 const bcrypt = require('bcryptjs');
+const dns = require('dns').promises;
 const User = require('../models/User');
 const Vendor = require('../models/Vendor');
 const Product = require('../models/Product');
@@ -11,6 +12,7 @@ const Settings = require('../models/Settings');
 const axios = require('axios');
 const { creditAdminWallet } = require('../services/walletService');
 const generateToken = require('../utils/generateToken');
+const resolveActiveVendor = require('../utils/resolveActiveVendor');
 
 // Fonction pour générer un slug
 const generateSlug = (name) => {
@@ -230,7 +232,7 @@ const registerVendor = asyncHandler(async (req, res) => {
 // @route   GET /api/vendors/me
 // @access  Private/Vendor
 const getMyVendorProfile = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findOne({ user: req.user._id }).populate('user', 'fullName email');
+  const vendor = await resolveActiveVendor(req.user, { path: 'user', select: 'fullName email' });
 
   if (!vendor) {
     res.status(404);
@@ -243,14 +245,20 @@ const getMyVendorProfile = asyncHandler(async (req, res) => {
     status: 'ACTIVE'
   }).populate('plan');
 
-  // Compter les produits
-  const productCount = await Product.countDocuments({ vendor: vendor._id });
+  // Compter les produits + nombre total de boutiques du vendeur + limite admin
+  const [productCount, totalShops, settings] = await Promise.all([
+    Product.countDocuments({ vendor: vendor._id }),
+    Vendor.countDocuments({ user: req.user._id }),
+    Settings.findById('main').select('maxShopsPerVendor').lean()
+  ]);
 
   res.json({
     ...vendor.toObject(),
     id: vendor._id,
     subscription: subscription || null,
-    productCount
+    productCount,
+    totalShops,
+    maxShopsPerVendor: settings?.maxShopsPerVendor || 3
   });
 });
 
@@ -258,7 +266,7 @@ const getMyVendorProfile = asyncHandler(async (req, res) => {
 // @route   PUT /api/vendors/me
 // @access  Private/Vendor
 const updateVendorProfile = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
 
   if (!vendor) {
     res.status(404);
@@ -304,20 +312,8 @@ const updateVendorProfile = asyncHandler(async (req, res) => {
   res.json({ ...vendor.toObject(), id: vendor._id });
 });
 
-// @desc    Get public vendor shop by slug
-// @route   GET /api/vendors/shop/:slug
-// @access  Public
-const getVendorShop = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findOne({ slug: req.params.slug, status: 'APPROVED' })
-    .populate('user', 'fullName');
-
-  if (!vendor) {
-    res.status(404);
-    throw new Error('Boutique non trouvée');
-  }
-
-  // Récupérer les produits du vendeur
-  const { page = 1, limit = 20, category, sort } = req.query;
+const buildPublicShopPayload = async (vendor, reqQuery) => {
+  const { page = 1, limit = 20, category, sort } = reqQuery;
   const skip = (parseInt(page) - 1) * parseInt(limit);
 
   let query = { vendor: vendor._id, isApproved: true };
@@ -341,11 +337,15 @@ const getVendorShop = asyncHandler(async (req, res) => {
 
   const total = await Product.countDocuments(query);
 
-  res.json({
+  return {
     vendor: {
       id: vendor._id,
       shopName: vendor.shopName,
       slug: vendor.slug,
+      customDomain: vendor.customDomain || '',
+      customDomainStatus: vendor.customDomainStatus || 'NONE',
+      tagline: vendor.tagline || '',
+      accentColor: vendor.accentColor || '#f97316',
       description: vendor.description,
       logo: vendor.logo,
       banner: vendor.banner,
@@ -361,13 +361,52 @@ const getVendorShop = asyncHandler(async (req, res) => {
       whatsapp: vendor.whatsapp,
       socialLinks: vendor.socialLinks,
       acceptedPayments: vendor.acceptedPayments,
-      userId: vendor.user._id
+      userId: vendor.user?._id || vendor.user
     },
     products: products.map(p => ({ ...p, id: p._id })),
     page: parseInt(page),
     pages: Math.ceil(total / parseInt(limit)),
     total
-  });
+  };
+};
+
+// @desc    Get public vendor shop by slug
+// @route   GET /api/vendors/shop/:slug
+// @access  Public
+const getVendorShop = asyncHandler(async (req, res) => {
+  const vendor = await Vendor.findOne({ slug: req.params.slug, status: 'APPROVED' })
+    .populate('user', 'fullName');
+
+  if (!vendor) {
+    res.status(404);
+    throw new Error('Boutique non trouvée');
+  }
+
+  const payload = await buildPublicShopPayload(vendor, req.query);
+  res.json(payload);
+});
+
+// @desc    Get public vendor shop by custom domain
+// @route   GET /api/vendors/by-domain/:domain
+// @access  Public
+const getVendorShopByDomain = asyncHandler(async (req, res) => {
+  const cleanDomain = String(req.params.domain || '')
+    .toLowerCase()
+    .replace(/^www\./, '')
+    .trim();
+
+  const vendor = await Vendor.findOne({
+    customDomain: { $in: [cleanDomain, `www.${cleanDomain}`] },
+    status: 'APPROVED'
+  }).populate('user', 'fullName');
+
+  if (!vendor) {
+    res.status(404);
+    throw new Error('Aucune boutique connectée à ce domaine');
+  }
+
+  const payload = await buildPublicShopPayload(vendor, req.query);
+  res.json(payload);
 });
 
 // @desc    Get all vendors (public listing)
@@ -410,7 +449,7 @@ const getVendors = asyncHandler(async (req, res) => {
 // @route   GET /api/vendors/me/stats
 // @access  Private/Vendor
 const getVendorStats = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
     res.status(404);
     throw new Error('Profil vendeur non trouvé');
@@ -490,7 +529,7 @@ const getVendorStats = asyncHandler(async (req, res) => {
 // @route   GET /api/vendors/me/orders
 // @access  Private/Vendor
 const getVendorOrders = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
     res.status(404);
     throw new Error('Profil vendeur non trouvé');
@@ -677,7 +716,7 @@ const submitKYC = asyncHandler(async (req, res) => {
     throw new Error('Veuillez fournir la pièce d\'identité (CNI/Passeport) et le selfie');
   }
 
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
     res.status(404);
     throw new Error('Profil vendeur non trouvé');
@@ -737,7 +776,7 @@ const submitKYC = asyncHandler(async (req, res) => {
 // @route   GET /api/vendors/kyc
 // @access  Private/Vendor
 const getKYCStatus = asyncHandler(async (req, res) => {
-  const vendor = await Vendor.findOne({ user: req.user._id });
+  const vendor = await resolveActiveVendor(req.user);
   if (!vendor) {
     res.status(404);
     throw new Error('Profil vendeur non trouvé');
@@ -810,6 +849,22 @@ const adminUpdateKYC = asyncHandler(async (req, res) => {
 
   await vendor.save();
 
+  // Synchroniser le statut KYC sur toutes les boutiques appartenant au même vendeur
+  if (vendor.user) {
+    await Vendor.updateMany(
+      { user: vendor.user, _id: { $ne: vendor._id } },
+      {
+        $set: {
+          kycStatus: vendor.kycStatus,
+          isVerified: vendor.isVerified,
+          payoutsBlocked: vendor.payoutsBlocked,
+          kycVerifiedAt: vendor.kycVerifiedAt,
+          kycRejectionReason: vendor.kycRejectionReason
+        }
+      }
+    );
+  }
+
   res.json({
     success: true,
     message: targetKycStatus === 'VERIFIED' ? 'KYC validé, retraits débloqués' : 'KYC rejeté',
@@ -823,11 +878,251 @@ const adminUpdateKYC = asyncHandler(async (req, res) => {
   });
 });
 
+// ===== MULTI-BOUTIQUES & DOMAINE PERSONNALISÉ =====
+
+// @desc    Get all shops belonging to the logged-in vendor
+// @route   GET /api/vendors/shops
+// @access  Private/Vendor
+const getMyShops = asyncHandler(async (req, res) => {
+  const [shops, settings] = await Promise.all([
+    Vendor.find({ user: req.user._id }).sort({ createdAt: 1 }).lean(),
+    Settings.findById('main').select('maxShopsPerVendor').lean()
+  ]);
+
+  const activeVendor = await resolveActiveVendor(req.user);
+  const maxShops = settings?.maxShopsPerVendor || 3;
+
+  res.json({
+    shops: shops.map(s => ({ ...s, id: s._id })),
+    activeVendorId: activeVendor?._id || null,
+    maxShopsPerVendor: maxShops,
+    canCreateMore: shops.length < maxShops
+  });
+});
+
+// @desc    Create an additional shop for the logged-in vendor
+// @route   POST /api/vendors/shops
+// @access  Private/Vendor
+const createAdditionalShop = asyncHandler(async (req, res) => {
+  const { shopName, phone, whatsapp, city, country, description, tagline, accentColor } = req.body;
+
+  if (!shopName || !shopName.trim()) {
+    res.status(400);
+    throw new Error('Le nom de la boutique est requis');
+  }
+
+  const [existingCount, settings, existingVerifiedShop] = await Promise.all([
+    Vendor.countDocuments({ user: req.user._id }),
+    Settings.findById('main').select('maxShopsPerVendor').lean(),
+    Vendor.findOne({ user: req.user._id, kycStatus: 'VERIFIED' }).lean()
+  ]);
+
+  const maxShops = settings?.maxShopsPerVendor || 3;
+  if (existingCount >= maxShops) {
+    res.status(400);
+    throw new Error(`Limite atteinte : un vendeur peut créer au maximum ${maxShops} boutique(s) selon les paramètres de l'administrateur.`);
+  }
+
+  const cleanName = shopName.trim();
+  const nameTaken = await Vendor.findOne({ shopName: cleanName });
+  if (nameTaken) {
+    res.status(400);
+    throw new Error('Ce nom de boutique est déjà utilisé');
+  }
+
+  let baseSlug = generateSlug(cleanName);
+  let slug = baseSlug;
+  let counter = 1;
+  while (await Vendor.findOne({ slug })) {
+    slug = `${baseSlug}-${counter}`;
+    counter++;
+  }
+
+  const primaryShop = await Vendor.findOne({ user: req.user._id }).sort({ createdAt: 1 }).lean();
+
+  const newShop = await Vendor.create({
+    user: req.user._id,
+    shopName: cleanName,
+    slug,
+    description: description || '',
+    tagline: tagline || '',
+    accentColor: accentColor || '#f97316',
+    phone: phone || primaryShop?.phone || req.user.phone || '000000000',
+    whatsapp: whatsapp || phone || primaryShop?.whatsapp || '',
+    email: req.user.email,
+    city: city || primaryShop?.city || '',
+    country: country || primaryShop?.country || 'Cameroun',
+    businessType: primaryShop?.businessType || 'individual',
+    status: 'APPROVED',
+    // Hériter du KYC s'il a déjà été validé sur le compte vendeur
+    kycStatus: existingVerifiedShop ? 'VERIFIED' : 'NOT_SUBMITTED',
+    isVerified: Boolean(existingVerifiedShop),
+    payoutsBlocked: !existingVerifiedShop,
+    kycIdDocument: existingVerifiedShop?.kycIdDocument || '',
+    kycSelfie: existingVerifiedShop?.kycSelfie || '',
+    kycVerifiedAt: existingVerifiedShop?.kycVerifiedAt || undefined,
+    badges: existingVerifiedShop ? ['VERIFIED'] : []
+  });
+
+  // Assigner le plan gratuit par défaut sur la nouvelle boutique
+  const freePlan = await SubscriptionPlan.findOne({ isFree: true, isActive: true });
+  if (freePlan) {
+    const startDate = new Date();
+    startDate.setHours(0, 0, 0, 0);
+    const endDate = new Date(startDate);
+    endDate.setFullYear(endDate.getFullYear() + 10);
+
+    await UserSubscription.create({
+      vendor: newShop._id,
+      plan: freePlan._id,
+      planSnapshot: {
+        name: freePlan.name,
+        price: 0,
+        commission: freePlan.commission,
+        maxProducts: freePlan.maxProducts,
+        visibilityLevel: freePlan.visibilityLevel,
+        chatPriority: freePlan.chatPriority,
+        supportPremium: freePlan.supportPremium
+      },
+      status: 'ACTIVE',
+      startDate,
+      endDate,
+      paymentMethod: 'free',
+      amountPaid: 0
+    });
+  }
+
+  // Basculer sur la nouvelle boutique comme boutique active
+  await User.findByIdAndUpdate(req.user._id, { vendor: newShop._id });
+
+  res.status(201).json({
+    message: `Boutique "${newShop.shopName}" créée avec succès`,
+    shop: { ...newShop.toObject(), id: newShop._id }
+  });
+});
+
+// @desc    Switch active shop for logged-in vendor
+// @route   PUT /api/vendors/shops/:id/switch
+// @access  Private/Vendor
+const switchActiveShop = asyncHandler(async (req, res) => {
+  const shop = await Vendor.findOne({ _id: req.params.id, user: req.user._id });
+  if (!shop) {
+    res.status(404);
+    throw new Error('Boutique introuvable ou non autorisée');
+  }
+
+  await User.findByIdAndUpdate(req.user._id, { vendor: shop._id });
+
+  res.json({
+    message: `Boutique active changée vers "${shop.shopName}"`,
+    activeVendorId: shop._id,
+    shop: { ...shop.toObject(), id: shop._id }
+  });
+});
+
+// @desc    Connect or remove a custom domain for active shop
+// @route   PUT /api/vendors/me/domain
+// @access  Private/Vendor
+const updateCustomDomain = asyncHandler(async (req, res) => {
+  const vendor = await resolveActiveVendor(req.user);
+  if (!vendor) {
+    res.status(404);
+    throw new Error('Profil vendeur non trouvé');
+  }
+
+  const raw = String(req.body.customDomain || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '');
+
+  if (!raw) {
+    vendor.customDomain = '';
+    vendor.customDomainStatus = 'NONE';
+    vendor.customDomainVerifiedAt = undefined;
+    await vendor.save();
+    return res.json({
+      message: 'Nom de domaine personnalisé déconnecté',
+      customDomain: '',
+      customDomainStatus: 'NONE'
+    });
+  }
+
+  const domainRegex = /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+  if (!domainRegex.test(raw)) {
+    res.status(400);
+    throw new Error('Format de nom de domaine invalide (ex: boutique.monsite.com ou maboutique.com)');
+  }
+
+  const taken = await Vendor.findOne({ customDomain: raw, _id: { $ne: vendor._id } });
+  if (taken) {
+    res.status(400);
+    throw new Error('Ce nom de domaine est déjà connecté à une autre boutique');
+  }
+
+  vendor.customDomain = raw;
+  vendor.customDomainStatus = 'PENDING_DNS';
+  vendor.customDomainVerifiedAt = undefined;
+  await vendor.save();
+
+  res.json({
+    message: 'Domaine enregistré ! Configurez vos enregistrements DNS puis cliquez sur Vérifier le domaine.',
+    customDomain: vendor.customDomain,
+    customDomainStatus: vendor.customDomainStatus
+  });
+});
+
+// @desc    Verify DNS pointing for active shop custom domain
+// @route   POST /api/vendors/me/domain/verify
+// @access  Private/Vendor
+const verifyCustomDomain = asyncHandler(async (req, res) => {
+  const vendor = await resolveActiveVendor(req.user);
+  if (!vendor || !vendor.customDomain) {
+    res.status(400);
+    throw new Error('Aucun nom de domaine configuré pour cette boutique');
+  }
+
+  let verified = false;
+  let details = '';
+
+  try {
+    const cnames = await dns.resolveCname(vendor.customDomain).catch(() => []);
+    const ips = await dns.resolve4(vendor.customDomain).catch(() => []);
+    if (cnames.some(c => /vercel|marketivo|onrender/i.test(c)) || ips.includes('76.76.21.21')) {
+      verified = true;
+      details = cnames.length ? `CNAME -> ${cnames.join(', ')}` : `A -> ${ips.join(', ')}`;
+    } else if (cnames.length > 0 || ips.length > 0) {
+      details = `DNS actuel détecté (${cnames[0] || ips[0]}). Pointez vers cname.vercel-dns.com ou 76.76.21.21.`;
+    } else {
+      details = 'Aucun enregistrement DNS CNAME/A détecté pour le moment.';
+    }
+  } catch (e) {
+    details = 'Impossible de résoudre ce domaine pour le moment.';
+  }
+
+  if (verified) {
+    vendor.customDomainStatus = 'VERIFIED';
+    vendor.customDomainVerifiedAt = new Date();
+    await vendor.save();
+  }
+
+  res.json({
+    verified,
+    customDomain: vendor.customDomain,
+    customDomainStatus: vendor.customDomainStatus,
+    details,
+    message: verified
+      ? `Domaine ${vendor.customDomain} vérifié et connecté !`
+      : details
+  });
+});
+
 module.exports = {
   registerVendor,
   getMyVendorProfile,
   updateVendorProfile,
   getVendorShop,
+  getVendorShopByDomain,
   getVendors,
   getTopVendors,
   getVendorStats,
@@ -837,5 +1132,10 @@ module.exports = {
   updateVendorCommission,
   submitKYC,
   getKYCStatus,
-  adminUpdateKYC
+  adminUpdateKYC,
+  getMyShops,
+  createAdditionalShop,
+  switchActiveShop,
+  updateCustomDomain,
+  verifyCustomDomain
 };

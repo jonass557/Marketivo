@@ -10,7 +10,7 @@ import API_URL from '../config/api';
 import AuthContext from '../context/AuthContext';
 import ProductCard from '../components/ProductCard';
 
-const VendorShop = () => {
+const VendorShop = ({ customDomainHost = '' }) => {
   const { slug } = useParams();
   const { user } = useContext(AuthContext);
   const [vendor, setVendor] = useState(null);
@@ -20,13 +20,18 @@ const VendorShop = () => {
   const [totalPages, setTotalPages] = useState(1);
   const [sort, setSort] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL'); // 'ALL' | 'DIGITAL' | 'PHYSICAL'
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [subcategoryFilter, setSubcategoryFilter] = useState('ALL');
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => { fetchShop(); }, [slug, page, sort]);
+  useEffect(() => { fetchShop(); }, [slug, customDomainHost, page, sort]);
 
   const fetchShop = async () => {
     try {
-      const { data } = await axios.get(`${API_URL}/api/vendors/shop/${slug}?page=${page}&limit=20&sort=${sort}`);
+      const endpoint = customDomainHost
+        ? `${API_URL}/api/vendors/by-domain/${encodeURIComponent(customDomainHost)}?page=${page}&limit=20&sort=${sort}`
+        : `${API_URL}/api/vendors/shop/${slug}?page=${page}&limit=20&sort=${sort}`;
+      const { data } = await axios.get(endpoint);
       setVendor(data.vendor);
       setProducts(data.products || []);
       setTotalPages(data.pages || 1);
@@ -79,15 +84,41 @@ const VendorShop = () => {
 
   const accentColor = vendor.accentColor || '#f97316';
 
-  // Filter products by type (hybrid Chariow + Jumia)
-  const filteredProducts = products.filter(p => {
-    if (typeFilter === 'DIGITAL') return p.productType === 'DIGITAL';
-    if (typeFilter === 'PHYSICAL') return p.productType !== 'DIGITAL';
+  const digitalProductsAll = products.filter(p => p.productType === 'DIGITAL');
+  const physicalProductsAll = products.filter(p => p.productType !== 'DIGITAL');
+  const digitalCount = digitalProductsAll.length;
+  const physicalCount = physicalProductsAll.length;
+
+  // Catégories et sous-catégories présentes dans la boutique pour le filtre actif
+  const typeScopedProducts = typeFilter === 'DIGITAL'
+    ? digitalProductsAll
+    : typeFilter === 'PHYSICAL'
+    ? physicalProductsAll
+    : products;
+
+  const shopCategories = Array.from(new Set(
+    typeScopedProducts.map(p => p.category?.name).filter(Boolean)
+  ));
+  const shopSubcategories = Array.from(new Set(
+    typeScopedProducts
+      .filter(p => categoryFilter === 'ALL' || p.category?.name === categoryFilter)
+      .map(p => p.subcategory || (p.productType === 'DIGITAL' ? p.digitalType : ''))
+      .filter(Boolean)
+  ));
+
+  const applyCategoryAndSubFilter = (list) => list.filter(p => {
+    if (categoryFilter !== 'ALL' && p.category?.name !== categoryFilter) return false;
+    if (subcategoryFilter !== 'ALL') {
+      const sub = p.subcategory || (p.productType === 'DIGITAL' ? p.digitalType : '');
+      if (sub !== subcategoryFilter) return false;
+    }
     return true;
   });
 
-  const digitalCount = products.filter(p => p.productType === 'DIGITAL').length;
-  const physicalCount = products.filter(p => p.productType !== 'DIGITAL').length;
+  // Filter products by type, category, and subcategory
+  const filteredProducts = applyCategoryAndSubFilter(typeScopedProducts);
+  const filteredPhysicalProducts = applyCategoryAndSubFilter(physicalProductsAll);
+  const filteredDigitalProducts = applyCategoryAndSubFilter(digitalProductsAll);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -241,53 +272,101 @@ const VendorShop = () => {
 
       {/* Products Section */}
       <div className="container mx-auto px-4 py-8">
-        {/* Filtres par type de produit (Chariow vs Jumia) */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            <button
-              onClick={() => setTypeFilter('ALL')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                typeFilter === 'ALL'
-                  ? 'bg-gray-900 text-white shadow'
-                  : 'bg-white text-gray-700 border hover:bg-gray-50'
-              }`}
-            >
-              Tous les produits ({products.length})
-            </button>
-            <button
-              onClick={() => setTypeFilter('DIGITAL')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                typeFilter === 'DIGITAL'
-                  ? 'bg-purple-600 text-white shadow'
-                  : 'bg-white text-purple-700 border border-purple-200 hover:bg-purple-50'
-              }`}
-            >
-              <Zap size={14} /> ⚡ Produits Digitaux ({digitalCount})
-            </button>
-            <button
-              onClick={() => setTypeFilter('PHYSICAL')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
-                typeFilter === 'PHYSICAL'
-                  ? 'bg-blue-600 text-white shadow'
-                  : 'bg-white text-blue-700 border border-blue-200 hover:bg-blue-50'
-              }`}
-            >
-              <Box size={14} /> 📦 Produits Physiques ({physicalCount})
-            </button>
+        {/* Filtres par type de produit (Chariow vs Jumia) + Catégories & Sous-catégories */}
+        <div className="space-y-3 mb-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              <button
+                onClick={() => { setTypeFilter('ALL'); setCategoryFilter('ALL'); setSubcategoryFilter('ALL'); }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                  typeFilter === 'ALL'
+                    ? 'bg-gray-900 text-white shadow'
+                    : 'bg-white text-gray-700 border hover:bg-gray-50'
+                }`}
+              >
+                Tous les produits ({products.length})
+              </button>
+              <button
+                onClick={() => { setTypeFilter('PHYSICAL'); setCategoryFilter('ALL'); setSubcategoryFilter('ALL'); }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                  typeFilter === 'PHYSICAL'
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'bg-white text-blue-700 border border-blue-200 hover:bg-blue-50'
+                }`}
+              >
+                <Box size={14} /> 📦 Produits Physiques ({physicalCount})
+              </button>
+              <button
+                onClick={() => { setTypeFilter('DIGITAL'); setCategoryFilter('ALL'); setSubcategoryFilter('ALL'); }}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                  typeFilter === 'DIGITAL'
+                    ? 'bg-purple-600 text-white shadow'
+                    : 'bg-white text-purple-700 border border-purple-200 hover:bg-purple-50'
+                }`}
+              >
+                <Zap size={14} /> ⚡ Produits Digitaux ({digitalCount})
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <select
+                value={sort}
+                onChange={(e) => { setSort(e.target.value); setPage(1); }}
+                className="bg-white border rounded-xl px-3 py-2 text-xs font-medium text-gray-700 shadow-sm"
+              >
+                <option value="">Plus récents</option>
+                <option value="price-low">Prix croissant</option>
+                <option value="price-high">Prix décroissant</option>
+                <option value="popular">Plus populaires</option>
+              </select>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <select
-              value={sort}
-              onChange={(e) => { setSort(e.target.value); setPage(1); }}
-              className="bg-white border rounded-xl px-3 py-2 text-xs font-medium text-gray-700 shadow-sm"
-            >
-              <option value="">Plus récents</option>
-              <option value="price-low">Prix croissant</option>
-              <option value="price-high">Prix décroissant</option>
-              <option value="popular">Plus populaires</option>
-            </select>
-          </div>
+          {(shopCategories.length > 0 || shopSubcategories.length > 0) && (
+            <div className="bg-white rounded-2xl border border-gray-100 p-3 flex flex-wrap items-center gap-2">
+              {shopCategories.length > 0 && (
+                <>
+                  <span className="text-[11px] font-bold text-gray-500 uppercase mr-1">Catégories :</span>
+                  <button
+                    onClick={() => { setCategoryFilter('ALL'); setSubcategoryFilter('ALL'); }}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${categoryFilter === 'ALL' ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+                  >
+                    Toutes
+                  </button>
+                  {shopCategories.map(catName => (
+                    <button
+                      key={catName}
+                      onClick={() => { setCategoryFilter(catName); setSubcategoryFilter('ALL'); }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${categoryFilter === catName ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}
+                    >
+                      {catName}
+                    </button>
+                  ))}
+                </>
+              )}
+
+              {shopSubcategories.length > 0 && (
+                <>
+                  <span className="text-[11px] font-bold text-gray-500 uppercase ml-2 mr-1">Sous-catégories :</span>
+                  <button
+                    onClick={() => setSubcategoryFilter('ALL')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${subcategoryFilter === 'ALL' ? 'bg-gray-800 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+                  >
+                    Toutes
+                  </button>
+                  {shopSubcategories.map(sub => (
+                    <button
+                      key={sub}
+                      onClick={() => setSubcategoryFilter(sub)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${subcategoryFilter === sub ? 'bg-indigo-600 text-white' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'}`}
+                    >
+                      {sub}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {filteredProducts.length === 0 ? (
@@ -295,6 +374,46 @@ const VendorShop = () => {
             <Package size={44} className="text-gray-300 mx-auto mb-3" />
             <h3 className="font-bold text-gray-700 text-base">Aucun produit dans cette sélection</h3>
             <p className="text-gray-400 text-xs mt-1">Revenez bientôt ou parcourez les autres catégories.</p>
+          </div>
+        ) : typeFilter === 'ALL' ? (
+          <div className="space-y-8">
+            {filteredPhysicalProducts.length > 0 && (
+              <div className="bg-white rounded-2xl border border-blue-100 p-4 sm:p-5 shadow-sm">
+                <div className="flex items-center justify-between mb-4 pb-3 border-b border-blue-50">
+                  <div className="flex items-center gap-2">
+                    <Box size={18} className="text-blue-600" />
+                    <h3 className="font-bold text-gray-900 text-base">📦 Catalogue Produits Physiques</h3>
+                    <span className="text-xs font-bold bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
+                      {filteredPhysicalProducts.length}
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
+                  {filteredPhysicalProducts.map(product => (
+                    <ProductCard key={product._id || product.id} product={product} />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {filteredDigitalProducts.length > 0 && (
+              <div className="bg-gradient-to-br from-purple-50/60 via-white to-indigo-50/60 rounded-2xl border border-purple-200 p-4 sm:p-5 shadow-sm">
+                <div className="flex items-center justify-between mb-4 pb-3 border-b border-purple-100">
+                  <div className="flex items-center gap-2">
+                    <Zap size={18} className="text-purple-600" />
+                    <h3 className="font-bold text-gray-900 text-base">⚡ Catalogue Produits Digitaux</h3>
+                    <span className="text-xs font-bold bg-purple-600 text-white px-2.5 py-0.5 rounded-full">
+                      {filteredDigitalProducts.length} • Livraison instantanée
+                    </span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
+                  {filteredDigitalProducts.map(product => (
+                    <ProductCard key={product._id || product.id} product={product} />
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
