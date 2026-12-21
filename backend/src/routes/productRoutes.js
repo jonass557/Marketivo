@@ -4,6 +4,7 @@ const {
   getSearchSuggestions,
   getProducts,
   getProductById,
+  shareProductOg,
   createProduct,
   updateProduct,
   moderateProduct,
@@ -16,6 +17,9 @@ const { protect, admin, vendorOrAdmin } = require('../middleware/auth');
 
 // Autocomplétion et suggestions instantanées (Cahier des charges 4.4)
 router.get('/search/suggestions', getSearchSuggestions);
+
+// Aperçu Open Graph avec photo produit pour partage réseaux sociaux (WhatsApp, Facebook, X)
+router.get('/share/:id', shareProductOg);
 
 // Traduction automatique multilingue de fiche produit (Section 15.6)
 router.post('/translate', protect, vendorOrAdmin, translateProductEndpoint);

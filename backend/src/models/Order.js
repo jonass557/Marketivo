@@ -172,7 +172,7 @@ const orderSchema = new mongoose.Schema({
   },
   deliveryMethod: {
     type: String,
-    enum: ['STANDARD', 'EXPRESS', 'PICKUP', 'VENDOR_DIRECT', 'PARTNER_HUB', 'FORWARDER'],
+    enum: ['STANDARD', 'EXPRESS', 'PICKUP', 'VENDOR_DIRECT', 'PARTNER_HUB', 'FORWARDER', 'DIGITAL'],
     default: 'STANDARD'
   },
   // Multi-devises & Extension internationale (Sections 15.2 - 15.5)

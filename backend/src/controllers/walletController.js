@@ -76,6 +76,13 @@ const createFeeRule = asyncHandler(async (req, res) => {
     isActive: isActive !== false
   });
 
+  if ((targetRole === 'VENDOR' || targetRole === 'ALL') && method === 'ALL' && rule.isActive) {
+    await Settings.findByIdAndUpdate('main', {
+      vendorWithdrawalFeePercentage: rule.percentage,
+      vendorWithdrawalFixedFee: rule.fixedFee
+    });
+  }
+
   res.status(201).json({ ...rule.toObject(), id: rule._id });
 });
 
@@ -97,6 +104,12 @@ const updateFeeRule = asyncHandler(async (req, res) => {
   });
 
   await rule.save();
+  if ((rule.targetRole === 'VENDOR' || rule.targetRole === 'ALL') && rule.method === 'ALL' && rule.isActive) {
+    await Settings.findByIdAndUpdate('main', {
+      vendorWithdrawalFeePercentage: rule.percentage,
+      vendorWithdrawalFixedFee: rule.fixedFee
+    });
+  }
   res.json({ ...rule.toObject(), id: rule._id });
 });
 
@@ -517,6 +530,27 @@ const adminProcessWithdrawal = asyncHandler(async (req, res) => {
         vendor.wallet.balance = (vendor.wallet.balance || 0) + withdrawal.amount;
         vendor.wallet.totalWithdrawn = Math.max(0, (vendor.wallet.totalWithdrawn || 0) - withdrawal.amount);
         await vendor.save();
+      }
+      // Annuler la commission de retrait correspondante dans le portefeuille admin
+      const feeToRevert = (withdrawal.feeAmount || 0) + (withdrawal.crossBorderFee || 0);
+      if (feeToRevert > 0) {
+        const adminW = await ensureAdminWallet();
+        adminW.balance = Math.max(0, (adminW.balance || 0) - feeToRevert);
+        adminW.withdrawalFeesRevenue = Math.max(0, (adminW.withdrawalFeesRevenue || 0) - feeToRevert);
+        adminW.totalEarned = Math.max(0, (adminW.totalEarned || 0) - feeToRevert);
+        await adminW.save();
+        await WalletTransaction.create({
+          ownerType: 'ADMIN',
+          type: 'REFUND_DEBIT',
+          direction: 'DEBIT',
+          amount: feeToRevert,
+          feeAmount: 0,
+          netAmount: feeToRevert,
+          balanceAfter: adminW.balance,
+          reference: withdrawal.externalReference || withdrawal._id.toString(),
+          withdrawal: withdrawal._id,
+          description: `Annulation frais retrait (demande refusée #${withdrawal.externalReference || withdrawal._id.toString().slice(-6)})`
+        });
       }
     }
     withdrawal.status = 'REJECTED';

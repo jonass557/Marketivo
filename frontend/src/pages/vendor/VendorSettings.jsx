@@ -3,7 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import {
   Save, Store, Upload, Camera, Globe, Facebook, Instagram, Twitter,
   Youtube, Linkedin, Smartphone, Banknote, CreditCard, Truck, ShieldCheck,
-  ShieldAlert, ShieldX, Copy, Check, Palette, Sparkles, ExternalLink
+  ShieldAlert, ShieldX, Copy, Check, Palette, Sparkles, ExternalLink, Loader, Trash2
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -15,6 +15,7 @@ const VendorSettings = () => {
   const { user } = useContext(AuthContext);
   const { vendorData, shops = [], maxShopsPerVendor = 3, fetchVendorProfile, handleSwitchShop, openCreateShopModal } = useOutletContext();
   const [loading, setLoading] = useState(false);
+  const [uploadingField, setUploadingField] = useState(null); // 'banner' | 'logo' | null
   const [success, setSuccess] = useState('');
   const [error, setError] = useState('');
   const [copiedShop, setCopiedShop] = useState(false);
@@ -54,11 +55,21 @@ const VendorSettings = () => {
     logo: '',
     banner: '',
     socialLinks: { facebook: '', instagram: '', twitter: '', tiktok: '', youtube: '', linkedin: '', website: '' },
-    acceptedPayments: ['cod']
+    acceptedPayments: ['cod'],
+    physicalDeliveryConfig: {
+      defaultDeliveryMethod: '',
+      modes: {
+        STANDARD: { enabled: true, price: 2000, label: 'Livraison Standard', estimatedDays: '24h - 48h' },
+        EXPRESS: { enabled: true, price: 3500, label: 'Livraison Express', estimatedDays: 'Le jour même' },
+        PICKUP: { enabled: true, price: 0, label: 'Retrait en boutique / Point relais', estimatedDays: 'Immédiat' }
+      }
+    }
   });
 
   useEffect(() => {
     if (vendorData) {
+      const cfg = vendorData.physicalDeliveryConfig || {};
+      const modes = cfg.modes || {};
       setForm({
         shopName: vendorData.shopName || '',
         tagline: vendorData.tagline || '',
@@ -85,7 +96,30 @@ const VendorSettings = () => {
           linkedin: vendorData.socialLinks?.linkedin || '',
           website: vendorData.socialLinks?.website || ''
         },
-        acceptedPayments: vendorData.acceptedPayments?.length ? vendorData.acceptedPayments : ['cod']
+        acceptedPayments: vendorData.acceptedPayments?.length ? vendorData.acceptedPayments : ['cod'],
+        physicalDeliveryConfig: {
+          defaultDeliveryMethod: cfg.defaultDeliveryMethod || '',
+          modes: {
+            STANDARD: {
+              enabled: modes.STANDARD?.enabled !== false,
+              price: modes.STANDARD?.price ?? 2000,
+              label: modes.STANDARD?.label || 'Livraison Standard',
+              estimatedDays: modes.STANDARD?.estimatedDays || '24h - 48h'
+            },
+            EXPRESS: {
+              enabled: modes.EXPRESS?.enabled !== false,
+              price: modes.EXPRESS?.price ?? 3500,
+              label: modes.EXPRESS?.label || 'Livraison Express',
+              estimatedDays: modes.EXPRESS?.estimatedDays || 'Le jour même'
+            },
+            PICKUP: {
+              enabled: modes.PICKUP?.enabled !== false,
+              price: modes.PICKUP?.price ?? 0,
+              label: modes.PICKUP?.label || 'Retrait en boutique / Point relais',
+              estimatedDays: modes.PICKUP?.estimatedDays || 'Immédiat'
+            }
+          }
+        }
       });
 
       if (vendorData.customDomain !== undefined) {
@@ -136,17 +170,51 @@ const VendorSettings = () => {
   };
 
   const handleImageUpload = async (e, field) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
     const formData = new FormData();
     formData.append('image', file);
+    setUploadingField(field);
+    setError('');
+    setSuccess('');
     try {
       const { data } = await axios.post(`${API_URL}/api/upload`, formData, {
         headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'multipart/form-data' }
       });
-      setForm(prev => ({ ...prev, [field]: data.url || data.secure_url }));
+      const uploadedUrl = data.url || data.secure_url || '';
+      if (!uploadedUrl) throw new Error('URL image manquante');
+      setForm(prev => ({ ...prev, [field]: uploadedUrl }));
+      await axios.put(`${API_URL}/api/vendors/me`, { [field]: uploadedUrl }, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      setSuccess(field === 'banner' ? 'Bannière uploadée et enregistrée !' : 'Logo uploadé et enregistré !');
+      if (fetchVendorProfile) fetchVendorProfile();
+      setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
-      setError("Erreur lors de l'upload de l'image");
+      setError(err.response?.data?.message || "Erreur lors de l'upload de l'image");
+    } finally {
+      setUploadingField(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleDeleteShopImage = async (field) => {
+    const label = field === 'banner' ? 'la bannière' : 'le logo';
+    if (!window.confirm(`Supprimer ${label} de votre boutique ?`)) return;
+    setUploadingField(field);
+    setError('');
+    try {
+      setForm(prev => ({ ...prev, [field]: '' }));
+      await axios.put(`${API_URL}/api/vendors/me`, { [field]: '' }, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      setSuccess(field === 'banner' ? 'Bannière supprimée !' : 'Logo supprimé !');
+      if (fetchVendorProfile) fetchVendorProfile();
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (err) {
+      setError(err.response?.data?.message || `Impossible de supprimer ${label}`);
+    } finally {
+      setUploadingField(null);
     }
   };
 
@@ -662,37 +730,94 @@ const VendorSettings = () => {
 
         {/* Banner */}
         <div>
-          <label className="block text-xs font-semibold text-gray-700 mb-2">Bannière de la boutique</label>
-          <div className="relative h-36 bg-gray-100 rounded-xl overflow-hidden border border-gray-200">
-            {form.banner && <img src={form.banner} alt="" className="w-full h-full object-cover" />}
-            <label className="absolute inset-0 flex items-center justify-center bg-black/25 cursor-pointer hover:bg-black/35 transition-colors">
-              <div className="bg-white rounded-full p-2.5 shadow-md flex items-center gap-2 text-xs font-medium text-gray-700">
-                <Camera size={16} /> Changer la bannière
+          <div className="flex items-center justify-between mb-2">
+            <label className="block text-xs font-semibold text-gray-700">Bannière de la boutique</label>
+            {uploadingField === 'banner' && (
+              <span className="text-xs font-semibold text-orange-600 flex items-center gap-1.5">
+                <Loader size={14} className="animate-spin" /> Upload de la bannière en cours...
+              </span>
+            )}
+          </div>
+          <div className="relative h-40 bg-gray-100 rounded-xl overflow-hidden border border-gray-200">
+            {form.banner ? (
+              <img src={form.banner} alt="Bannière boutique" className="w-full h-full object-cover" />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 text-xs">
+                <Camera size={24} className="mb-1" />
+                <span>Aucune bannière définie</span>
               </div>
-              <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'banner')} />
-            </label>
+            )}
+            {uploadingField === 'banner' ? (
+              <div className="absolute inset-0 bg-black/55 flex flex-col items-center justify-center text-white gap-2">
+                <Loader size={26} className="animate-spin text-orange-400" />
+                <span className="text-xs font-bold">Téléversement de la bannière en cours...</span>
+              </div>
+            ) : (
+              <div className="absolute bottom-2 right-2 flex items-center gap-2">
+                <label className="bg-white/95 hover:bg-white rounded-xl px-3 py-1.5 shadow-md flex items-center gap-1.5 text-xs font-bold text-gray-800 cursor-pointer">
+                  <Camera size={14} className="text-orange-500" />
+                  {form.banner ? 'Modifier' : 'Ajouter bannière'}
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'banner')} />
+                </label>
+                {form.banner && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteShopImage('banner')}
+                    className="bg-red-600 hover:bg-red-700 text-white rounded-xl px-3 py-1.5 shadow-md flex items-center gap-1 text-xs font-bold"
+                  >
+                    <Trash2 size={14} /> Supprimer
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Logo et Couleur d'accent */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-2">Logo de la boutique</label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-xs font-semibold text-gray-700">Logo de la boutique</label>
+              {uploadingField === 'logo' && (
+                <span className="text-[11px] font-semibold text-orange-600 flex items-center gap-1">
+                  <Loader size={12} className="animate-spin" /> Upload...
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-4">
               <div className="relative w-20 h-20 bg-gray-100 rounded-xl overflow-hidden border flex-shrink-0">
                 {form.logo ? (
-                  <img src={form.logo} alt="" className="w-full h-full object-cover" />
+                  <img src={form.logo} alt="Logo boutique" className="w-full h-full object-cover" />
                 ) : (
                   <div className="w-full h-full bg-orange-600 flex items-center justify-center">
                     <Store size={28} className="text-white" />
                   </div>
                 )}
-                <label className="absolute inset-0 flex items-center justify-center bg-black/25 cursor-pointer hover:bg-black/35 transition-colors">
-                  <Upload size={16} className="text-white" />
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'logo')} />
-                </label>
+                {uploadingField === 'logo' && (
+                  <div className="absolute inset-0 bg-black/55 flex items-center justify-center">
+                    <Loader size={20} className="animate-spin text-white" />
+                  </div>
+                )}
               </div>
-              <p className="text-xs text-gray-500">Format recommandé: 300x300px, carré.</p>
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <label className="px-3 py-1.5 bg-gray-900 hover:bg-black text-white rounded-lg text-xs font-bold cursor-pointer inline-flex items-center gap-1.5">
+                    <Upload size={13} /> {form.logo ? 'Modifier' : 'Ajouter logo'}
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'logo')} />
+                  </label>
+                  {form.logo && (
+                    <button
+                      type="button"
+                      disabled={uploadingField === 'logo'}
+                      onClick={() => handleDeleteShopImage('logo')}
+                      className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <Trash2 size={13} /> Supprimer
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-gray-500">Format recommandé: 300x300px, carré.</p>
+              </div>
             </div>
           </div>
 
@@ -969,6 +1094,181 @@ const VendorSettings = () => {
           className="w-full bg-gray-800 text-white py-2.5 rounded-xl font-semibold hover:bg-gray-900 disabled:opacity-50 flex items-center justify-center gap-2 text-xs transition-colors"
         >
           <Save size={16} /> Enregistrer les modes de paiement
+        </button>
+      </div>
+
+      {/* 6. MODES ET TARIFS DE LIVRAISON PHYSIQUE (Configurables par vendeur) */}
+      <div className="bg-white rounded-2xl border border-gray-200 p-6 space-y-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-gray-800 flex items-center gap-2 text-base">
+              <Truck size={18} className="text-blue-600" /> Modes et tarifs de livraison physique
+            </h3>
+            <p className="text-xs text-gray-500">
+              Configurez vos modes de livraison et leurs tarifs pour vos produits physiques. Si aucun mode par défaut n'est sélectionné, aucun frais ne s'affichera dans le panier et l'acheteur choisira lui-même au moment du paiement.
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold text-gray-700 mb-1">
+            Mode de livraison physique par défaut (optionnel)
+          </label>
+          <select
+            value={form.physicalDeliveryConfig?.defaultDeliveryMethod || ''}
+            onChange={(e) => setForm(prev => ({
+              ...prev,
+              physicalDeliveryConfig: {
+                ...prev.physicalDeliveryConfig,
+                defaultDeliveryMethod: e.target.value
+              }
+            }))}
+            className="w-full px-3 py-2.5 border rounded-xl text-xs bg-white font-semibold"
+          >
+            <option value="">Aucun par défaut (le client choisira librement son mode au checkout)</option>
+            {form.physicalDeliveryConfig?.modes?.STANDARD?.enabled && (
+              <option value="STANDARD">
+                Standard par défaut ({form.physicalDeliveryConfig.modes.STANDARD.price || 0} FCFA)
+              </option>
+            )}
+            {form.physicalDeliveryConfig?.modes?.EXPRESS?.enabled && (
+              <option value="EXPRESS">
+                Express par défaut ({form.physicalDeliveryConfig.modes.EXPRESS.price || 0} FCFA)
+              </option>
+            )}
+            {form.physicalDeliveryConfig?.modes?.PICKUP?.enabled && (
+              <option value="PICKUP">
+                Retrait en boutique par défaut ({form.physicalDeliveryConfig.modes.PICKUP.price || 0} FCFA)
+              </option>
+            )}
+          </select>
+        </div>
+
+        <div className="space-y-3">
+          {[
+            { key: 'STANDARD', title: 'Livraison Standard', hint: 'À domicile / bureau' },
+            { key: 'EXPRESS', title: 'Livraison Express', hint: 'Prioritaire le jour même' },
+            { key: 'PICKUP', title: 'Retrait en boutique / Point relais', hint: 'Remise en main propre' }
+          ].map(({ key, title, hint }) => {
+            const modeCfg = form.physicalDeliveryConfig?.modes?.[key] || { enabled: true, price: 0, label: title, estimatedDays: '' };
+            return (
+              <div key={key} className={`p-4 rounded-xl border-2 transition ${modeCfg.enabled ? 'border-blue-200 bg-blue-50/30' : 'border-gray-200 bg-gray-50 opacity-75'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(modeCfg.enabled)}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        setForm(prev => ({
+                          ...prev,
+                          physicalDeliveryConfig: {
+                            ...prev.physicalDeliveryConfig,
+                            defaultDeliveryMethod: (!enabled && prev.physicalDeliveryConfig?.defaultDeliveryMethod === key)
+                              ? ''
+                              : prev.physicalDeliveryConfig?.defaultDeliveryMethod,
+                            modes: {
+                              ...prev.physicalDeliveryConfig?.modes,
+                              [key]: { ...modeCfg, enabled }
+                            }
+                          }
+                        }));
+                      }}
+                      className="rounded text-blue-600"
+                    />
+                    <span className="font-bold text-xs text-gray-900">{title}</span>
+                    <span className="text-[11px] text-gray-500">({hint})</span>
+                  </label>
+                </div>
+
+                {modeCfg.enabled && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <label className="block text-gray-600 font-semibold mb-1">Nom affiché</label>
+                      <input
+                        type="text"
+                        value={modeCfg.label || ''}
+                        onChange={(e) => setForm(prev => ({
+                          ...prev,
+                          physicalDeliveryConfig: {
+                            ...prev.physicalDeliveryConfig,
+                            modes: {
+                              ...prev.physicalDeliveryConfig?.modes,
+                              [key]: { ...modeCfg, label: e.target.value }
+                            }
+                          }
+                        }))}
+                        className="w-full px-3 py-1.5 border rounded-lg bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-600 font-semibold mb-1">Tarif (FCFA)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        value={modeCfg.price ?? 0}
+                        onChange={(e) => setForm(prev => ({
+                          ...prev,
+                          physicalDeliveryConfig: {
+                            ...prev.physicalDeliveryConfig,
+                            modes: {
+                              ...prev.physicalDeliveryConfig?.modes,
+                              [key]: { ...modeCfg, price: Math.max(0, Number(e.target.value) || 0) }
+                            }
+                          }
+                        }))}
+                        className="w-full px-3 py-1.5 border rounded-lg bg-white font-bold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-600 font-semibold mb-1">Délai estimé</label>
+                      <input
+                        type="text"
+                        value={modeCfg.estimatedDays || ''}
+                        onChange={(e) => setForm(prev => ({
+                          ...prev,
+                          physicalDeliveryConfig: {
+                            ...prev.physicalDeliveryConfig,
+                            modes: {
+                              ...prev.physicalDeliveryConfig?.modes,
+                              [key]: { ...modeCfg, estimatedDays: e.target.value }
+                            }
+                          }
+                        }))}
+                        placeholder="Ex: 24h - 48h"
+                        className="w-full px-3 py-1.5 border rounded-lg bg-white"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            setLoading(true); setError(''); setSuccess('');
+            try {
+              await axios.put(`${API_URL}/api/vendors/me`, {
+                physicalDeliveryConfig: form.physicalDeliveryConfig
+              }, {
+                headers: { Authorization: `Bearer ${user.token}` }
+              });
+              setSuccess('Modes et tarifs de livraison enregistrés !');
+              if (fetchVendorProfile) fetchVendorProfile();
+              setTimeout(() => setSuccess(''), 3000);
+            } catch (err) {
+              setError(err.response?.data?.message || 'Erreur lors de la sauvegarde');
+            } finally {
+              setLoading(false);
+            }
+          }}
+          disabled={loading}
+          className="w-full bg-blue-600 text-white py-2.5 rounded-xl font-bold hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2 text-xs transition-colors"
+        >
+          <Save size={16} /> Enregistrer les modes de livraison physique
         </button>
       </div>
     </div>

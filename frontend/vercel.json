@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/share/product/(.*)",
+      "destination": "https://marketivo.onrender.com/api/products/share/$1"
+    },
+    {
       "source": "/api/(.*)",
       "destination": "https://marketivo.onrender.com/api/$1"
     },

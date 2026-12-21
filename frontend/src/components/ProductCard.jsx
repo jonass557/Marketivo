@@ -1,6 +1,6 @@
 import React, { useContext, useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Star, Heart, ShoppingCart, ExternalLink, Store, Zap, Download, CreditCard } from 'lucide-react';
+import { Star, Heart, ShoppingCart, ExternalLink, Store, Zap, Download, CreditCard, Eye } from 'lucide-react';
 import CartContext from '../context/CartContext';
 import { useToast } from '../context/ToastContext';
 import { useSettings } from '../context/SettingsContext';
@@ -247,34 +247,49 @@ const ProductCard = ({ product }) => {
             <span className="xs:hidden">→</span>
           </div>
         ) : (
-          <div className="mt-2 sm:mt-3 grid grid-cols-2 gap-1.5">
+          <div className="mt-2 sm:mt-3 space-y-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleAddToCart}
+                disabled={isOutOfStock}
+                title="Ajouter au panier"
+                className={`text-white text-[10px] sm:text-[11px] font-medium py-2 px-1.5 rounded flex items-center justify-center gap-1 transition-colors active:scale-95 ${
+                  isOutOfStock
+                    ? 'bg-gray-400 cursor-not-allowed'
+                    : 'bg-theme-primary bg-theme-primary-hover'
+                }`}
+              >
+                <ShoppingCart size={12} className="flex-shrink-0" />
+                <span className="truncate">{isOutOfStock ? 'Épuisé' : 'Ajouter'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleBuyNow}
+                disabled={isOutOfStock}
+                title="Payer maintenant"
+                className={`text-white text-[10px] sm:text-[11px] font-bold py-2 px-1.5 rounded flex items-center justify-center gap-1 transition-colors active:scale-95 ${
+                  isOutOfStock
+                    ? 'bg-gray-300 cursor-not-allowed'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                <CreditCard size={12} className="flex-shrink-0" />
+                <span className="truncate">Payer</span>
+              </button>
+            </div>
             <button
               type="button"
-              onClick={handleAddToCart}
-              disabled={isOutOfStock}
-              title="Ajouter au panier"
-              className={`text-white text-[10px] sm:text-[11px] font-medium py-2 px-1.5 rounded flex items-center justify-center gap-1 transition-colors active:scale-95 ${
-                isOutOfStock
-                  ? 'bg-gray-400 cursor-not-allowed'
-                  : 'bg-theme-primary bg-theme-primary-hover'
-              }`}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                navigate(`/product/${id}`);
+              }}
+              title="Voir les détails du produit"
+              className="w-full py-1.5 px-2 rounded border border-gray-200 hover:border-orange-400 hover:bg-orange-50 text-gray-700 hover:text-orange-600 text-[10px] sm:text-[11px] font-semibold flex items-center justify-center gap-1 transition-colors"
             >
-              <ShoppingCart size={12} className="flex-shrink-0" />
-              <span className="truncate">{isOutOfStock ? 'Épuisé' : 'Ajouter'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleBuyNow}
-              disabled={isOutOfStock}
-              title="Payer maintenant"
-              className={`text-white text-[10px] sm:text-[11px] font-bold py-2 px-1.5 rounded flex items-center justify-center gap-1 transition-colors active:scale-95 ${
-                isOutOfStock
-                  ? 'bg-gray-300 cursor-not-allowed'
-                  : 'bg-emerald-600 hover:bg-emerald-700'
-              }`}
-            >
-              <CreditCard size={12} className="flex-shrink-0" />
-              <span className="truncate">Payer</span>
+              <Eye size={12} className="flex-shrink-0" />
+              <span>Détails</span>
             </button>
           </div>
         )}

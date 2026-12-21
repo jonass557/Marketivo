@@ -198,7 +198,7 @@ const getProducts = asyncHandler(async (req, res) => {
 
   const products = await Product.find(query)
     .populate('category')
-    .populate('vendor', 'shopName slug logo rating isOnline city country')
+    .populate('vendor', 'shopName slug logo rating isOnline city country physicalDeliveryConfig')
     .sort(sortOption)
     .skip(skip)
     .limit(parseInt(limit))
@@ -248,14 +248,14 @@ const getProductById = asyncHandler(async (req, res) => {
   if (id.match(/^[0-9a-fA-F]{24}$/)) {
     product = await Product.findById(id)
       .populate('category')
-      .populate('vendor', 'shopName slug logo rating isOnline phone whatsapp description city country banner accentColor')
+      .populate('vendor', 'shopName slug logo rating isOnline phone whatsapp description city country banner accentColor physicalDeliveryConfig')
       .lean();
   }
 
   if (!product) {
     product = await Product.findOne({ slug: id })
       .populate('category')
-      .populate('vendor', 'shopName slug logo rating isOnline phone whatsapp description city country banner accentColor')
+      .populate('vendor', 'shopName slug logo rating isOnline phone whatsapp description city country banner accentColor physicalDeliveryConfig')
       .lean();
   }
 
@@ -670,10 +670,81 @@ const importProducts = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Serve HTML with Open Graph tags (og:image) for social sharing & redirect browsers to SPA
+// @route   GET /api/products/share/:id
+// @access  Public
+const shareProductOg = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  let product = null;
+
+  if (id && id.match(/^[0-9a-fA-F]{24}$/)) {
+    product = await Product.findById(id).populate('vendor', 'shopName logo').lean();
+  }
+  if (!product && id) {
+    product = await Product.findOne({ slug: id }).populate('vendor', 'shopName logo').lean();
+  }
+
+  const frontendBase = (process.env.FRONTEND_URL || 'https://marketivo.vercel.app').replace(/\/$/, '');
+  const escapeHtml = (str) => String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+  if (!product) {
+    return res.redirect(302, `${frontendBase}/shop`);
+  }
+
+  const targetUrl = `${frontendBase}/product/${encodeURIComponent(product.slug || product._id.toString())}`;
+  const rawImg = (Array.isArray(product.images) && product.images.find(u => /^https?:\/\//i.test(String(u || ''))))
+    || product.vendor?.logo
+    || `${frontendBase}/og-image.jpg`;
+  const priceText = `${new Intl.NumberFormat('fr-CM').format(product.price || 0)} FCFA`;
+  const title = `${product.name} — ${priceText} | Marketivo`;
+  const description = (product.description || '').slice(0, 180) || `Commandez ${product.name} sur Marketivo.`;
+
+  const html = `<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(title)}</title>
+  <meta name="description" content="${escapeHtml(description)}" />
+  <meta property="og:type" content="product" />
+  <meta property="og:site_name" content="Marketivo" />
+  <meta property="og:title" content="${escapeHtml(title)}" />
+  <meta property="og:description" content="${escapeHtml(description)}" />
+  <meta property="og:url" content="${escapeHtml(targetUrl)}" />
+  <meta property="og:image" content="${escapeHtml(rawImg)}" />
+  <meta property="og:image:secure_url" content="${escapeHtml(rawImg)}" />
+  <meta property="og:image:alt" content="${escapeHtml(product.name)}" />
+  <meta property="product:price:amount" content="${escapeHtml(product.price || 0)}" />
+  <meta property="product:price:currency" content="${escapeHtml(product.originalCurrency || 'XAF')}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escapeHtml(title)}" />
+  <meta name="twitter:description" content="${escapeHtml(description)}" />
+  <meta name="twitter:image" content="${escapeHtml(rawImg)}" />
+  <meta http-equiv="refresh" content="0;url=${escapeHtml(targetUrl)}" />
+  <script>window.location.replace(${JSON.stringify(targetUrl)});</script>
+</head>
+<body style="font-family:sans-serif;text-align:center;padding:40px;">
+  <img src="${escapeHtml(rawImg)}" alt="${escapeHtml(product.name)}" style="max-width:320px;border-radius:12px;" />
+  <h1>${escapeHtml(product.name)}</h1>
+  <p>${escapeHtml(priceText)}</p>
+  <p><a href="${escapeHtml(targetUrl)}">Voir le produit sur Marketivo</a></p>
+</body>
+</html>`;
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  return res.status(200).send(html);
+});
+
 module.exports = {
   getSearchSuggestions,
   getProducts,
   getProductById,
+  shareProductOg,
   createProduct,
   updateProduct,
   moderateProduct,

@@ -1,4 +1,5 @@
 const asyncHandler = require('express-async-handler');
+const mongoose = require('mongoose');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Vendor = require('../models/Vendor');
@@ -92,6 +93,7 @@ const createOrder = asyncHandler(async (req, res) => {
     guestName,
     guestEmail,
     guestPhone,
+    email,
     deliveryMethod = 'STANDARD',
     buyerCurrency = 'XAF',
     destinationCountry = 'Cameroun',
@@ -106,20 +108,20 @@ const createOrder = asyncHandler(async (req, res) => {
     throw new Error('Aucun article dans la commande');
   }
 
-  // Vérifier si l'utilisateur est connecté ou commande invité (pour produits digitaux)
+  // Vérifier si l'utilisateur est connecté ou commande invité
   let userId = req.user ? req.user._id : null;
   let isGuest = false;
+  const effectiveEmail = (guestEmail || email || '').trim();
+  const effectivePhone = (guestPhone || phone || '').trim();
 
   if (!userId) {
-    // Si invité, s'assurer qu'email et téléphone sont fournis
-    if (!guestEmail && !guestPhone) {
+    if (!effectiveEmail && !effectivePhone) {
       res.status(400);
-      throw new Error('Veuillez fournir un email ou un numéro de téléphone pour recevoir vos accès');
+      throw new Error('Veuillez fournir un email ou un numéro de téléphone pour passer commande');
     }
     isGuest = true;
-    // Si un compte existe déjà avec cet email, on peut y rattacher
-    if (guestEmail) {
-      const existingUser = await User.findOne({ email: guestEmail.toLowerCase().trim() });
+    if (effectiveEmail) {
+      const existingUser = await User.findOne({ email: effectiveEmail.toLowerCase() });
       if (existingUser) {
         userId = existingUser._id;
         isGuest = false;
@@ -128,37 +130,7 @@ const createOrder = asyncHandler(async (req, res) => {
   }
 
   // Calcul du sous-total
-  const subtotal = items.reduce((acc, item) => acc + (item.price * item.quantity), 0);
-
-  // Application éventuelle du code promo
-  let discountAmount = 0;
-  let appliedCoupon = null;
-  if (couponCode && couponCode.trim()) {
-    const cleanCode = couponCode.trim().toUpperCase();
-    const coupon = await Coupon.findOne({ code: cleanCode, isActive: true });
-    if (coupon) {
-      const now = new Date();
-      const isDateValid = (!coupon.startDate || now >= new Date(coupon.startDate)) &&
-                          (!coupon.expiryDate || now <= new Date(coupon.expiryDate));
-      const isUsageValid = coupon.usageLimit === 0 || coupon.usageCount < coupon.usageLimit;
-      const isMinAmountValid = subtotal >= coupon.minOrderAmount;
-
-      if (isDateValid && isUsageValid && isMinAmountValid) {
-        if (coupon.discountType === 'PERCENTAGE') {
-          discountAmount = Math.round((subtotal * coupon.discountValue) / 100);
-          if (coupon.maxDiscountAmount && discountAmount > coupon.maxDiscountAmount) {
-            discountAmount = coupon.maxDiscountAmount;
-          }
-        } else {
-          discountAmount = Math.min(coupon.discountValue, subtotal);
-        }
-        appliedCoupon = coupon;
-        // Incrémenter l'utilisation du coupon
-        coupon.usageCount = (coupon.usageCount || 0) + 1;
-        await coupon.save();
-      }
-    }
-  }
+  const subtotal = items.reduce((acc, item) => acc + ((Number(item.price) || 0) * (Number(item.quantity) || 1)), 0);
 
   // Paramètres globaux (commissions, conformité import & séquestre)
   const settings = await Settings.findById('main');
@@ -176,7 +148,18 @@ const createOrder = asyncHandler(async (req, res) => {
   let hasInternationalPhysical = false;
   const vendorMonthlyTotals = {};
   const enrichedItems = await Promise.all(items.map(async (item) => {
-    const product = await Product.findById(item.productId).populate('vendor').populate('category', 'name');
+    const rawProdRef = item.productId || item.id || item._id;
+    let product = null;
+    if (rawProdRef && mongoose.Types.ObjectId.isValid(String(rawProdRef))) {
+      product = await Product.findById(rawProdRef).populate('vendor').populate('category', 'name');
+    } else if (item.slug || rawProdRef) {
+      product = await Product.findOne({ slug: String(item.slug || rawProdRef) }).populate('vendor').populate('category', 'name');
+    }
+
+    if (!product) {
+      res.status(400);
+      throw new Error(`L'article "${item.name || rawProdRef || 'sélectionné'}" n'est plus disponible dans le catalogue. Veuillez vider votre panier et réessayer.`);
+    }
     let vendorId = null;
     let commission = 0;
     let commissionAmount = 0;
@@ -257,11 +240,11 @@ const createOrder = asyncHandler(async (req, res) => {
     }
 
     return {
-      product: item.productId,
+      product: product._id,
       vendor: vendorId,
-      name: item.name || product?.name || 'Article',
-      quantity: item.quantity,
-      price: item.price,
+      name: item.name || product.name || 'Article',
+      quantity: Number(item.quantity) || 1,
+      price: Number(item.price) || product.price,
       originalCurrency,
       originalPrice,
       commission,
@@ -287,12 +270,62 @@ const createOrder = asyncHandler(async (req, res) => {
     throw new Error('Le paiement à la livraison n\'est pas autorisé pour les produits digitaux. Veuillez choisir Mobile Money ou un paiement en ligne.');
   }
 
+  // Application éventuelle du code promo (ciblé produit ou boutique ou global, avec expiration automatique si quota atteint)
+  let discountAmount = 0;
+  let appliedCoupon = null;
+  if (couponCode && couponCode.trim()) {
+    const cleanCode = couponCode.trim().toUpperCase();
+    const coupon = await Coupon.findOne({ code: cleanCode, isActive: true });
+    if (coupon) {
+      const now = new Date();
+      const userActorKey = userId ? userId.toString() : (effectiveEmail ? effectiveEmail.toLowerCase() : effectivePhone);
+      const isDateValid = (!coupon.startDate || now >= new Date(coupon.startDate)) &&
+                          (!coupon.expiryDate || now <= new Date(coupon.expiryDate));
+      const isUsageValid = !coupon.usageLimit || coupon.usageLimit === 0 || (coupon.usageCount || 0) < coupon.usageLimit;
+      const notAlreadyUsedByActor = !userActorKey || !Array.isArray(coupon.usedBy) || !coupon.usedBy.includes(userActorKey);
+
+      let eligibleSubtotal = subtotal;
+      if (coupon.product) {
+        const targetId = coupon.product.toString();
+        const matched = enrichedItems.filter(it => it.product && it.product.toString() === targetId);
+        eligibleSubtotal = matched.reduce((acc, it) => acc + (it.price * it.quantity), 0);
+      } else if (coupon.vendor) {
+        const targetV = coupon.vendor.toString();
+        const matched = enrichedItems.filter(it => it.vendor && it.vendor.toString() === targetV);
+        eligibleSubtotal = matched.reduce((acc, it) => acc + (it.price * it.quantity), 0);
+      }
+
+      const isMinAmountValid = eligibleSubtotal >= (coupon.minOrderAmount || 0);
+
+      if (isDateValid && isUsageValid && notAlreadyUsedByActor && eligibleSubtotal > 0 && isMinAmountValid) {
+        if (coupon.discountType === 'PERCENTAGE') {
+          discountAmount = Math.round((eligibleSubtotal * coupon.discountValue) / 100);
+          if (coupon.maxDiscountAmount && discountAmount > coupon.maxDiscountAmount) {
+            discountAmount = coupon.maxDiscountAmount;
+          }
+        } else {
+          discountAmount = Math.min(coupon.discountValue, eligibleSubtotal);
+        }
+        appliedCoupon = coupon;
+        coupon.usageCount = (coupon.usageCount || 0) + 1;
+        if (userActorKey && (!Array.isArray(coupon.usedBy) || !coupon.usedBy.includes(userActorKey))) {
+          coupon.usedBy = [...(coupon.usedBy || []), userActorKey];
+        }
+        if (coupon.usageLimit > 0 && coupon.usageCount >= coupon.usageLimit) {
+          coupon.isActive = false;
+        }
+        await coupon.save();
+      }
+    }
+  }
+
   // Devis expédition transfrontalière, douane DDP/DAP & multi-devises (Sections 15.2 - 15.5)
-  const productDocsForQuote = await Product.find({ _id: { $in: items.map(i => i.productId) } })
+  const productObjectIds = enrichedItems.map(i => i.product).filter(id => id && mongoose.Types.ObjectId.isValid(id.toString()));
+  const productDocsForQuote = await Product.find({ _id: { $in: productObjectIds } })
     .select('weight dimensions volumetricWeight originCountry productType price')
     .lean();
   const quoteItems = enrichedItems.map((it) => {
-    const doc = productDocsForQuote.find(d => d._id.toString() === it.product.toString());
+    const doc = it.product ? productDocsForQuote.find(d => d._id.toString() === it.product.toString()) : null;
     return {
       ...it,
       weight: doc?.weight || 0.5,

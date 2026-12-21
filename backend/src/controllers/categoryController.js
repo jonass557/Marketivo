@@ -105,6 +105,34 @@ const createCategory = asyncHandler(async (req, res) => {
   res.status(201).json({ ...category.toObject(), id: category._id });
 });
 
+// @desc    Add a subcategory to an existing category (Vendor or Admin)
+// @route   POST /api/categories/:id/subcategories
+// @access  Private (Vendor ou Admin)
+const addSubcategory = asyncHandler(async (req, res) => {
+  const { subcategory } = req.body;
+  const cleanSub = String(subcategory || '').trim();
+  if (!cleanSub) {
+    res.status(400);
+    throw new Error('Le nom de la sous-catégorie est requis');
+  }
+
+  const category = await Category.findById(req.params.id);
+  if (!category) {
+    res.status(404);
+    throw new Error('Catégorie non trouvée');
+  }
+
+  const exists = (category.subcategories || []).some(
+    s => s.toLowerCase() === cleanSub.toLowerCase()
+  );
+  if (!exists) {
+    category.subcategories = [...(category.subcategories || []), cleanSub];
+    await category.save();
+  }
+
+  res.status(201).json({ ...category.toObject(), id: category._id });
+});
+
 // @desc    Update a category
 // @route   PUT /api/categories/:id
 // @access  Private/Admin
@@ -185,6 +213,7 @@ module.exports = {
   getCategoryById,
   getCategoryBySlug,
   createCategory,
+  addSubcategory,
   updateCategory,
   deleteCategory
 };

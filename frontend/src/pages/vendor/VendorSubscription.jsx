@@ -23,10 +23,27 @@ const VendorSubscription = () => {
   const [loading, setLoading] = useState(false);
   const [subscribing, setSubscribing] = useState(false);
   const [selectedDuration, setSelectedDuration] = useState('monthly');
+  const [nowTs, setNowTs] = useState(() => Date.now());
 
   useEffect(() => {
     Promise.allSettled([fetchPlans(), fetchMySubscription()]).finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const getCountdown = (endDate) => {
+    if (!endDate) return null;
+    const diff = new Date(endDate).getTime() - nowTs;
+    if (diff <= 0) return { expired: true, days: 0, hours: 0, minutes: 0, seconds: 0 };
+    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+    const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+    const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+    return { expired: false, days, hours, minutes, seconds };
+  };
 
   const fetchPlans = async () => {
     try {
@@ -85,24 +102,58 @@ const VendorSubscription = () => {
   return (
     <div className="space-y-8">
       {/* Current subscription */}
-      {currentSub && (
-        <div className="bg-gradient-to-r from-blue-600 to-blue-800 rounded-2xl p-6 text-white">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <p className="text-blue-200 text-sm">Plan actuel</p>
-              <h2 className="text-2xl font-bold mt-1">{currentSub.planSnapshot?.name}</h2>
-              <div className="flex flex-wrap gap-4 mt-3 text-sm text-blue-100">
-                <span className="flex items-center gap-1"><CreditCard size={14} /> Commission: {currentSub.planSnapshot?.commission}%</span>
-                <span className="flex items-center gap-1"><Clock size={14} /> Expire: {new Date(currentSub.endDate).toLocaleDateString('fr-FR')}</span>
+      {currentSub && (() => {
+        const isFreePlan = (currentSub.planSnapshot?.price ?? 0) === 0;
+        const countdown = !isFreePlan ? getCountdown(currentSub.endDate) : null;
+        return (
+          <div className="bg-gradient-to-r from-blue-600 to-blue-800 rounded-2xl p-6 text-white space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <p className="text-blue-200 text-sm">Plan actuel</p>
+                <h2 className="text-2xl font-bold mt-1">{currentSub.planSnapshot?.name}</h2>
+                <div className="flex flex-wrap gap-4 mt-3 text-sm text-blue-100">
+                  <span className="flex items-center gap-1"><CreditCard size={14} /> Commission: {currentSub.planSnapshot?.commission}%</span>
+                  <span className="flex items-center gap-1">
+                    <Clock size={14} /> {isFreePlan ? 'Validité : Illimitée' : `Expire le : ${new Date(currentSub.endDate).toLocaleDateString('fr-FR')}`}
+                  </span>
+                </div>
+              </div>
+              <div className="text-right">
+                <p className="text-3xl font-bold">{formatPrice(currentSub.amountPaid)}</p>
+                <p className="text-blue-200 text-sm">FCFA / {isFreePlan ? 'gratuit' : 'période'}</p>
               </div>
             </div>
-            <div className="text-right">
-              <p className="text-3xl font-bold">{formatPrice(currentSub.amountPaid)}</p>
-              <p className="text-blue-200 text-sm">FCFA / {currentSub.planSnapshot?.price === 0 ? 'gratuit' : 'mois'}</p>
-            </div>
+
+            {countdown && (
+              <div className={`rounded-xl p-4 border ${countdown.expired ? 'bg-red-500/30 border-red-300/60' : countdown.days <= 5 ? 'bg-amber-500/30 border-amber-300/60' : 'bg-white/10 border-white/20'}`}>
+                <p className="text-xs uppercase tracking-wider font-bold text-blue-100 mb-2 flex items-center gap-1.5">
+                  <Clock size={14} />
+                  {countdown.expired ? 'Plan expiré — Renouvellement requis' : 'Compte à rebours avant renouvellement du plan'}
+                </p>
+                {countdown.expired ? (
+                  <p className="text-sm font-bold text-white">Votre abonnement est arrivé à échéance. Choisissez un plan ci-dessous pour le renouveler.</p>
+                ) : (
+                  <div className="grid grid-cols-4 gap-2 max-w-md text-center">
+                    {[
+                      { val: countdown.days, label: 'Jours' },
+                      { val: countdown.hours, label: 'Heures' },
+                      { val: countdown.minutes, label: 'Minutes' },
+                      { val: countdown.seconds, label: 'Secondes' }
+                    ].map((unit) => (
+                      <div key={unit.label} className="bg-black/25 rounded-lg py-2 px-1">
+                        <p className="text-xl sm:text-2xl font-extrabold font-mono leading-none">
+                          {String(unit.val).padStart(2, '0')}
+                        </p>
+                        <p className="text-[10px] text-blue-200 uppercase mt-1">{unit.label}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Duration toggle */}
       <div className="flex justify-center">

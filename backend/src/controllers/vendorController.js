@@ -302,7 +302,7 @@ const updateVendorProfile = asyncHandler(async (req, res) => {
     shopName, description, logo, banner, phone, whatsapp, address, city, country,
     residenceCountry, originCountry, shippingCountries, preferredCurrency, preferredSettlementCurrency,
     payoutMethod, payoutDetails, shippingRatesByCountry,
-    socialLinks, acceptedPayments, accentColor, tagline, theme
+    socialLinks, acceptedPayments, physicalDeliveryConfig, accentColor, tagline, theme
   } = req.body;
 
   if (shopName && shopName !== vendor.shopName) {
@@ -351,6 +351,21 @@ const updateVendorProfile = asyncHandler(async (req, res) => {
   if (theme !== undefined) vendor.theme = theme;
   if (socialLinks !== undefined) vendor.socialLinks = { ...vendor.socialLinks?.toObject?.() || {}, ...socialLinks };
   if (acceptedPayments !== undefined) vendor.acceptedPayments = acceptedPayments;
+  if (physicalDeliveryConfig && typeof physicalDeliveryConfig === 'object') {
+    const existingCfg = vendor.physicalDeliveryConfig?.toObject?.() || vendor.physicalDeliveryConfig || {};
+    const incomingModes = physicalDeliveryConfig.modes || {};
+    const existingModes = existingCfg.modes || {};
+    vendor.physicalDeliveryConfig = {
+      defaultDeliveryMethod: ['', 'STANDARD', 'EXPRESS', 'PICKUP'].includes(physicalDeliveryConfig.defaultDeliveryMethod)
+        ? physicalDeliveryConfig.defaultDeliveryMethod
+        : (existingCfg.defaultDeliveryMethod || ''),
+      modes: {
+        STANDARD: { ...(existingModes.STANDARD || {}), ...(incomingModes.STANDARD || {}) },
+        EXPRESS: { ...(existingModes.EXPRESS || {}), ...(incomingModes.EXPRESS || {}) },
+        PICKUP: { ...(existingModes.PICKUP || {}), ...(incomingModes.PICKUP || {}) }
+      }
+    };
+  }
 
   await vendor.save();
 

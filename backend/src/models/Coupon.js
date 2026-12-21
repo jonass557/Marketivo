@@ -55,6 +55,17 @@ const couponSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Vendor',
     default: null
+  },
+  // Produit ciblé (physique ou digital ; null = valable sur toute la boutique ou marketplace)
+  product: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Product',
+    default: null
+  },
+  // Utilisateurs ayant déjà utilisé ce code promo (suivi limite d'utilisateurs)
+  usedBy: {
+    type: [String],
+    default: []
   }
 }, {
   timestamps: true
@@ -62,5 +73,6 @@ const couponSchema = new mongoose.Schema({
 
 couponSchema.index({ code: 1 });
 couponSchema.index({ isActive: 1 });
+couponSchema.index({ product: 1, isActive: 1 });
 
 module.exports = mongoose.model('Coupon', couponSchema);

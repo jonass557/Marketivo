@@ -24,8 +24,8 @@ const Checkout = () => {
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [createdOrderId, setCreatedOrderId] = useState(null);
 
-  // Mode de livraison physique (Cahier des charges 4.5)
-  const [deliveryMethod, setDeliveryMethod] = useState('STANDARD'); // 'STANDARD' | 'EXPRESS' | 'PICKUP'
+  // Mode de livraison physique (Cahier des charges 4.5) - vide par défaut sauf si le vendeur en a défini un
+  const [deliveryMethod, setDeliveryMethod] = useState(''); // '' | 'STANDARD' | 'EXPRESS' | 'PICKUP'
 
   // Code promo / Coupon
   const [appliedCoupon, setAppliedCoupon] = useState(null);
@@ -113,6 +113,45 @@ const Checkout = () => {
     item.requiresForwarder
   );
 
+  // Configuration de livraison physique du vendeur (si plusieurs vendeurs, priorité à celui qui a configuré ses modes)
+  const physicalCartItems = cartItems.filter(item => item.productType !== 'DIGITAL');
+  const vendorDeliveryConfig = physicalCartItems.find(item => item.vendor?.physicalDeliveryConfig)?.vendor?.physicalDeliveryConfig || null;
+  const deliveryModeOptions = ['STANDARD', 'EXPRESS', 'PICKUP'].map((key) => {
+    const fallback = {
+      STANDARD: { enabled: true, price: settings?.defaultShippingFee || 2000, label: 'Standard', estimatedDays: '24h - 48h', desc: 'À domicile ou au bureau' },
+      EXPRESS: { enabled: true, price: (settings?.defaultShippingFee || 2000) + 1500, label: 'Express', estimatedDays: 'Le jour même', desc: 'Livraison prioritaire garantie' },
+      PICKUP: { enabled: true, price: 0, label: 'Point Relais / Retrait', estimatedDays: 'Retrait direct', desc: 'En boutique ou point relais' }
+    }[key];
+    const custom = vendorDeliveryConfig?.modes?.[key];
+    return {
+      key,
+      enabled: custom ? custom.enabled !== false : fallback.enabled,
+      price: custom && custom.price !== undefined && custom.price !== '' && !Number.isNaN(Number(custom.price))
+        ? Number(custom.price)
+        : fallback.price,
+      label: custom?.label || fallback.label,
+      estimatedDays: custom?.estimatedDays || fallback.estimatedDays,
+      desc: fallback.desc
+    };
+  }).filter(m => m.enabled);
+
+  const vendorDefaultMethod = (
+    vendorDeliveryConfig?.defaultDeliveryMethod &&
+    deliveryModeOptions.some(m => m.key === vendorDeliveryConfig.defaultDeliveryMethod)
+  ) ? vendorDeliveryConfig.defaultDeliveryMethod : '';
+
+  useEffect(() => {
+    if (isDigitalOnly) {
+      if (deliveryMethod !== '') setDeliveryMethod('');
+      return;
+    }
+    if (vendorDefaultMethod && !deliveryMethod) {
+      setDeliveryMethod(vendorDefaultMethod);
+    } else if (deliveryMethod && !deliveryModeOptions.some(m => m.key === deliveryMethod)) {
+      setDeliveryMethod(vendorDefaultMethod || '');
+    }
+  }, [isDigitalOnly, vendorDefaultMethod, cartItems.length]);
+
   // Charger le coupon sauvegardé depuis localStorage
   useEffect(() => {
     try {
@@ -133,18 +172,27 @@ const Checkout = () => {
       setCouponError('');
       const { data } = await axios.post(`${API_URL}/api/coupons/validate`, {
         code: couponCodeInput.trim(),
-        orderAmount: cartTotal
+        cartTotal,
+        orderAmount: cartTotal,
+        items: cartItems.map(i => ({
+          id: i.id || i._id,
+          productId: i.id || i._id,
+          price: i.price,
+          quantity: i.quantity,
+          vendor: i.vendor?._id || i.vendor
+        }))
       });
       if (data?.valid) {
+        const c = data.coupon || data;
         const cData = {
-          code: data.coupon.code,
-          discountAmount: data.coupon.discountAmount,
-          discountType: data.coupon.discountType,
-          discountValue: data.coupon.discountValue
+          code: c.code,
+          discountAmount: c.discountAmount,
+          discountType: c.discountType,
+          discountValue: c.discountValue
         };
         setAppliedCoupon(cData);
         localStorage.setItem('appliedCoupon', JSON.stringify(cData));
-        toast.success(`Code promo "${data.coupon.code}" appliqué ! (-${formatPrice(data.coupon.discountAmount)})`);
+        toast.success(`Code promo "${c.code}" appliqué ! (-${formatPrice(c.discountAmount)})`);
         setCouponCodeInput('');
       }
     } catch (err) {
@@ -201,17 +249,14 @@ const Checkout = () => {
     return () => clearTimeout(timer);
   }, [cartItems, destinationCountry, carrier, customsMode, deliveryMethod, isDigitalOnly]);
 
-  // Calcul frais de livraison dynamique selon le mode choisi (Cahier des charges 4.5 & 15.4)
+  // Calcul frais de livraison dynamique selon le mode choisi ou défini par défaut par le vendeur
   const getCalculatedShipping = () => {
-    if (isDigitalOnly) return 0;
-    if (deliveryMethod === 'PICKUP') return 0;
+    if (isDigitalOnly || !deliveryMethod) return 0;
     if (isIntlCheckout && intlQuote?.shippingFeeXaf > 0) {
       return intlQuote.shippingFeeXaf;
     }
-    const base = settings?.defaultShippingFee || 2000;
-    if (cartTotal >= 50000) return deliveryMethod === 'EXPRESS' ? 1500 : 0;
-    if (deliveryMethod === 'EXPRESS') return base + 1500;
-    return base;
+    const selectedMode = deliveryModeOptions.find(m => m.key === deliveryMethod);
+    return selectedMode ? Number(selectedMode.price || 0) : 0;
   };
 
   const enableShipping = !isDigitalOnly && settings?.enableShipping !== false;
@@ -325,6 +370,10 @@ const Checkout = () => {
       setError('Veuillez sélectionner votre ville');
       return;
     }
+    if (!isDigitalOnly && deliveryModeOptions.length > 0 && !deliveryMethod) {
+      setError('Veuillez sélectionner un mode de livraison physique');
+      return;
+    }
     if (!formData.paymentMethod) {
       setError('Veuillez sélectionner un moyen de paiement');
       return;
@@ -334,7 +383,8 @@ const Checkout = () => {
 
     try {
       const orderItems = cartItems.map(item => ({
-        productId: item.id,
+        productId: item.id || item._id,
+        slug: item.slug,
         name: item.name,
         quantity: item.quantity,
         price: item.price,
@@ -360,9 +410,10 @@ const Checkout = () => {
         shippingAddress: finalAddress,
         city: finalCity,
         phone: formData.phone,
+        email: formData.email,
         paymentMethod: formData.paymentMethod,
         shippingCost,
-        deliveryMethod: isDigitalOnly ? 'DIGITAL' : deliveryMethod,
+        deliveryMethod: isDigitalOnly ? 'DIGITAL' : (deliveryMethod || 'STANDARD'),
         buyerCurrency: buyerCurrency || 'XAF',
         destinationCountry,
         shippingMode: isDigitalOnly ? 'LOCAL' : (isIntlCheckout ? (hasInternationalItems ? 'FORWARDER' : 'DIRECT_CARRIER') : 'LOCAL'),
@@ -372,8 +423,9 @@ const Checkout = () => {
         couponCode: appliedCoupon?.code,
         notes: formData.notes,
         guestCheckout: !user,
-        guestEmail: !user ? formData.email : undefined,
-        guestPhone: !user ? formData.phone : undefined
+        guestName: formData.fullName,
+        guestEmail: formData.email,
+        guestPhone: formData.phone
       }, config);
 
       const orderId = data.order?.id;
@@ -440,8 +492,9 @@ const Checkout = () => {
         setTimeout(() => setShowReviewModal(true), 1500);
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Une erreur est survenue');
-      toast.error('Échec de la commande');
+      const msg = err.response?.data?.message || 'Une erreur est survenue lors de la validation de la commande';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -1234,71 +1287,58 @@ const Checkout = () => {
               {/* Mode de livraison physique (Cahier des charges 4.5) */}
               {!isDigitalOnly && (
                 <div className="bg-white rounded-xl shadow p-6">
-                  <h2 className="text-lg font-bold mb-4 flex items-center gap-2">
-                    <Truck className="text-orange-500" size={20} />
-                    Mode de livraison physique
-                  </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                    <h2 className="text-lg font-bold flex items-center gap-2">
+                      <Truck className="text-orange-500" size={20} />
+                      Mode de livraison physique {!vendorDefaultMethod && <span className="text-red-500">*</span>}
+                    </h2>
+                    {!deliveryMethod && (
+                      <span className="text-xs font-semibold text-orange-700 bg-orange-50 border border-orange-200 px-2.5 py-1 rounded-full">
+                        Sélectionnez votre mode souhaité
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <label className={`p-4 border-2 rounded-xl cursor-pointer transition-all flex flex-col justify-between ${
-                      deliveryMethod === 'STANDARD' ? 'border-orange-500 bg-orange-50' : 'border-gray-200 hover:border-orange-200'
-                    }`}>
-                      <div className="flex items-center justify-between mb-2">
-                        <input
-                          type="radio"
-                          name="deliveryMethod"
-                          value="STANDARD"
-                          checked={deliveryMethod === 'STANDARD'}
-                          onChange={() => setDeliveryMethod('STANDARD')}
-                          className="text-orange-500 focus:ring-orange-500"
-                        />
-                        <span className="text-xs font-bold text-gray-700">Standard</span>
-                      </div>
-                      <p className="font-bold text-sm text-gray-900">24h - 48h</p>
-                      <p className="text-xs text-gray-500 mt-1">À domicile ou au bureau</p>
-                      <p className="text-xs font-bold text-orange-600 mt-2">
-                        {cartTotal >= 50000 ? 'Gratuit' : formatPrice(settings?.defaultShippingFee || 2000)}
-                      </p>
-                    </label>
-
-                    <label className={`p-4 border-2 rounded-xl cursor-pointer transition-all flex flex-col justify-between ${
-                      deliveryMethod === 'EXPRESS' ? 'border-orange-500 bg-orange-50' : 'border-gray-200 hover:border-orange-200'
-                    }`}>
-                      <div className="flex items-center justify-between mb-2">
-                        <input
-                          type="radio"
-                          name="deliveryMethod"
-                          value="EXPRESS"
-                          checked={deliveryMethod === 'EXPRESS'}
-                          onChange={() => setDeliveryMethod('EXPRESS')}
-                          className="text-orange-500 focus:ring-orange-500"
-                        />
-                        <span className="text-[11px] font-bold text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded">⚡ Express</span>
-                      </div>
-                      <p className="font-bold text-sm text-gray-900">Le jour même</p>
-                      <p className="text-xs text-gray-500 mt-1">Livraison prioritaire garantie</p>
-                      <p className="text-xs font-bold text-purple-600 mt-2">
-                        {formatPrice((settings?.defaultShippingFee || 2000) + 1500)}
-                      </p>
-                    </label>
-
-                    <label className={`p-4 border-2 rounded-xl cursor-pointer transition-all flex flex-col justify-between ${
-                      deliveryMethod === 'PICKUP' ? 'border-orange-500 bg-orange-50' : 'border-gray-200 hover:border-orange-200'
-                    }`}>
-                      <div className="flex items-center justify-between mb-2">
-                        <input
-                          type="radio"
-                          name="deliveryMethod"
-                          value="PICKUP"
-                          checked={deliveryMethod === 'PICKUP'}
-                          onChange={() => setDeliveryMethod('PICKUP')}
-                          className="text-orange-500 focus:ring-orange-500"
-                        />
-                        <span className="text-[11px] font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded">Point Relais</span>
-                      </div>
-                      <p className="font-bold text-sm text-gray-900">Retrait direct</p>
-                      <p className="text-xs text-gray-500 mt-1">En boutique partenaire</p>
-                      <p className="text-xs font-bold text-green-600 mt-2">0 FCFA (Gratuit)</p>
-                    </label>
+                    {deliveryModeOptions.map((mode) => (
+                      <label
+                        key={mode.key}
+                        className={`p-4 border-2 rounded-xl cursor-pointer transition-all flex flex-col justify-between ${
+                          deliveryMethod === mode.key ? 'border-orange-500 bg-orange-50' : 'border-gray-200 hover:border-orange-200'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <input
+                            type="radio"
+                            name="deliveryMethod"
+                            value={mode.key}
+                            checked={deliveryMethod === mode.key}
+                            onChange={() => setDeliveryMethod(mode.key)}
+                            className="text-orange-500 focus:ring-orange-500"
+                          />
+                          <div className="flex items-center gap-1">
+                            {vendorDefaultMethod === mode.key && (
+                              <span className="text-[10px] font-bold text-orange-700 bg-orange-100 px-1.5 py-0.5 rounded">Par défaut</span>
+                            )}
+                            <span className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${
+                              mode.key === 'EXPRESS'
+                                ? 'text-purple-700 bg-purple-100'
+                                : mode.key === 'PICKUP'
+                                  ? 'text-green-700 bg-green-100'
+                                  : 'text-gray-700 bg-gray-100'
+                            }`}>
+                              {mode.key === 'EXPRESS' ? '⚡ ' : ''}{mode.label}
+                            </span>
+                          </div>
+                        </div>
+                        <p className="font-bold text-sm text-gray-900">{mode.estimatedDays}</p>
+                        <p className="text-xs text-gray-500 mt-1">{mode.desc}</p>
+                        <p className={`text-xs font-bold mt-2 ${
+                          mode.price === 0 ? 'text-green-600' : mode.key === 'EXPRESS' ? 'text-purple-600' : 'text-orange-600'
+                        }`}>
+                          {mode.price === 0 ? '0 FCFA (Gratuit)' : formatPrice(mode.price)}
+                        </p>
+                      </label>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1658,7 +1698,7 @@ const Checkout = () => {
               <div className="lg:hidden">
                 <button
                   type="submit"
-                  disabled={loading || paymentLoading || !formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || !formData.paymentMethod}
+                  disabled={loading || paymentLoading || !formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod}
                   className="w-full bg-orange-500 hover:bg-orange-600 text-white py-4 rounded-xl font-bold text-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                   {loading || paymentLoading ? (
@@ -1761,9 +1801,17 @@ const Checkout = () => {
                 {enableShipping && (
                 <div className="flex justify-between text-sm">
                   <span className="text-gray-600 flex items-center gap-1">
-                    <Truck size={14} /> Livraison ({deliveryMethod === 'EXPRESS' ? 'Express' : deliveryMethod === 'PICKUP' ? 'Point Relais' : 'Standard'})
+                    <Truck size={14} /> Livraison {deliveryMethod ? `(${deliveryModeOptions.find(m => m.key === deliveryMethod)?.label || deliveryMethod})` : ''}
                   </span>
-                  <span>{shippingCost === 0 ? <span className="text-green-600 font-bold">Gratuite</span> : formatPrice(shippingCost)}</span>
+                  <span>
+                    {!deliveryMethod ? (
+                      <span className="text-amber-600 text-xs font-semibold">À sélectionner</span>
+                    ) : shippingCost === 0 ? (
+                      <span className="text-green-600 font-bold">Gratuite</span>
+                    ) : (
+                      formatPrice(shippingCost)
+                    )}
+                  </span>
                 </div>
                 )}
                 {isIntlCheckout && intlCrossBorderFee > 0 && (
@@ -1804,7 +1852,7 @@ const Checkout = () => {
               {/* Bouton de validation (desktop) */}
               <button
                 onClick={handleSubmit}
-                disabled={loading || paymentLoading || !formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || !formData.paymentMethod}
+                disabled={loading || paymentLoading || !formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod}
                 className="hidden lg:flex w-full mt-6 bg-orange-500 hover:bg-orange-600 text-white py-4 rounded-xl font-bold text-lg disabled:opacity-50 disabled:cursor-not-allowed items-center justify-center gap-2"
               >
                 {loading || paymentLoading ? (
@@ -1817,7 +1865,7 @@ const Checkout = () => {
                 )}
               </button>
 
-              {(!formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || !formData.paymentMethod) && (
+              {(!formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod) && (
                 <p className="text-xs text-red-500 text-center mt-2">
                   Veuillez remplir tous les champs obligatoires
                 </p>

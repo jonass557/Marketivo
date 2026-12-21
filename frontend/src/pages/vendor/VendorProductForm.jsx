@@ -2,7 +2,7 @@ import React, { useState, useEffect, useContext } from 'react';
 import { useNavigate, useParams, useOutletContext } from 'react-router-dom';
 import {
   Save, ArrowLeft, Upload, X, Image, Zap, Package, FileText,
-  Link as LinkIcon, Download, Video, Calendar, Key, Plus, Trash2, Box, Music, Palette, Code, Award, Globe, Sparkles
+  Link as LinkIcon, Download, Video, Calendar, Key, Plus, Trash2, Box, Music, Palette, Code, Award, Globe, Sparkles, Check, Loader
 } from 'lucide-react';
 import { INTERNATIONAL_COUNTRIES } from '../../utils/intlFormat';
 import axios from 'axios';
@@ -18,9 +18,14 @@ const VendorProductForm = () => {
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [imageUploading, setImageUploading] = useState(false);
   const [fileUploading, setFileUploading] = useState(false);
   const [error, setError] = useState('');
   const [categories, setCategories] = useState([]);
+  const [showNewCatBox, setShowNewCatBox] = useState(false);
+  const [newCatForm, setNewCatForm] = useState({ name: '', subcategories: '' });
+  const [creatingCat, setCreatingCat] = useState(false);
+  const [savingSubcat, setSavingSubcat] = useState(false);
 
   const [form, setForm] = useState({
     name: '',
@@ -137,11 +142,10 @@ const VendorProductForm = () => {
   };
 
   const handleImageUpload = async (e) => {
-    const files = Array.from(e.target.files);
-    if (form.images.length + files.length > 8) {
-      setError('Vous pouvez ajouter jusqu\'à 8 photos maximum par produit.');
-      return;
-    }
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setImageUploading(true);
+    setError('');
     for (const file of files) {
       const formData = new FormData();
       formData.append('image', file);
@@ -152,13 +156,15 @@ const VendorProductForm = () => {
         const url = data.url || data.secure_url;
         if (url) setForm(prev => ({ ...prev, images: [...prev.images, url] }));
       } catch (err) {
-        setError('Erreur upload image');
+        setError(err.response?.data?.message || 'Erreur lors de l\'upload d\'une image');
       }
     }
+    setImageUploading(false);
+    e.target.value = '';
   };
 
   const handleDigitalFileUpload = async (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
     setFileUploading(true);
     setError('');
@@ -168,17 +174,70 @@ const VendorProductForm = () => {
       const { data } = await axios.post(`${API_URL}/api/upload/file`, formData, {
         headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'multipart/form-data' }
       });
-      const url = data.fileUrl || data.url || data.secure_url;
+      const url = data?.fileUrl || data?.url || data?.secure_url || '';
+      if (!url) {
+        throw new Error('URL du fichier digital non retournée par le serveur');
+      }
       setForm(prev => ({
         ...prev,
         digitalFileUrl: url,
-        digitalFileName: data.fileName || file.name,
+        digitalFileName: data.fileName || data.name || file.name,
         digitalFileSize: `${(file.size / (1024 * 1024)).toFixed(2)} Mo`
       }));
     } catch (err) {
-      setError('Erreur lors de l\'upload du fichier');
+      setError(err.response?.data?.message || err.message || 'Erreur lors de l\'upload du fichier');
     } finally {
       setFileUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleCreateVendorCategory = async () => {
+    if (!newCatForm.name.trim()) {
+      setError('Veuillez saisir le nom de la nouvelle catégorie.');
+      return;
+    }
+    try {
+      setCreatingCat(true);
+      setError('');
+      const { data } = await axios.post(`${API_URL}/api/categories`, {
+        name: newCatForm.name.trim(),
+        type: form.productType || 'PHYSICAL',
+        subcategories: newCatForm.subcategories
+      }, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      await fetchCategories();
+      const firstSub = Array.isArray(data.subcategories) && data.subcategories.length > 0 ? data.subcategories[0] : '';
+      setForm(prev => ({
+        ...prev,
+        categoryId: data._id || data.id,
+        subcategory: firstSub
+      }));
+      setNewCatForm({ name: '', subcategories: '' });
+      setShowNewCatBox(false);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Impossible de créer la catégorie');
+    } finally {
+      setCreatingCat(false);
+    }
+  };
+
+  const handleSaveCustomSubcategory = async () => {
+    if (!form.categoryId || !form.subcategory.trim()) return;
+    try {
+      setSavingSubcat(true);
+      setError('');
+      await axios.post(`${API_URL}/api/categories/${form.categoryId}/subcategories`, {
+        subcategory: form.subcategory.trim()
+      }, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      await fetchCategories();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Impossible d\'enregistrer la sous-catégorie');
+    } finally {
+      setSavingSubcat(false);
     }
   };
 
@@ -427,9 +486,18 @@ const VendorProductForm = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-gray-700 mb-1">
-                Catégorie {isDigital ? 'Digitale' : 'Physique'} *
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-gray-700">
+                  Catégorie {isDigital ? 'Digitale' : 'Physique'} *
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowNewCatBox(!showNewCatBox)}
+                  className="text-[11px] font-bold text-blue-600 hover:underline flex items-center gap-1"
+                >
+                  <Plus size={12} /> {showNewCatBox ? 'Fermer' : 'Créer une catégorie'}
+                </button>
+              </div>
               <select
                 value={form.categoryId}
                 onChange={(e) => {
@@ -451,6 +519,36 @@ const VendorProductForm = () => {
                   <option key={c._id || c.id} value={c._id || c.id}>{c.name}</option>
                 ))}
               </select>
+
+              {showNewCatBox && (
+                <div className="mt-2 p-3 bg-blue-50/70 border border-blue-200 rounded-xl space-y-2">
+                  <p className="text-[11px] font-bold text-blue-900">
+                    Nouvelle catégorie {isDigital ? 'Digitale' : 'Physique'}
+                  </p>
+                  <input
+                    type="text"
+                    value={newCatForm.name}
+                    onChange={(e) => setNewCatForm(prev => ({ ...prev, name: e.target.value }))}
+                    placeholder="Nom de la catégorie (ex: Cosmétiques Bio, Packs Notion...)"
+                    className="w-full text-xs px-3 py-1.5 border rounded-lg bg-white"
+                  />
+                  <input
+                    type="text"
+                    value={newCatForm.subcategories}
+                    onChange={(e) => setNewCatForm(prev => ({ ...prev, subcategories: e.target.value }))}
+                    placeholder="Sous-catégories séparées par virgule (optionnel)"
+                    className="w-full text-xs px-3 py-1.5 border rounded-lg bg-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={creatingCat}
+                    onClick={handleCreateVendorCategory}
+                    className="w-full py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                  >
+                    {creatingCat ? 'Création...' : 'Enregistrer la catégorie'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>
@@ -471,26 +569,51 @@ const VendorProductForm = () => {
                     {availableSubcategories.map((sub) => (
                       <option key={sub} value={sub}>{sub}</option>
                     ))}
-                    <option value="__CUSTOM__">Autre sous-catégorie (personnalisée)...</option>
+                    <option value="__CUSTOM__">+ Créer / saisir une autre sous-catégorie...</option>
                   </select>
                   {!availableSubcategories.includes(form.subcategory) && (
-                    <input
-                      type="text"
-                      value={form.subcategory}
-                      onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
-                      placeholder={isDigital ? 'Ex: Ebook Finance, Pack Notion...' : 'Ex: Chargeur rapide, T-shirt...'}
-                      className="w-full text-xs px-3.5 py-2 border rounded-xl focus:ring-2 focus:ring-orange-500"
-                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={form.subcategory}
+                        onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
+                        placeholder={isDigital ? 'Ex: Ebook Finance, Pack Notion...' : 'Ex: Chargeur rapide, T-shirt...'}
+                        className="flex-1 text-xs px-3.5 py-2 border rounded-xl focus:ring-2 focus:ring-orange-500"
+                      />
+                      {form.categoryId && form.subcategory.trim() && (
+                        <button
+                          type="button"
+                          disabled={savingSubcat}
+                          onClick={handleSaveCustomSubcategory}
+                          className="px-2.5 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-[11px] font-bold whitespace-nowrap disabled:opacity-50"
+                          title="Ajouter à la liste des sous-catégories"
+                        >
+                          {savingSubcat ? '...' : '+ Sauver'}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : (
-                <input
-                  type="text"
-                  value={form.subcategory}
-                  onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
-                  placeholder={isDigital ? 'Ex: Ebooks, Formations, Templates...' : 'Ex: Smartphones, Chaussures...'}
-                  className="w-full text-xs px-3.5 py-2.5 border rounded-xl focus:ring-2 focus:ring-orange-500"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={form.subcategory}
+                    onChange={(e) => setForm({ ...form, subcategory: e.target.value })}
+                    placeholder={isDigital ? 'Ex: Ebooks, Formations, Templates...' : 'Ex: Smartphones, Chaussures...'}
+                    className="flex-1 text-xs px-3.5 py-2.5 border rounded-xl focus:ring-2 focus:ring-orange-500"
+                  />
+                  {form.categoryId && form.subcategory.trim() && (
+                    <button
+                      type="button"
+                      disabled={savingSubcat}
+                      onClick={handleSaveCustomSubcategory}
+                      className="px-3 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-[11px] font-bold whitespace-nowrap disabled:opacity-50"
+                    >
+                      {savingSubcat ? '...' : '+ Créer'}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -613,11 +736,18 @@ const VendorProductForm = () => {
           </div>
         </div>
 
-        {/* 3. GALERIE PHOTOS (Jusqu'à 8 photos) & VIDÉO (Cahier des charges 4.3) */}
+        {/* 3. GALERIE PHOTOS (Illimitée) & VIDÉO */}
         <div className="space-y-3 pt-2 border-t">
-          <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
-            Photos du produit ({form.images.length}/8)
-          </label>
+          <div className="flex items-center justify-between">
+            <label className="block text-xs font-bold text-gray-700 uppercase tracking-wider">
+              Photos du produit ({form.images.length} photo{form.images.length > 1 ? 's' : ''} — illimité)
+            </label>
+            {imageUploading && (
+              <span className="text-xs text-orange-600 font-semibold flex items-center gap-1.5">
+                <Loader size={13} className="animate-spin" /> Téléversement des photos en cours...
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
             {form.images.map((img, i) => (
               <div key={i} className="relative aspect-square rounded-xl overflow-hidden border">
@@ -631,13 +761,17 @@ const VendorProductForm = () => {
                 </button>
               </div>
             ))}
-            {form.images.length < 8 && (
-              <label className="aspect-square rounded-xl border-2 border-dashed border-gray-300 hover:border-orange-500 flex flex-col items-center justify-center cursor-pointer bg-gray-50 hover:bg-orange-50/40 transition-colors">
+            <label className="aspect-square rounded-xl border-2 border-dashed border-gray-300 hover:border-orange-500 flex flex-col items-center justify-center cursor-pointer bg-gray-50 hover:bg-orange-50/40 transition-colors">
+              {imageUploading ? (
+                <Loader size={18} className="text-orange-500 animate-spin mb-1" />
+              ) : (
                 <Upload size={18} className="text-gray-400 mb-1" />
-                <span className="text-[10px] text-gray-500 font-bold">Ajouter</span>
-                <input type="file" multiple accept="image/*" className="hidden" onChange={handleImageUpload} />
-              </label>
-            )}
+              )}
+              <span className="text-[10px] text-gray-500 font-bold">
+                {imageUploading ? 'Upload...' : 'Ajouter'}
+              </span>
+              <input type="file" multiple accept="image/*" className="hidden" onChange={handleImageUpload} />
+            </label>
           </div>
 
           <div>

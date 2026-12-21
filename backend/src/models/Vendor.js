@@ -261,6 +261,34 @@ const vendorSchema = new mongoose.Schema({
     enum: ['momo_mtn', 'momo_orange', 'cod', 'bank_transfer'],
     default: ['cod']
   }],
+  // Modes de livraison physique configurables par le vendeur
+  physicalDeliveryConfig: {
+    defaultDeliveryMethod: {
+      type: String,
+      enum: ['', 'STANDARD', 'EXPRESS', 'PICKUP'],
+      default: ''
+    },
+    modes: {
+      STANDARD: {
+        enabled: { type: Boolean, default: true },
+        price: { type: Number, default: 2000, min: 0 },
+        label: { type: String, default: 'Livraison Standard' },
+        estimatedDays: { type: String, default: '24h - 48h' }
+      },
+      EXPRESS: {
+        enabled: { type: Boolean, default: true },
+        price: { type: Number, default: 3500, min: 0 },
+        label: { type: String, default: 'Livraison Express' },
+        estimatedDays: { type: String, default: 'Le jour même' }
+      },
+      PICKUP: {
+        enabled: { type: Boolean, default: true },
+        price: { type: Number, default: 0, min: 0 },
+        label: { type: String, default: 'Retrait en boutique / Point relais' },
+        estimatedDays: { type: String, default: 'Immédiat' }
+      }
+    }
+  },
   // Online status
   isOnline: {
     type: Boolean,

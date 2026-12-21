@@ -2,14 +2,16 @@ const express = require('express');
 const router = express.Router();
 const {
   validateCoupon,
+  getProductCoupons,
   getCoupons,
   createCoupon,
   deleteCoupon
 } = require('../controllers/couponController');
-const { protect } = require('../middleware/auth');
+const { protect, optionalProtect } = require('../middleware/auth');
 
-// Route publique de validation d'un code promo au panier
-router.post('/validate', validateCoupon);
+// Routes publiques : validation & liste des codes promo actifs d'un produit
+router.post('/validate', optionalProtect, validateCoupon);
+router.get('/product/:productId', getProductCoupons);
 
 // Routes protégées pour gestion (Admin & Vendeurs)
 router.get('/', protect, getCoupons);

@@ -40,15 +40,24 @@ const Cart = () => {
       setCouponError('');
       const { data } = await axios.post(`${API_URL}/api/coupons/validate`, {
         code: couponCode.trim(),
-        orderAmount: cartTotal
+        cartTotal,
+        orderAmount: cartTotal,
+        items: cartItems.map((i) => ({
+          id: i.id || i._id,
+          productId: i.id || i._id,
+          price: i.price,
+          quantity: i.quantity,
+          vendor: i.vendor?._id || i.vendor
+        }))
       });
 
       if (data?.valid) {
+        const c = data.coupon || data;
         const couponData = {
-          code: data.coupon.code,
-          discountAmount: data.coupon.discountAmount,
-          discountType: data.coupon.discountType,
-          discountValue: data.coupon.discountValue
+          code: c.code,
+          discountAmount: c.discountAmount,
+          discountType: c.discountType,
+          discountValue: c.discountValue
         };
         setAppliedCoupon(couponData);
         localStorage.setItem('appliedCoupon', JSON.stringify(couponData));
@@ -75,9 +84,29 @@ const Cart = () => {
     toast.success(`${itemName} retiré du panier`);
   };
 
-  // Hybride Chariow + Jumia : calcul frais selon présence de produits physiques
+  // Hybride Chariow + Jumia : calcul frais uniquement si le vendeur a configuré un mode/prix par défaut
   const isDigitalOnly = cartItems.length > 0 && cartItems.every(item => item.productType === 'DIGITAL');
-  const shippingFee = isDigitalOnly ? 0 : (cartTotal >= 50000 ? 0 : 2500);
+  const physicalItems = cartItems.filter(item => item.productType !== 'DIGITAL');
+  const vendorDeliveryInfo = (() => {
+    if (isDigitalOnly || physicalItems.length === 0) {
+      return { hasDefault: false, fee: 0, label: '' };
+    }
+    const vendorCfgs = physicalItems
+      .map(item => item.vendor?.physicalDeliveryConfig)
+      .filter(cfg => cfg && cfg.defaultDeliveryMethod && cfg.modes?.[cfg.defaultDeliveryMethod]?.enabled !== false);
+    if (vendorCfgs.length === 0) {
+      return { hasDefault: false, fee: 0, label: '' };
+    }
+    const firstCfg = vendorCfgs[0];
+    const modeKey = firstCfg.defaultDeliveryMethod;
+    const modeObj = firstCfg.modes?.[modeKey];
+    return {
+      hasDefault: true,
+      fee: Number(modeObj?.price || 0),
+      label: modeObj?.label || modeKey
+    };
+  })();
+  const shippingFee = vendorDeliveryInfo.hasDefault ? vendorDeliveryInfo.fee : 0;
   const discountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, cartTotal) : 0;
   const total = Math.max(0, cartTotal - discountAmount) + shippingFee;
 
@@ -281,20 +310,17 @@ const Cart = () => {
                     <span className="font-bold">-{formatPrice(discountAmount)}</span>
                   </div>
                 )}
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Livraison</span>
-                  <span className="font-medium">
-                    {shippingFee === 0 ? (
-                      <span className="text-green-600 font-semibold">Gratuite</span>
-                    ) : (
-                      formatPrice(shippingFee)
-                    )}
-                  </span>
-                </div>
-                {shippingFee > 0 && (
-                  <p className="text-xs text-gray-500">
-                    Livraison gratuite à partir de 50,000 XAF
-                  </p>
+                {!isDigitalOnly && vendorDeliveryInfo.hasDefault && (
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">Livraison ({vendorDeliveryInfo.label})</span>
+                    <span className="font-medium">
+                      {shippingFee === 0 ? (
+                        <span className="text-green-600 font-semibold">Gratuite</span>
+                      ) : (
+                        formatPrice(shippingFee)
+                      )}
+                    </span>
+                  </div>
                 )}
                 {isDigitalOnly && (
                   <p className="text-xs text-purple-600 font-medium">

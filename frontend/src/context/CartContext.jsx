@@ -30,18 +30,25 @@ export const CartProvider = ({ children }) => {
 
   // Ajouter un produit au panier
   const addToCart = (product, quantity = 1) => {
+    const itemId = product.id || product._id;
+    const normalizedProduct = {
+      ...product,
+      id: itemId,
+      _id: product._id || itemId,
+    };
+
     setCartItems((prevItems) => {
-      const existingItem = prevItems.find((item) => item.id === product.id);
+      const existingItem = prevItems.find((item) => (item.id || item._id) === itemId);
       
       if (existingItem) {
         return prevItems.map((item) =>
-          item.id === product.id
-            ? { ...item, quantity: item.quantity + quantity }
+          (item.id || item._id) === itemId
+            ? { ...item, ...normalizedProduct, quantity: item.quantity + quantity }
             : item
         );
       }
       
-      return [...prevItems, { ...product, quantity }];
+      return [...prevItems, { ...normalizedProduct, quantity }];
     });
   };
 

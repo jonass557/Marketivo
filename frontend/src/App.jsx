@@ -49,6 +49,7 @@ import VendorSubscription from './pages/vendor/VendorSubscription';
 import VendorSettings from './pages/vendor/VendorSettings';
 import VendorProductForm from './pages/vendor/VendorProductForm';
 import VendorWallet from './pages/vendor/VendorWallet';
+import VendorCoupons from './pages/vendor/VendorCoupons';
 
 // Delivery Agent Dashboard
 import DeliveryDashboard from './pages/delivery/DeliveryDashboard';
@@ -170,6 +171,7 @@ function App() {
                       <Route path="products/:id/edit" element={<VendorProductForm />} />
                       <Route path="orders" element={<VendorOrders />} />
                       <Route path="wallet" element={<VendorWallet />} />
+                      <Route path="coupons" element={<VendorCoupons />} />
                       <Route path="messages" element={<Messages />} />
                       <Route path="subscription" element={<VendorSubscription />} />
                       <Route path="settings" element={<VendorSettings />} />

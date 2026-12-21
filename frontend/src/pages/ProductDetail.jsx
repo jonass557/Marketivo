@@ -30,6 +30,8 @@ const ProductDetail = () => {
   const [showVideoModal, setShowVideoModal] = useState(false);
   const [expandedModule, setExpandedModule] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [productCoupons, setProductCoupons] = useState([]);
+  const [copiedCouponCode, setCopiedCouponCode] = useState('');
 
   // État pour les avis
   const [reviews, setReviews] = useState([]);
@@ -92,6 +94,41 @@ const ProductDetail = () => {
     if (id) fetchReviews();
   }, [id]);
 
+  // Charger les codes promo actifs créés par le vendeur pour ce produit
+  useEffect(() => {
+    const fetchProductCoupons = async () => {
+      try {
+        const targetId = product?._id || id;
+        if (!targetId) return;
+        const { data } = await axios.get(`${API_URL}/api/coupons/product/${targetId}`);
+        setProductCoupons(Array.isArray(data) ? data : []);
+      } catch (err) {
+        setProductCoupons([]);
+      }
+    };
+    fetchProductCoupons();
+  }, [id, product?._id]);
+
+  // Mettre à jour dynamiquement les balises Open Graph côté client
+  useEffect(() => {
+    if (!product) return;
+    document.title = `${product.name} | Marketivo`;
+    const mainImg = product.images?.[0] || product.image || '';
+    const ensureMeta = (attr, key, val) => {
+      if (!val) return;
+      let el = document.querySelector(`meta[${attr}="${key}"]`);
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', val);
+    };
+    ensureMeta('property', 'og:title', product.name);
+    ensureMeta('property', 'og:image', mainImg);
+    ensureMeta('name', 'twitter:image', mainImg);
+  }, [product]);
+
   // Vérifier si l'utilisateur a acheté ce produit (achat vérifié)
   useEffect(() => {
     const checkCanReview = async () => {
@@ -146,7 +183,10 @@ const ProductDetail = () => {
     }
   };
 
-  const productUrl = window.location.href;
+  const shareTargetId = product?.slug || product?._id || product?.id || id;
+  const productUrl = shareTargetId
+    ? `${window.location.origin}/share/product/${encodeURIComponent(shareTargetId)}`
+    : window.location.href;
 
   const shareOnWhatsApp = () => {
     const text = `🛒 Découvrez ce produit sur Marketivo !\n\n*${product.name}*\n💰 Prix: ${formatPrice(product.price)}\n\n👉 ${productUrl}`;
@@ -282,10 +322,10 @@ const ProductDetail = () => {
               )}
             </div>
 
-            {/* Miniatures (jusqu'à 8 photos - Cahier des charges 4.3) */}
+            {/* Miniatures (toutes les photos du produit) */}
             {productImages.length > 1 && (
               <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
-                {productImages.slice(0, 8).map((img, index) => (
+                {productImages.map((img, index) => (
                   <button
                     key={index}
                     onClick={() => setSelectedImage(index)}
@@ -367,6 +407,53 @@ const ProductDetail = () => {
                   </span>
                 )}
               </div>
+
+              {/* Codes promo vendeur disponibles pour ce produit */}
+              {productCoupons.length > 0 && (
+                <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-900">
+                    <Tag size={15} className="text-emerald-600" />
+                    <span>Code(s) promo disponible(s) pour ce produit</span>
+                  </div>
+                  <div className="space-y-2">
+                    {productCoupons.map((c) => {
+                      const remaining = c.usageLimit ? Math.max(0, c.usageLimit - (c.usageCount || 0)) : null;
+                      return (
+                        <div key={c._id || c.code} className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-emerald-200">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono font-extrabold text-sm text-emerald-800 tracking-wider bg-emerald-100 px-2 py-0.5 rounded">
+                                {c.code}
+                              </span>
+                              <span className="text-xs font-bold text-orange-600">
+                                {c.discountType === 'PERCENTAGE' ? `-${c.discountValue}%` : `-${formatPrice(c.discountValue)}`}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-gray-500 mt-0.5">
+                              {remaining !== null
+                                ? `${remaining} utilisation(s) restante(s) sur ${c.usageLimit}`
+                                : 'Offre promotionnelle active'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(c.code);
+                              setCopiedCouponCode(c.code);
+                              toast.success(`Code ${c.code} copié ! Collez-le dans votre panier/paiement.`);
+                              setTimeout(() => setCopiedCouponCode(''), 2500);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg transition-colors"
+                          >
+                            {copiedCouponCode === c.code ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedCouponCode === c.code ? 'Copié !' : 'Copier'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* BANNIÈRE CHARIOW : TYPE DIGITAL & LIVRAISON */}
               {isDigital && (
