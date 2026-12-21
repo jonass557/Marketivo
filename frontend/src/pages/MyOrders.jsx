@@ -237,10 +237,15 @@ const MyOrders = () => {
   const getStatusLabel = (status) => {
     const labels = {
       PENDING: 'En attente',
-      PROCESSING: 'En cours',
-      SHIPPED: 'Expédié',
-      DELIVERED: 'Livré / Disponible',
-      CANCELLED: 'Annulé'
+      CONFIRMED: 'Confirmée',
+      PROCESSING: 'En préparation',
+      SHIPPED: 'Expédiée',
+      IN_TRANSIT: 'En transit international',
+      CUSTOMS_CLEARANCE: 'En dédouanement',
+      OUT_FOR_DELIVERY: 'En cours de livraison',
+      DELIVERED: 'Livrée / Disponible',
+      COMPLETED: 'Terminée',
+      CANCELLED: 'Annulée'
     };
     return labels[status] || status;
   };
@@ -248,9 +253,14 @@ const MyOrders = () => {
   const getStatusColor = (status) => {
     const colors = {
       PENDING: 'bg-yellow-100 text-yellow-800',
+      CONFIRMED: 'bg-blue-100 text-blue-800',
       PROCESSING: 'bg-blue-100 text-blue-800',
       SHIPPED: 'bg-purple-100 text-purple-800',
+      IN_TRANSIT: 'bg-cyan-100 text-cyan-800',
+      CUSTOMS_CLEARANCE: 'bg-amber-100 text-amber-800',
+      OUT_FOR_DELIVERY: 'bg-orange-100 text-orange-800',
       DELIVERED: 'bg-green-100 text-green-800',
+      COMPLETED: 'bg-emerald-200 text-emerald-900',
       CANCELLED: 'bg-red-100 text-red-800'
     };
     return colors[status] || 'bg-gray-100 text-gray-800';
@@ -563,10 +573,10 @@ const MyOrders = () => {
                         {/* Dossier de transit international & Litige */}
                         <div className="mt-3 flex flex-wrap gap-2">
                           <Link
-                            to="/my-shipments"
+                            to={order.shipmentFolder ? `/shipments/${order.shipmentFolder}` : '/my-shipments'}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-semibold border border-blue-200 transition"
                           >
-                            <Plane size={13} /> Suivre les dossiers de transit international (Chine ➔ Cameroun)
+                            <Plane size={13} /> {order.isInternationalOrder ? `Suivre le dossier transitaire (${order.originCountry || 'Étranger'} ➔ ${order.destinationCountry})` : 'Suivre mes dossiers internationaux'}
                           </Link>
                           <button
                             type="button"
@@ -577,8 +587,8 @@ const MyOrders = () => {
                           </button>
                         </div>
 
-                        {/* Avis si commande livrée */}
-                        {order.status === 'DELIVERED' && (
+                        {/* Avis si commande livrée ou terminée */}
+                        {(order.status === 'DELIVERED' || order.status === 'COMPLETED') && (
                           <div className="mt-3 pt-3 border-t border-gray-200">
                             <p className="text-xs font-bold text-emerald-700 mb-2">✓ Commande terminée - Laissez une évaluation :</p>
                             <div className="flex flex-wrap gap-2">

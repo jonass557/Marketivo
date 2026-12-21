@@ -24,8 +24,12 @@ const userSchema = new mongoose.Schema({
   address: String,
   phone: String,
   avatar: String,
-  // Pays de résidence, langue, devise & fuseau horaire (Section 15 International)
+  // Pays de résidence / d'origine, langue, devise & fuseau horaire (Section 15 International)
   country: {
+    type: String,
+    default: 'Cameroun'
+  },
+  originCountry: {
     type: String,
     default: 'Cameroun'
   },

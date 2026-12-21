@@ -5,7 +5,9 @@ const Forwarder = require('../models/Forwarder');
 const User = require('../models/User');
 const Settings = require('../models/Settings');
 const { createNotification } = require('./notificationController');
-const { creditAdminWallet } = require('../services/walletService');
+const { creditAdminWallet, creditOrderWallets } = require('../services/walletService');
+const Vendor = require('../models/Vendor');
+const Dispute = require('../models/Dispute');
 
 // @desc    Créer un dossier d'expédition tripartite (Section 16.3 & 16.4)
 // @route   POST /api/shipments
@@ -242,8 +244,9 @@ const getShipmentById = asyncHandler(async (req, res) => {
     (shipment.forwarder.user && shipment.forwarder.user.toString() === userId) ||
     (req.user.forwarder && shipment.forwarder._id.toString() === req.user.forwarder.toString())
   );
+  const isDeliveryAgent = req.user.role === 'DELIVERY_AGENT';
 
-  if (!isAdmin && !isBuyer && !isVendor && !isForwarder) {
+  if (!isAdmin && !isBuyer && !isVendor && !isForwarder && !isDeliveryAgent) {
     res.status(403);
     throw new Error('Non autorisé à consulter ce dossier d\'expédition');
   }
@@ -251,7 +254,142 @@ const getShipmentById = asyncHandler(async (req, res) => {
   res.json(shipment);
 });
 
-// @desc    Enregistrer la réception du colis à l'entrepôt Chine (Pesée, Volume, Photos) (Section 16.4)
+// @desc    ÉTAPE 5 : Vendeur confirme disponibilité, emballage, photos, poids, dimensions, facture & mise en expédition
+// @route   PUT /api/shipments/:id/vendor-ready
+// @access  Private (Vendeur ou Admin)
+const vendorMarkGoodsReady = asyncHandler(async (req, res) => {
+  const {
+    availabilityConfirmed = true,
+    conformityChecked = true,
+    packagingConfirmed = true,
+    weightKg = 0,
+    lengthCm = 0,
+    widthCm = 0,
+    heightCm = 0,
+    photos = [],
+    commercialInvoiceUrl = '',
+    packingListUrl = '',
+    notes = ''
+  } = req.body;
+
+  const shipment = await ShipmentFolder.findById(req.params.id).populate('forwarder', 'user companyName');
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier d\'expédition introuvable');
+  }
+
+  const isAdmin = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
+  const isVendor = req.user.role === 'VENDOR' || Boolean(req.user.vendor);
+  if (!isAdmin && !isVendor) {
+    res.status(403);
+    throw new Error('Seul le vendeur peut déclarer la marchandise prête');
+  }
+
+  if (!availabilityConfirmed || !conformityChecked || !packagingConfirmed) {
+    res.status(400);
+    throw new Error('Veuillez confirmer la disponibilité, la conformité et l\'emballage du colis.');
+  }
+
+  const cleanPhotos = Array.isArray(photos) ? photos.filter(Boolean) : [];
+  shipment.vendorPreparation = {
+    availabilityConfirmed: true,
+    conformityChecked: true,
+    packagingConfirmed: true,
+    weightKg: Number(weightKg) || shipment.estimatedWeightKg || 1,
+    dimensionsCm: {
+      length: Number(lengthCm) || 0,
+      width: Number(widthCm) || 0,
+      height: Number(heightCm) || 0
+    },
+    photos: [...new Set([...(shipment.vendorPreparation?.photos || []), ...cleanPhotos])],
+    commercialInvoiceUrl: commercialInvoiceUrl || shipment.vendorPreparation?.commercialInvoiceUrl || '',
+    packingListUrl: packingListUrl || shipment.vendorPreparation?.packingListUrl || '',
+    readyAt: new Date(),
+    notes: String(notes || '').trim()
+  };
+
+  if (Number(weightKg) > 0) {
+    shipment.estimatedWeightKg = Number(weightKg);
+  }
+  shipment.vendorAcceptedWarehouse = true;
+  shipment.status = 'IN_TRANSIT_TO_WAREHOUSE';
+
+  if (commercialInvoiceUrl) {
+    shipment.documents.push({
+      name: `Facture commerciale (${shipment.folderNumber})`,
+      type: 'COMMERCIAL_INVOICE',
+      url: commercialInvoiceUrl,
+      uploadedBy: req.user._id,
+      createdAt: new Date()
+    });
+  }
+  if (packingListUrl) {
+    shipment.documents.push({
+      name: `Liste de colisage (${shipment.folderNumber})`,
+      type: 'PACKING_LIST',
+      url: packingListUrl,
+      uploadedBy: req.user._id,
+      createdAt: new Date()
+    });
+  }
+
+  shipment.trackingUpdates.push({
+    status: 'IN_TRANSIT_TO_WAREHOUSE',
+    location: shipment.selectedWarehouse?.country || 'Pays du vendeur',
+    note: notes
+      ? `Marchandise prête pour expédition (${Number(weightKg) || shipment.estimatedWeightKg} kg) : ${notes}`
+      : `Le vendeur a emballé et déclaré la marchandise prête pour expédition (${Number(weightKg) || shipment.estimatedWeightKg} kg).`,
+    proofUrl: cleanPhotos[0] || commercialInvoiceUrl || '',
+    actorRole: isAdmin ? 'ADMIN' : 'VENDOR',
+    actorId: req.user._id,
+    timestamp: new Date()
+  });
+
+  await shipment.save();
+
+  // Mettre à jour le statut de la commande associée
+  if (shipment.order) {
+    await Order.findByIdAndUpdate(shipment.order, {
+      $set: { status: 'PROCESSING' },
+      $push: {
+        trackingHistory: {
+          status: 'PROCESSING',
+          location: 'Entrepôt Vendeur',
+          description: `Marchandise préparée et emballée par le vendeur (${shipment.folderNumber})`,
+          proofUrl: cleanPhotos[0] || '',
+          actorRole: isAdmin ? 'ADMIN' : 'VENDOR',
+          timestamp: new Date()
+        }
+      }
+    }).catch(() => {});
+  }
+
+  // Notifier le Transitaire et l'Acheteur
+  if (shipment.forwarder?.user) {
+    await createNotification(
+      'SHIPMENT',
+      `Marchandise prête à récupérer — Dossier ${shipment.folderNumber}`,
+      `Le vendeur a confirmé l'emballage et joint les photos/factures. Code colis : ${shipment.selectedWarehouse?.markingCode || shipment.folderNumber}`,
+      shipment._id,
+      shipment.forwarder.user
+    );
+  }
+  await createNotification(
+    'SHIPMENT',
+    `Votre vendeur a préparé votre colis (${shipment.folderNumber})`,
+    `La marchandise est prête pour prise en charge par votre transitaire.`,
+    shipment._id,
+    shipment.buyer
+  );
+
+  res.json({
+    success: true,
+    message: 'Marchandise déclarée prête pour expédition ! Le transitaire a été notifié.',
+    shipment
+  });
+});
+
+// @desc    ÉTAPE 6 : Enregistrer la récupération, vérification & pesée du colis à l'entrepôt (Transitaire)
 // @route   PUT /api/shipments/:id/warehouse-intake
 // @access  Private (Transitaire ou Admin)
 const updateWarehouseIntake = asyncHandler(async (req, res) => {
@@ -262,10 +400,16 @@ const updateWarehouseIntake = asyncHandler(async (req, res) => {
     heightCm,
     warehousePhotos,
     finalQuoteAmount,
-    note
+    note,
+    orderMatchVerified = true,
+    quantityVerified = true,
+    packagingCondition = 'GOOD',
+    anomalyReported = false,
+    anomalyNotes = '',
+    shipmentReference = ''
   } = req.body;
 
-  const shipment = await ShipmentFolder.findById(req.params.id);
+  const shipment = await ShipmentFolder.findById(req.params.id).populate('vendor', 'user shopName');
   if (!shipment) {
     res.status(404);
     throw new Error('Dossier d\'expédition introuvable');
@@ -286,6 +430,20 @@ const updateWarehouseIntake = asyncHandler(async (req, res) => {
   shipment.actualVolumeCbm = Math.round(volumeCbm * 1000) / 1000;
   shipment.warehouseReceivedAt = new Date();
 
+  shipment.intakeVerification = {
+    orderMatchVerified: Boolean(orderMatchVerified),
+    quantityVerified: Boolean(quantityVerified),
+    packagingCondition: ['GOOD', 'MINOR_DAMAGE', 'DAMAGED'].includes(packagingCondition) ? packagingCondition : 'GOOD',
+    anomalyReported: Boolean(anomalyReported),
+    anomalyNotes: String(anomalyNotes || '').trim(),
+    shipmentReference: String(shipmentReference || shipment.trackingNumber || shipment.folderNumber).trim(),
+    verifiedAt: new Date()
+  };
+
+  if (shipmentReference) {
+    shipment.trackingNumber = shipmentReference;
+  }
+
   if (warehousePhotos && Array.isArray(warehousePhotos) && warehousePhotos.length > 0) {
     shipment.warehousePhotos = [...new Set([...shipment.warehousePhotos, ...warehousePhotos])];
   }
@@ -295,18 +453,21 @@ const updateWarehouseIntake = asyncHandler(async (req, res) => {
     const finalAmt = Math.round(parseFloat(finalQuoteAmount));
     shipment.quote.finalAmount = finalAmt;
     shipment.quote.platformCommission = Math.round(finalAmt * 0.05); // 5% plateforme
-    shipment.quote.isAcceptedByBuyer = false; // Requiert validation acheteur sur le devis final si différent
+    shipment.quote.isAcceptedByBuyer = false;
   }
 
   shipment.status = 'RECEIVED_AT_WAREHOUSE';
 
   const billingWeight = Math.max(weight, volumetricWeightKg);
-  const intakeNote = note || `Colis inspecté à l'entrepôt. Poids réel: ${weight} kg (Volumétrique: ${Math.round(volumetricWeightKg * 10) / 10} kg, Facturé: ${Math.round(billingWeight * 10) / 10} kg). Devis final: ${shipment.quote.finalAmount.toLocaleString('fr-FR')} FCFA.`;
+  const intakeNote = note || `Colis récupéré et inspecté (${shipment.intakeVerification.shipmentReference}). Poids réel: ${weight} kg (Facturé: ${Math.round(billingWeight * 10) / 10} kg). Emballage: ${shipment.intakeVerification.packagingCondition}.${anomalyReported && anomalyNotes ? ` Anomalie: ${anomalyNotes}` : ''}`;
 
   shipment.trackingUpdates.push({
     status: 'RECEIVED_AT_WAREHOUSE',
-    location: shipment.selectedWarehouse?.city || 'Guangzhou',
+    location: shipment.selectedWarehouse?.city || 'Entrepôt Transitaire',
     note: intakeNote,
+    proofUrl: Array.isArray(warehousePhotos) ? (warehousePhotos[0] || '') : '',
+    actorRole: req.user.role === 'ADMIN' ? 'ADMIN' : 'FORWARDER',
+    actorId: req.user._id,
     timestamp: new Date()
   });
 
@@ -317,19 +478,32 @@ const updateWarehouseIntake = asyncHandler(async (req, res) => {
   if (io) {
     io.to(`user_${shipment.buyer}`).emit('shipmentUpdated', shipment);
     io.to(`shipment_${shipment._id}`).emit('shipmentUpdated', shipment);
+    if (shipment.vendor?.user) {
+      io.to(`user_${shipment.vendor.user}`).emit('shipmentUpdated', shipment);
+    }
   }
 
+  // Notifier l'Acheteur et le Vendeur (Étape 6)
   await createNotification(
     'SHIPMENT',
-    `Votre colis a été réceptionné à l'entrepôt international ! Photos et pesée finale disponibles.`,
-    `Dossier ${shipment.folderNumber}`,
+    `Colis réceptionné et vérifié par le transitaire (${shipment.folderNumber})`,
+    `Pesée réelle : ${weight} kg • Photos et rapport d'inspection ajoutés.`,
     shipment._id,
     shipment.buyer
   );
+  if (shipment.vendor?.user) {
+    await createNotification(
+      'SHIPMENT',
+      `Prise en charge confirmée par le transitaire (${shipment.folderNumber})`,
+      `Réf: ${shipment.intakeVerification.shipmentReference} • État: ${shipment.intakeVerification.packagingCondition}`,
+      shipment._id,
+      shipment.vendor.user
+    );
+  }
 
   res.json({
     success: true,
-    message: 'Réception à l\'entrepôt enregistrée avec succès',
+    message: 'Réception et vérification à l\'entrepôt enregistrées avec succès',
     shipment
   });
 });
@@ -383,16 +557,17 @@ const acceptShipmentQuote = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Mettre à jour le statut du dossier d'expédition (Les 14 statuts) (Section 16.5)
+// @desc    Mettre à jour le statut du dossier d'expédition (Étape 7 : Transport international avec date, heure et preuve)
 // @route   PUT /api/shipments/:id/status
-// @access  Private (Transitaire ou Admin)
+// @access  Private (Transitaire, Livreur ou Admin)
 const updateShipmentStatus = asyncHandler(async (req, res) => {
   const {
     status,
     location,
     note,
     trackingNumber,
-    trackingCarrier
+    trackingCarrier,
+    proofUrl = ''
   } = req.body;
 
   const validStatuses = [
@@ -400,14 +575,18 @@ const updateShipmentStatus = asyncHandler(async (req, res) => {
     'FORWARDER_SELECTED',
     'QUOTE_ACCEPTED',
     'IN_TRANSIT_TO_WAREHOUSE',
+    'PICKED_UP',
     'RECEIVED_AT_WAREHOUSE',
+    'WAITING_DEPARTURE',
     'PREPARING',
     'SHIPPED',
     'IN_TRANSIT',
     'ARRIVED_DESTINATION',
     'CUSTOMS_CLEARING',
+    'CUSTOMS_CLEARED',
     'READY_FOR_PICKUP_OR_DELIVERY',
     'DELIVERED',
+    'COMPLETED',
     'DISPUTED',
     'CANCELLED'
   ];
@@ -428,25 +607,58 @@ const updateShipmentStatus = asyncHandler(async (req, res) => {
   if (trackingCarrier) shipment.trackingCarrier = trackingCarrier;
 
   const defaultNotes = {
+    PICKED_UP: 'Colis récupéré auprès du vendeur par le transitaire.',
+    WAITING_DEPARTURE: 'Colis vérifié et en attente d\'embarquement international.',
     PREPARING: 'Colis groupé et préparé pour embarquement international.',
     SHIPPED: 'Colis expédié par fret international.',
-    IN_TRANSIT: 'En transit aérien / maritime vers le Cameroun.',
-    ARRIVED_DESTINATION: 'Arrivé à destination (Port / Aéroport de Douala).',
+    IN_TRANSIT: 'En transit international vers le pays de destination.',
+    ARRIVED_DESTINATION: 'Arrivé au pays de destination (Port / Aéroport).',
     CUSTOMS_CLEARING: 'En cours de dédouanement par le transitaire partenaire.',
-    READY_FOR_PICKUP_OR_DELIVERY: 'Dédouanement terminé ! Disponible au hub de retrait ou en cours de livraison finale.',
-    DELIVERED: 'Colis remis à l\'acheteur en mains propres.',
+    CUSTOMS_CLEARED: 'Dédouanement achevé — marchandise libérée par la douane.',
+    READY_FOR_PICKUP_OR_DELIVERY: 'En attente de livraison locale ou retrait en agence.',
+    DELIVERED: 'Colis remis à l\'acheteur avec confirmation OTP.',
+    COMPLETED: 'Commande clôturée et paiements reversés.',
     DISPUTED: 'Dossier placé en litige.',
     CANCELLED: 'Dossier d\'expédition annulé.'
   };
 
   shipment.trackingUpdates.push({
     status,
-    location: location || (status.includes('DESTINATION') ? 'Douala, Cameroun' : 'Chine'),
+    location: location || (status.includes('DESTINATION') || status.includes('CUSTOMS') ? (shipment.destinationAddress?.city || 'Pays de destination') : (shipment.selectedWarehouse?.city || 'Entrepôt')),
     note: note || defaultNotes[status] || `Mise à jour du statut : ${status}`,
+    proofUrl: String(proofUrl || '').trim(),
+    actorRole: req.user.role || 'FORWARDER',
+    actorId: req.user._id,
     timestamp: new Date()
   });
 
   await shipment.save();
+
+  // Synchroniser le statut sur la commande associée
+  if (shipment.order) {
+    const orderStatusMap = {
+      SHIPPED: 'SHIPPED',
+      IN_TRANSIT: 'IN_TRANSIT',
+      ARRIVED_DESTINATION: 'IN_TRANSIT',
+      CUSTOMS_CLEARING: 'CUSTOMS_CLEARANCE',
+      CUSTOMS_CLEARED: 'CUSTOMS_CLEARANCE',
+      READY_FOR_PICKUP_OR_DELIVERY: 'OUT_FOR_DELIVERY'
+    };
+    const mappedOrderStatus = orderStatusMap[status];
+    await Order.findByIdAndUpdate(shipment.order, {
+      ...(mappedOrderStatus ? { $set: { status: mappedOrderStatus, ...(trackingNumber ? { trackingNumber } : {}) } } : {}),
+      $push: {
+        trackingHistory: {
+          status: mappedOrderStatus || status,
+          location: location || 'Transit international',
+          description: note || defaultNotes[status] || status,
+          proofUrl: String(proofUrl || '').trim(),
+          actorRole: req.user.role || 'FORWARDER',
+          timestamp: new Date()
+        }
+      }
+    }).catch(() => {});
+  }
 
   const io = req.app.get('io');
   if (io) {
@@ -469,6 +681,184 @@ const updateShipmentStatus = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     message: `Statut mis à jour vers ${status}`,
+    shipment
+  });
+});
+
+// @desc    ÉTAPE 8 : Dédouanement dans le pays de destination (documents, droits & taxes, libération)
+// @route   PUT /api/shipments/:id/customs
+// @access  Private (Transitaire ou Admin)
+const updateCustomsClearance = asyncHandler(async (req, res) => {
+  const {
+    status = 'IN_PROGRESS',
+    dutiesAndTaxesPaidXaf = 0,
+    taxReceiptUrl = '',
+    declarationDocUrl = '',
+    notes = '',
+    extraFeeAmount = 0,
+    extraFeeReason = ''
+  } = req.body;
+
+  const validCustoms = ['PENDING', 'IN_PROGRESS', 'TAX_PAYMENT_REQUIRED', 'CLEARED'];
+  if (!validCustoms.includes(status)) {
+    res.status(400);
+    throw new Error('Statut de dédouanement invalide');
+  }
+
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier d\'expédition introuvable');
+  }
+
+  shipment.customsClearance = {
+    ...(shipment.customsClearance?.toObject?.() || shipment.customsClearance || {}),
+    status,
+    dutiesAndTaxesPaidXaf: Number(dutiesAndTaxesPaidXaf) || shipment.customsClearance?.dutiesAndTaxesPaidXaf || 0,
+    taxReceiptUrl: taxReceiptUrl || shipment.customsClearance?.taxReceiptUrl || '',
+    notes: notes || shipment.customsClearance?.notes || '',
+    ...(status === 'CLEARED' ? { clearedAt: new Date() } : {})
+  };
+
+  if (declarationDocUrl) {
+    shipment.documents.push({
+      name: `Déclaration en douane (${shipment.folderNumber})`,
+      type: 'CUSTOMS_DECLARATION',
+      url: declarationDocUrl,
+      uploadedBy: req.user._id,
+      createdAt: new Date()
+    });
+  }
+  if (taxReceiptUrl) {
+    shipment.documents.push({
+      name: `Quittance droits & taxes (${shipment.folderNumber})`,
+      type: 'CUSTOMS_DECLARATION',
+      url: taxReceiptUrl,
+      uploadedBy: req.user._id,
+      createdAt: new Date()
+    });
+  }
+
+  if (Number(extraFeeAmount) > 0 && extraFeeReason) {
+    shipment.quote.additionalFees = shipment.quote.additionalFees || [];
+    shipment.quote.additionalFees.push({
+      reason: `Douane : ${extraFeeReason}`,
+      amount: Math.round(Number(extraFeeAmount)),
+      isApproved: false
+    });
+  }
+
+  const nextShipmentStatus = status === 'CLEARED' ? 'CUSTOMS_CLEARED' : 'CUSTOMS_CLEARING';
+  shipment.status = nextShipmentStatus;
+
+  shipment.trackingUpdates.push({
+    status: nextShipmentStatus,
+    location: shipment.destinationAddress?.city || 'Douane Pays Destination',
+    note: status === 'CLEARED'
+      ? `Dédouanement terminé et marchandise libérée ! Droits acquittés : ${Number(dutiesAndTaxesPaidXaf || 0).toLocaleString('fr-FR')} FCFA. ${notes}`
+      : `Formalités douanières (${status}) : ${notes || 'Traitement douanier en cours'}`,
+    proofUrl: taxReceiptUrl || declarationDocUrl || '',
+    actorRole: req.user.role === 'ADMIN' ? 'ADMIN' : 'FORWARDER',
+    actorId: req.user._id,
+    timestamp: new Date()
+  });
+
+  await shipment.save();
+
+  await createNotification(
+    'SHIPMENT',
+    status === 'CLEARED'
+      ? `Marchandise dédouanée et libérée (${shipment.folderNumber}) !`
+      : `Mise à jour douane (${shipment.folderNumber})`,
+    notes || `Statut douane : ${status}`,
+    shipment._id,
+    shipment.buyer
+  );
+
+  res.json({
+    success: true,
+    message: status === 'CLEARED' ? 'Marchandise confirmée dédouanée !' : 'Informations douanières mises à jour.',
+    shipment
+  });
+});
+
+// @desc    ÉTAPE 9 : Organisation de la livraison locale après dédouanement (Domicile ou Retrait Agence)
+// @route   PUT /api/shipments/:id/local-delivery
+// @access  Private (Transitaire ou Admin)
+const arrangeLocalDelivery = asyncHandler(async (req, res) => {
+  const {
+    deliveryOption = 'HOME_DELIVERY',
+    agencyAddress = '',
+    localDriverName = '',
+    localDriverPhone = '',
+    deliveryAgentUserId = null,
+    estimatedDeliveryDate = ''
+  } = req.body;
+
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier d\'expédition introuvable');
+  }
+
+  shipment.localDelivery = {
+    ...(shipment.localDelivery?.toObject?.() || shipment.localDelivery || {}),
+    deliveryOption: deliveryOption === 'AGENCY_PICKUP' ? 'AGENCY_PICKUP' : 'HOME_DELIVERY',
+    agencyAddress: String(agencyAddress || '').trim(),
+    localDriverName: String(localDriverName || '').trim(),
+    localDriverPhone: String(localDriverPhone || '').trim(),
+    deliveryAgentUser: deliveryAgentUserId || null,
+    estimatedDeliveryDate: String(estimatedDeliveryDate || '').trim(),
+    dispatchedAt: new Date()
+  };
+
+  shipment.status = 'READY_FOR_PICKUP_OR_DELIVERY';
+
+  const modeLabel = deliveryOption === 'AGENCY_PICKUP'
+    ? `Retrait disponible en agence (${agencyAddress || shipment.destinationAddress?.city || 'Point de collecte'})`
+    : `Livraison à domicile programmée${localDriverName ? ` (Livreur: ${localDriverName} ${localDriverPhone})` : ''}`;
+
+  shipment.trackingUpdates.push({
+    status: 'READY_FOR_PICKUP_OR_DELIVERY',
+    location: shipment.destinationAddress?.city || 'Destination Finale',
+    note: `${modeLabel}${estimatedDeliveryDate ? ` • Date estimée : ${estimatedDeliveryDate}` : ''}`,
+    actorRole: req.user.role === 'ADMIN' ? 'ADMIN' : 'FORWARDER',
+    actorId: req.user._id,
+    timestamp: new Date()
+  });
+
+  await shipment.save();
+
+  if (shipment.order) {
+    await Order.findByIdAndUpdate(shipment.order, {
+      $set: {
+        status: 'OUT_FOR_DELIVERY',
+        ...(deliveryAgentUserId ? { localDeliveryAgent: deliveryAgentUserId } : {})
+      },
+      $push: {
+        trackingHistory: {
+          status: 'OUT_FOR_DELIVERY',
+          location: shipment.destinationAddress?.city || 'Destination Finale',
+          description: modeLabel,
+          actorRole: req.user.role === 'ADMIN' ? 'ADMIN' : 'FORWARDER',
+          timestamp: new Date()
+        }
+      }
+    }).catch(() => {});
+  }
+
+  // Notification à l'acheteur avec son code OTP unique (Étape 9 & 10)
+  await createNotification(
+    'SHIPMENT',
+    `Votre colis ${shipment.folderNumber} est arrivé et prêt pour livraison !`,
+    `${modeLabel}. Votre code secret OTP de remise : ${shipment.deliveryConfirmationCode} (à communiquer uniquement après inspection du colis).`,
+    shipment._id,
+    shipment.buyer
+  );
+
+  res.json({
+    success: true,
+    message: 'Livraison locale / retrait programmé et acheteur notifié avec code OTP.',
     shipment
   });
 });
@@ -563,11 +953,11 @@ const uploadShipmentDocument = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Confirmer la livraison et libérer le séquestre au transitaire via Code à 6 chiffres (Section 16.6)
+// @desc    ÉTAPE 10 : Confirmer la livraison par code OTP à 6 chiffres et enregistrer la preuve
 // @route   POST /api/shipments/:id/confirm-delivery
-// @access  Private (Transitaire, Acheteur ou Admin)
+// @access  Private (Transitaire, Livreur, Acheteur ou Admin)
 const confirmShipmentDelivery = asyncHandler(async (req, res) => {
-  const { deliveryCode } = req.body;
+  const { deliveryCode = '', deliveryProofPhotoUrl = '', finalizeNow = false } = req.body;
 
   const shipment = await ShipmentFolder.findById(req.params.id);
   if (!shipment) {
@@ -578,48 +968,186 @@ const confirmShipmentDelivery = asyncHandler(async (req, res) => {
   const isBuyer = shipment.buyer.toString() === req.user._id.toString();
   const isAdmin = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
 
-  // Si c'est le transitaire qui valide la livraison, le code secret fourni par l'acheteur est obligatoire
+  // Le transitaire ou le livreur DOIT saisir le code OTP à 6 chiffres fourni par l'acheteur
   if (!isBuyer && !isAdmin) {
     if (!deliveryCode || deliveryCode.trim() !== shipment.deliveryConfirmationCode) {
       res.status(400);
-      throw new Error('Code de confirmation de livraison incorrect. Demandez le code à 6 chiffres à l\'acheteur.');
+      throw new Error('Code OTP de confirmation incorrect. Demandez le code à 6 chiffres à l\'acheteur après inspection du colis.');
     }
   }
+
+  const settings = await Settings.findById('main').lean();
+  const claimHours = Number(settings?.internationalClaimWindowHours || 48);
 
   shipment.status = 'DELIVERED';
-  shipment.deliveredAt = new Date();
-  shipment.transitPaymentStatus = 'RELEASED_TO_FORWARDER';
-
-  // Créditer le walletBalance réel du transitaire + commission plateforme vers AdminWallet (Section 16.6)
-  const platformComm = shipment.quote?.platformCommission || 0;
-  if (shipment.forwarder) {
-    const netPayout = Math.max(0, (shipment.quote?.finalAmount || 0) - platformComm);
-    await Forwarder.findByIdAndUpdate(shipment.forwarder, {
-      $inc: {
-        walletBalance: netPayout,
-        totalEarned: netPayout,
-        totalShipments: 1,
-        completedShipments: 1
-      }
-    });
-  }
-  if (platformComm > 0) {
-    try {
-      await creditAdminWallet({
-        type: 'COMMISSION_REVENUE',
-        amount: Math.round(platformComm),
-        reference: shipment.folderNumber,
-        description: `Commission plateforme sur dossier transit ${shipment.folderNumber}`
-      });
-    } catch (wErr) {
-      console.error('Erreur crédit commission transit AdminWallet:', wErr);
-    }
-  }
+  shipment.deliveredAt = shipment.deliveredAt || new Date();
+  shipment.claimWindowEndsAt = shipment.claimWindowEndsAt || new Date(Date.now() + claimHours * 3600 * 1000);
+  shipment.localDelivery = {
+    ...(shipment.localDelivery?.toObject?.() || shipment.localDelivery || {}),
+    otpVerifiedAt: new Date(),
+    otpVerifiedBy: req.user._id,
+    ...(deliveryProofPhotoUrl ? { deliveryProofPhotoUrl } : {})
+  };
 
   shipment.trackingUpdates.push({
     status: 'DELIVERED',
-    location: shipment.destinationAddress?.city || 'Douala, Cameroun',
-    note: `Colis remis avec succès au destinataire final. Frais de transit débloqués et versés au transitaire (Escrow Released).`,
+    location: shipment.destinationAddress?.city || 'Destination Finale',
+    note: `Livraison confirmée par code OTP${deliveryProofPhotoUrl ? ' avec preuve photo' : ''}. Fenêtre de vérification ouverte jusqu'au ${shipment.claimWindowEndsAt.toLocaleDateString('fr-FR')}.`,
+    proofUrl: deliveryProofPhotoUrl || '',
+    actorRole: req.user.role || (isBuyer ? 'BUYER' : 'FORWARDER'),
+    actorId: req.user._id,
+    timestamp: new Date()
+  });
+
+  await shipment.save();
+
+  if (shipment.order) {
+    await Order.findByIdAndUpdate(shipment.order, {
+      $set: {
+        status: 'DELIVERED',
+        paymentStatus: 'PAID',
+        claimWindowEndsAt: shipment.claimWindowEndsAt
+      },
+      $push: {
+        trackingHistory: {
+          status: 'DELIVERED',
+          location: shipment.destinationAddress?.city || 'Destination Finale',
+          description: 'Colis remis avec confirmation OTP.',
+          proofUrl: deliveryProofPhotoUrl || '',
+          actorRole: req.user.role || 'FORWARDER',
+          timestamp: new Date()
+        }
+      }
+    }).catch(() => {});
+  }
+
+  // Si l'acheteur (ou admin) confirme conformité immédiate sans litige, libérer directement (Étape 11)
+  if (finalizeNow && (isBuyer || isAdmin) && !shipment.dispute?.isOpen) {
+    req.params.id = shipment._id.toString();
+    return finalizeShipmentAndRelease(req, res);
+  }
+
+  const io = req.app.get('io');
+  if (io) {
+    io.to(`shipment_${shipment._id}`).emit('shipmentDelivered', shipment);
+    io.to(`user_${shipment.buyer}`).emit('shipmentUpdated', shipment);
+  }
+
+  await createNotification(
+    'SHIPMENT',
+    `Colis livré (${shipment.folderNumber}) — Vérifiez la conformité`,
+    `Vous pouvez confirmer la conformité définitive ou ouvrir un litige avant le ${shipment.claimWindowEndsAt.toLocaleDateString('fr-FR')}.`,
+    shipment._id,
+    shipment.buyer
+  );
+
+  res.json({
+    success: true,
+    message: 'Livraison OTP enregistrée ! L\'acheteur peut maintenant clôturer définitivement la commande ou ouvrir une réclamation.',
+    shipment
+  });
+});
+
+// @desc    ÉTAPE 11 : Clôture définitive ("Terminée") et reversement des paiements (Vendeur, Transitaire, Commissions)
+// @route   POST /api/shipments/:id/finalize
+// @access  Private (Acheteur, Admin, ou Transitaire/Vendeur après expiration délai réclamation)
+const finalizeShipmentAndRelease = asyncHandler(async (req, res) => {
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier d\'expédition introuvable');
+  }
+
+  if (shipment.status === 'COMPLETED' && shipment.forwarderPayoutReleased) {
+    return res.json({ success: true, message: 'Commande déjà finalisée et paiements reversés.', shipment });
+  }
+
+  const order = shipment.order ? await Order.findById(shipment.order) : null;
+  if (shipment.dispute?.isOpen || shipment.status === 'DISPUTED' || order?.payoutFrozen) {
+    res.status(400);
+    throw new Error('Impossible de libérer les fonds : un litige actif gèle actuellement le versement.');
+  }
+
+  const isBuyer = shipment.buyer.toString() === req.user._id.toString();
+  const isAdmin = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
+  const windowExpired = shipment.claimWindowEndsAt && new Date() >= new Date(shipment.claimWindowEndsAt);
+
+  if (!isBuyer && !isAdmin) {
+    if (shipment.status !== 'DELIVERED') {
+      res.status(400);
+      throw new Error('La livraison OTP doit d\'abord être confirmée avant la libération des fonds.');
+    }
+    if (!windowExpired) {
+      res.status(400);
+      throw new Error('Le délai de réclamation acheteur n\'est pas encore expiré.');
+    }
+  }
+
+  // 1. Reverser le montant dû au transitaire + commission plateforme
+  if (!shipment.forwarderPayoutReleased) {
+    const platformComm = shipment.quote?.platformCommission || 0;
+    if (shipment.forwarder) {
+      const netPayout = Math.max(0, (shipment.quote?.finalAmount || 0) - platformComm);
+      await Forwarder.findByIdAndUpdate(shipment.forwarder, {
+        $inc: {
+          walletBalance: netPayout,
+          totalEarned: netPayout,
+          totalShipments: 1,
+          completedShipments: 1
+        }
+      });
+    }
+    if (platformComm > 0) {
+      try {
+        await creditAdminWallet({
+          type: 'COMMISSION_REVENUE',
+          amount: Math.round(platformComm),
+          reference: shipment.folderNumber,
+          description: `Commission plateforme sur prestation transitaire (${shipment.folderNumber})`
+        });
+      } catch (wErr) {
+        console.error('Erreur crédit commission transit AdminWallet:', wErr);
+      }
+    }
+    shipment.forwarderPayoutReleased = true;
+    shipment.transitPaymentStatus = 'RELEASED_TO_FORWARDER';
+  }
+
+  // 2. Reverser au vendeur + commission marketplace sur la commande associée
+  if (order) {
+    order.status = 'COMPLETED';
+    order.escrowStatus = 'RELEASED';
+    order.paymentStatus = 'PAID';
+    order.completedAt = new Date();
+    (order.subOrders || []).forEach((sub) => {
+      sub.status = 'DELIVERED';
+      sub.escrowStatus = 'RELEASED';
+    });
+    order.trackingHistory.push({
+      status: 'COMPLETED',
+      location: shipment.destinationAddress?.city || 'Destination',
+      description: 'Commande terminée : versements vendeur, transitaire et commissions plateforme libérés.',
+      actorRole: isBuyer ? 'BUYER' : (isAdmin ? 'ADMIN' : 'SYSTEM'),
+      timestamp: new Date()
+    });
+    await order.save();
+    try {
+      await creditOrderWallets(order, { digitalOnly: false });
+    } catch (wErr) {
+      console.error('Erreur crédit vendeur étape 11:', wErr);
+    }
+    shipment.vendorPayoutReleased = true;
+  }
+
+  shipment.status = 'COMPLETED';
+  shipment.deliveredAt = shipment.deliveredAt || new Date();
+  shipment.finalizedAt = new Date();
+  shipment.trackingUpdates.push({
+    status: 'COMPLETED',
+    location: shipment.destinationAddress?.city || 'Destination Finale',
+    note: 'Commande passée au statut « Terminée ». Paiements vendeur, transitaire et commissions marketplace reversés.',
+    actorRole: isBuyer ? 'BUYER' : (isAdmin ? 'ADMIN' : 'SYSTEM'),
+    actorId: req.user._id,
     timestamp: new Date()
   });
 
@@ -631,17 +1159,9 @@ const confirmShipmentDelivery = asyncHandler(async (req, res) => {
     io.to(`user_${shipment.buyer}`).emit('shipmentUpdated', shipment);
   }
 
-  await createNotification(
-    'SHIPMENT',
-    `Livraison terminée pour le dossier ${shipment.folderNumber}. Merci d'avoir utilisé notre réseau de transitaires partenaires !`,
-    `Livraison Confirmée`,
-    shipment._id,
-    shipment.buyer
-  );
-
   res.json({
     success: true,
-    message: 'Livraison confirmée avec succès ! Les fonds du transit ont été libérés au transitaire.',
+    message: 'Commande terminée ! Tous les reversements (vendeur, transitaire, commissions) ont été exécutés.',
     shipment
   });
 });
@@ -774,10 +1294,58 @@ const openShipmentDispute = asyncHandler(async (req, res) => {
     status: 'DISPUTED',
     location: shipment.selectedWarehouse?.city || 'Transit',
     note: `Litige tripartite ouvert (${reason}) : ${description}`,
+    proofUrl: Array.isArray(evidenceUrls) ? (evidenceUrls[0] || '') : '',
+    actorRole: req.user.role || 'BUYER',
+    actorId: req.user._id,
     timestamp: new Date()
   });
   await shipment.save();
-  res.json({ success: true, message: 'Litige tripartite ouvert', shipment });
+
+  // Geler les paiements sur la commande et synchroniser dans le centre de litiges Admin
+  if (shipment.order) {
+    await Order.findByIdAndUpdate(shipment.order, {
+      $set: { payoutFrozen: true, escrowStatus: 'DISPUTED' }
+    }).catch(() => {});
+
+    const reasonMap = {
+      LOST_PARCEL: 'LOST_PARCEL',
+      DAMAGED_PARCEL: 'DAMAGED_PARCEL',
+      DELAY: 'DELIVERY_DELAY',
+      FEE_DISPUTED: 'UNANNOUNCED_FEES',
+      WRONG_PRODUCT: 'WRONG_ITEM',
+      DEFECTIVE: 'ITEM_DEFECTIVE',
+      NOT_RECEIVED: 'ITEM_NOT_RECEIVED'
+    };
+    const existingDisp = await Dispute.findOne({ order: shipment.order, status: { $in: ['OPEN', 'UNDER_REVIEW'] } });
+    if (!existingDisp && shipment.vendor) {
+      const openedRole = ['VENDOR', 'FORWARDER', 'ADMIN'].includes(req.user.role) ? req.user.role : 'BUYER';
+      await Dispute.create({
+        order: shipment.order,
+        shipmentFolder: shipment._id,
+        buyer: shipment.buyer,
+        vendor: shipment.vendor,
+        forwarder: shipment.forwarder || null,
+        openedBy: req.user._id,
+        openedByRole: openedRole,
+        payoutFrozen: true,
+        reason: reasonMap[reason] || 'OTHER',
+        description: `[Dossier ${shipment.folderNumber}] ${description}`,
+        attachments: Array.isArray(evidenceUrls) ? evidenceUrls.filter(Boolean) : [],
+        evidencePhotos: Array.isArray(evidenceUrls) ? evidenceUrls.filter(Boolean) : [],
+        isCrossBorder: true,
+        mediationMessages: [{
+          sender: req.user._id,
+          senderRole: openedRole,
+          senderName: req.user.fullName || openedRole,
+          text: description,
+          attachments: Array.isArray(evidenceUrls) ? evidenceUrls.filter(Boolean) : []
+        }],
+        status: 'OPEN'
+      }).catch(() => {});
+    }
+  }
+
+  res.json({ success: true, message: 'Litige tripartite ouvert et paiements suspendus en attente d\'examen.', shipment });
 });
 
 // @desc    Arbitrer un litige tripartite (Admin)
@@ -828,9 +1396,12 @@ module.exports = {
   createShipmentFolder,
   getMyShipments,
   getShipmentById,
+  vendorMarkGoodsReady,
   updateWarehouseIntake,
   acceptShipmentQuote,
   updateShipmentStatus,
+  updateCustomsClearance,
+  arrangeLocalDelivery,
   vendorWarehouseDecision,
   proposeAdditionalFee,
   respondAdditionalFee,
@@ -839,5 +1410,6 @@ module.exports = {
   addThreePartyMessage,
   uploadShipmentDocument,
   confirmShipmentDelivery,
+  finalizeShipmentAndRelease,
   adminGetAllShipments
 };

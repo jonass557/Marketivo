@@ -602,8 +602,10 @@ const getVendorOrders = asyncHandler(async (req, res) => {
   if (status) query.status = status;
 
   const orders = await Order.find(query)
-    .populate('user', 'fullName email phone')
-    .populate('items.product')
+    .populate('user', 'fullName email phone country')
+    .populate('items.product', 'name images price slug originCountry productType')
+    .populate('shipmentFolder', 'folderNumber status selectedWarehouse vendorPreparation actualWeightKg deliveryConfirmationCode')
+    .populate('forwarder', 'companyName phone email')
     .sort({ createdAt: -1 })
     .skip(skip)
     .limit(parseInt(limit))

@@ -7,6 +7,8 @@ const User = require('../models/User');
 const Coupon = require('../models/Coupon');
 const Settings = require('../models/Settings');
 const UserSubscription = require('../models/UserSubscription');
+const Forwarder = require('../models/Forwarder');
+const ShipmentFolder = require('../models/ShipmentFolder');
 const { sendOrderNotifications, generateWhatsAppLink } = require('../services/notificationService');
 const { createNotification } = require('./notificationController');
 const { addPendingEscrowToVendors, creditOrderWallets } = require('../services/walletService');
@@ -84,10 +86,13 @@ const createOrder = asyncHandler(async (req, res) => {
     items,
     shippingAddress,
     city,
+    postalCode = '',
     phone,
     paymentMethod,
     shippingCost = 0,
     serviceFee = 0,
+    localDeliveryFee = 0,
+    insuranceSelected = false,
     couponCode = '',
     notes,
     guestName,
@@ -100,7 +105,12 @@ const createOrder = asyncHandler(async (req, res) => {
     shippingMode = 'LOCAL',
     carrier = '',
     customsMode = 'DAP',
-    gdprConsent = true
+    gdprConsent = true,
+    selectedForwarderId = null,
+    autoAssignForwarder = false,
+    forwarderTransportMode = 'AIR_FREIGHT',
+    isExternalForwarder = false,
+    externalForwarderDetails = null
   } = req.body;
 
   if (!items || items.length === 0) {
@@ -146,6 +156,7 @@ const createOrder = asyncHandler(async (req, res) => {
   // Enrichir les articles avec les métadonnées vendeur et digitales
   let totalCommission = 0;
   let hasInternationalPhysical = false;
+  let primaryOriginCountry = '';
   const vendorMonthlyTotals = {};
   const enrichedItems = await Promise.all(items.map(async (item) => {
     const rawProdRef = item.productId || item.id || item._id;
@@ -186,7 +197,11 @@ const createOrder = asyncHandler(async (req, res) => {
         throw new Error(`"${product.name}" est interdit à l'importation vers ${destCountry} (${prohibitedCheck.blockedKeywords.join(', ')}).`);
       }
 
-      if (product.productType !== 'DIGITAL' && product.originCountry && product.originCountry.toLowerCase() !== destCountry.toLowerCase()) {
+      const itemOrigin = String(product.originCountry || product.vendor?.country || 'Cameroun').trim();
+      if (!primaryOriginCountry && product.productType !== 'DIGITAL') {
+        primaryOriginCountry = itemOrigin;
+      }
+      if (product.productType !== 'DIGITAL' && (itemOrigin.toLowerCase() !== destCountry.toLowerCase() || product.requiresForwarder)) {
         hasInternationalPhysical = true;
       }
       originalCurrency = product.originalCurrency || 'XAF';
@@ -356,10 +371,12 @@ const createOrder = asyncHandler(async (req, res) => {
   const actualShippingCost = isDigitalOnly
     ? 0
     : (parseFloat(shippingCost) > 0 ? parseFloat(shippingCost) : intlQuote.shippingFeeXaf);
+  const actualLocalDeliveryFee = isDigitalOnly ? 0 : (parseFloat(localDeliveryFee) || 0);
   const actualServiceFee = parseFloat(serviceFee) || 0;
   const customsCharged = isDigitalOnly ? 0 : (intlQuote.dutyChargedAtCheckoutXaf || 0);
   const crossBorderFee = isDigitalOnly ? 0 : (intlQuote.crossBorderFeeXaf || 0);
-  const total = Math.max(0, subtotal + actualShippingCost + actualServiceFee + customsCharged + crossBorderFee - discountAmount);
+  const insuranceFeeAmt = (!isDigitalOnly && insuranceSelected) ? Math.round((subtotal * 2.5) / 100) : 0;
+  const total = Math.max(0, subtotal + actualShippingCost + actualLocalDeliveryFee + actualServiceFee + customsCharged + crossBorderFee + insuranceFeeAmt - discountAmount);
 
   const cleanBuyerCurrency = String(buyerCurrency || 'XAF').toUpperCase().trim();
   const ratesMap = settings?.exchangeRates || {};
@@ -408,8 +425,28 @@ const createOrder = asyncHandler(async (req, res) => {
     };
   }));
 
-  // Paramètres séquestre (Escrow adapté à l'international - Section 15.3)
-  const isIntlOrder = Boolean(intlQuote.isInternational || hasInternationalPhysical);
+  // Paramètres séquestre & attribution transitaire (Commandes Locales vs Internationales)
+  const isIntlOrder = Boolean(!isDigitalOnly && (intlQuote.isInternational || hasInternationalPhysical));
+  const resolvedOrderScope = isDigitalOnly ? 'DIGITAL' : (isIntlOrder ? 'INTERNATIONAL' : 'LOCAL');
+
+  let resolvedForwarderDoc = null;
+  if (isIntlOrder && !isExternalForwarder) {
+    if (selectedForwarderId && mongoose.Types.ObjectId.isValid(String(selectedForwarderId))) {
+      resolvedForwarderDoc = await Forwarder.findOne({ _id: selectedForwarderId, status: 'APPROVED' });
+    }
+    if (!resolvedForwarderDoc && (autoAssignForwarder || !selectedForwarderId)) {
+      resolvedForwarderDoc = await Forwarder.findOne({
+        status: 'APPROVED',
+        isVerified: true,
+        'routes.originCountry': new RegExp(primaryOriginCountry || 'Chine', 'i'),
+        'routes.destinationCountry': new RegExp(destCountry || 'Cameroun', 'i')
+      }).sort({ rating: -1, totalShipments: -1 });
+      if (!resolvedForwarderDoc) {
+        resolvedForwarderDoc = await Forwarder.findOne({ status: 'APPROVED' }).sort({ isVerified: -1, rating: -1 });
+      }
+    }
+  }
+
   const escrowDays = isIntlOrder
     ? (settings?.internationalEscrowHoldDays || 14)
     : (settings?.escrowHoldDays || 3);
@@ -452,23 +489,38 @@ const createOrder = asyncHandler(async (req, res) => {
     totalAmount: total,
     shippingAddress: shippingAddress || (isDigitalOnly ? 'Livraison Numérique Instantanée' : 'Non spécifiée'),
     city: city || (isDigitalOnly ? 'Numérique' : ''),
+    postalCode: String(postalCode || '').trim(),
     phone: phone || (req.user ? req.user.phone : guestPhone) || '',
     notes,
     paymentMethod: paymentMethod || 'cod',
     deliveryMethod,
     deliveryCode,
+    orderScope: resolvedOrderScope,
+    originCountry: primaryOriginCountry || 'Cameroun',
     buyerCurrency: cleanBuyerCurrency,
     buyerCurrencyRate,
     totalInBuyerCurrency,
     destinationCountry: destCountry,
     isInternationalOrder: isIntlOrder,
-    shippingMode: isDigitalOnly ? 'LOCAL' : (['LOCAL', 'DIRECT_CARRIER', 'PARTNER_HUB', 'FORWARDER'].includes(shippingMode) ? shippingMode : (isIntlOrder ? 'DIRECT_CARRIER' : 'LOCAL')),
+    shippingMode: isDigitalOnly ? 'LOCAL' : (['LOCAL', 'DIRECT_CARRIER', 'PARTNER_HUB', 'FORWARDER'].includes(shippingMode) ? shippingMode : (isIntlOrder ? 'FORWARDER' : 'LOCAL')),
     carrier: carrier || intlQuote.carrierCode || '',
     estimatedDeliveryRange: intlQuote.estimatedDeliveryRange || '',
     customsMode: customsMode === 'DDP' ? 'DDP' : 'DAP',
     customsEstimateAmount: intlQuote.customsDutyXaf || 0,
     taxEstimateAmount: intlQuote.taxXaf || 0,
     crossBorderFeeAmount: crossBorderFee,
+    internationalBreakdown: isIntlOrder ? {
+      itemsSubtotal: subtotal,
+      internationalShippingFee: actualShippingCost,
+      estimatedCustomsFee: (intlQuote.customsDutyXaf || 0) + (intlQuote.taxXaf || 0),
+      localDeliveryFee: actualLocalDeliveryFee,
+      insuranceFee: insuranceFeeAmt,
+      serviceFee: actualServiceFee,
+      customsDueAtArrivalNote: customsMode === 'DAP'
+        ? `Régime DAP : droits de douane et taxes estimés (~${Math.round((intlQuote.customsDutyXaf || 0) + (intlQuote.taxXaf || 0)).toLocaleString('fr-FR')} FCFA) à régler à l'arrivée.`
+        : 'Régime DDP : frais de douane et taxes estimés inclus au paiement.'
+    } : undefined,
+    forwarder: resolvedForwarderDoc ? resolvedForwarderDoc._id : null,
     gdprConsent: Boolean(gdprConsent),
     fraudRiskScore,
     fraudFlags,
@@ -477,8 +529,9 @@ const createOrder = asyncHandler(async (req, res) => {
       status: 'PENDING',
       location: destCountry,
       description: isIntlOrder
-        ? `Commande internationale créée (${customsMode === 'DDP' ? 'DDP taxes incluses' : 'DAP taxes à l\'arrivée'})`
-        : 'Commande enregistrée'
+        ? `Commande internationale créée (${primaryOriginCountry || 'Étranger'} ➔ ${destCountry}, ${customsMode === 'DDP' ? 'DDP taxes incluses' : 'DAP taxes à l\'arrivée'})`
+        : 'Commande locale enregistrée',
+      actorRole: 'BUYER'
     }],
     status: 'PENDING',
     escrowStatus: 'HELD',
@@ -488,8 +541,92 @@ const createOrder = asyncHandler(async (req, res) => {
     isDigitalOnly
   });
 
-  // Ajouter le séquestre physique en attente uniquement pour les paiements à la livraison (les paiements en ligne créditent le portefeuille vendeur dès confirmation)
-  if ((order.paymentMethod || 'cod').toLowerCase() === 'cod') {
+  // Créer automatiquement le dossier d'expédition tripartite si commande internationale (Étape 2 & 4)
+  if (isIntlOrder && (resolvedForwarderDoc || isExternalForwarder) && userId) {
+    try {
+      const firstVendorItem = enrichedItems.find(i => i.vendor);
+      const vId = firstVendorItem ? firstVendorItem.vendor : null;
+      const wh = resolvedForwarderDoc?.warehouses?.[0] || null;
+      const markingPrefix = wh?.markingCodePrefix || (resolvedForwarderDoc?.companyName?.slice(0, 3).toUpperCase() || 'MKV');
+      const shortRef = order.orderNumber || order._id.toString().slice(-6).toUpperCase();
+      const selectedWarehouse = isExternalForwarder
+        ? {
+            name: externalForwarderDetails?.companyName || 'Transitaire Externe',
+            country: primaryOriginCountry || 'Chine',
+            city: primaryOriginCountry || 'Chine',
+            address: externalForwarderDetails?.warehouseAddress || 'Adresse transmise par l\'acheteur',
+            contactPhone: externalForwarderDetails?.phone || '',
+            markingCode: `EXT-${shortRef}`
+          }
+        : {
+            name: wh?.name || `${resolvedForwarderDoc.companyName} - Entrepôt`,
+            country: wh?.country || primaryOriginCountry || 'Chine',
+            city: wh?.city || 'Guangzhou',
+            address: wh?.address || 'Hub Logistique International',
+            contactPhone: wh?.contactPhone || resolvedForwarderDoc.phone,
+            markingCode: `${markingPrefix}-${shortRef}`
+          };
+      const commRate = resolvedForwarderDoc?.commissionRate ?? settings?.forwarderCommissionPercentage ?? 5;
+      const intlShippingAmt = actualShippingCost || 0;
+      const shp = await ShipmentFolder.create({
+        order: order._id,
+        buyer: userId,
+        vendor: vId,
+        forwarder: resolvedForwarderDoc ? resolvedForwarderDoc._id : null,
+        isExternalForwarder: Boolean(isExternalForwarder),
+        externalForwarderDetails: isExternalForwarder ? externalForwarderDetails : undefined,
+        selectedWarehouse,
+        transportMode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'EXPRESS'].includes(forwarderTransportMode) ? forwarderTransportMode : 'AIR_FREIGHT',
+        insuranceSelected: Boolean(insuranceSelected),
+        insuranceFeeXaf: insuranceFeeAmt,
+        items: enrichedItems.map(it => ({
+          product: it.product,
+          name: it.name,
+          quantity: it.quantity,
+          price: it.price
+        })),
+        estimatedWeightKg: quoteItems.reduce((a, b) => a + ((b.weight || 0.5) * (b.quantity || 1)), 0) || 1,
+        quote: {
+          initialEstimate: intlShippingAmt + insuranceFeeAmt,
+          finalAmount: intlShippingAmt + insuranceFeeAmt,
+          currency: 'XAF',
+          platformCommission: Math.round(((intlShippingAmt + insuranceFeeAmt) * commRate) / 100),
+          isAcceptedByBuyer: true,
+          acceptedAt: new Date()
+        },
+        customsClearance: {
+          customsMode: customsMode === 'DDP' ? 'DDP' : 'DAP',
+          responsibilityNote: customsMode === 'DDP'
+            ? 'Dédouanement et droits inclus dans le paiement (DDP)'
+            : 'Droits et taxes à la charge de l\'acheteur à l\'arrivée (DAP)',
+          status: 'PENDING'
+        },
+        status: 'FORWARDER_SELECTED',
+        destinationAddress: {
+          fullName: guestName || req.user?.fullName || '',
+          phone: phone || req.user?.phone || '',
+          city: city || '',
+          street: shippingAddress || '',
+          notes: notes || ''
+        },
+        trackingUpdates: [{
+          status: 'FORWARDER_SELECTED',
+          location: selectedWarehouse.city || primaryOriginCountry || 'Origine',
+          note: `Dossier d'expédition créé (${resolvedForwarderDoc ? resolvedForwarderDoc.companyName : 'Transitaire externe'}). Marquage colis : ${selectedWarehouse.markingCode}`,
+          actorRole: 'BUYER',
+          actorId: userId,
+          timestamp: new Date()
+        }]
+      });
+      order.shipmentFolder = shp._id;
+      await order.save();
+    } catch (shpCreateErr) {
+      console.error('Auto-création dossier expédition échouée:', shpCreateErr);
+    }
+  }
+
+  // Ajouter le séquestre physique en attente pour paiement à la livraison ou commande internationale
+  if ((order.paymentMethod || 'cod').toLowerCase() === 'cod' || isIntlOrder) {
     try {
       await addPendingEscrowToVendors(order);
     } catch (walletErr) {
@@ -997,17 +1134,24 @@ const getMyDigitalDownloads = asyncHandler(async (req, res) => {
   res.json(downloads);
 });
 
-// @desc    Get physical/hybrid orders for Delivery Agent dashboard
+// @desc    Get physical orders for Delivery Agent dashboard (Local orders + International final local handover after customs)
 // @route   GET /api/orders/delivery/list
 // @access  Private/DeliveryAgent
 const getDeliveryOrders = asyncHandler(async (req, res) => {
-  const { status, search } = req.query;
+  const { status, search, scope = 'ALL' } = req.query;
   const query = { isDigitalOnly: { $ne: true } };
+
+  if (scope === 'LOCAL') {
+    query.isInternationalOrder = { $ne: true };
+  } else if (scope === 'INTERNATIONAL') {
+    query.isInternationalOrder = true;
+    query.status = { $in: ['CUSTOMS_CLEARANCE', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED'] };
+  }
 
   if (status && status !== 'ALL') {
     query.status = status;
-  } else {
-    query.status = { $in: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'] };
+  } else if (!query.status) {
+    query.status = { $in: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED'] };
   }
 
   if (search) {
@@ -1021,20 +1165,37 @@ const getDeliveryOrders = asyncHandler(async (req, res) => {
 
   const orders = await Order.find(query)
     .populate('user', 'fullName email phone')
-    .populate('subOrders.vendor', 'shopName phone city')
+    .populate('subOrders.vendor', 'shopName phone city country')
+    .populate('shipmentFolder', 'folderNumber status deliveryConfirmationCode localDelivery forwarder')
     .sort({ createdAt: -1 })
     .limit(100)
     .lean();
 
-  // Masquer deliveryCode pour le livreur : le client doit lui communiquer le code à la remise
-  const sanitized = orders.map((o) => {
+  // Filtrer les commandes internationales non encore dédouanées / prêtes pour livraison locale (Étape 9)
+  const filteredOrders = orders.filter((o) => {
+    if (!o.isInternationalOrder) return true;
+    if (o.shipmentFolder && typeof o.shipmentFolder === 'object') {
+      return ['READY_FOR_PICKUP_OR_DELIVERY', 'DELIVERED', 'COMPLETED'].includes(o.shipmentFolder.status);
+    }
+    return ['OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED'].includes(o.status);
+  });
+
+  // Masquer deliveryCode pour le livreur : le client doit lui communiquer le code à la remise (Étape 10)
+  const sanitized = filteredOrders.map((o) => {
     const { deliveryCode, ...rest } = o;
     const sanitizedSubs = (o.subOrders || []).map(({ deliveryCode: _dc, ...subRest }) => subRest);
+    let sanitizedShipment = o.shipmentFolder;
+    if (sanitizedShipment && typeof sanitizedShipment === 'object') {
+      const { deliveryConfirmationCode: _sc, ...sRest } = sanitizedShipment;
+      sanitizedShipment = { ...sRest, requiresOtpCode: Boolean(_sc) };
+    }
     return {
       ...rest,
+      shipmentFolder: sanitizedShipment,
       subOrders: sanitizedSubs,
       id: o._id,
-      requiresDeliveryCode: Boolean(deliveryCode)
+      orderScope: o.orderScope || (o.isInternationalOrder ? 'INTERNATIONAL' : 'LOCAL'),
+      requiresDeliveryCode: Boolean(deliveryCode) || Boolean(sanitizedShipment?.requiresOtpCode)
     };
   });
 

@@ -17,16 +17,20 @@ const STATUS_LABELS = {
   WAITING_FORWARDER_CHOICE: { label: 'En attente choix transitaire', color: 'bg-yellow-100 text-yellow-800' },
   FORWARDER_SELECTED: { label: 'Transitaire choisi', color: 'bg-blue-100 text-blue-800' },
   QUOTE_ACCEPTED: { label: 'Devis accepté & Séquestré', color: 'bg-indigo-100 text-indigo-800' },
-  IN_TRANSIT_TO_WAREHOUSE: { label: 'En route vers entrepôt Chine', color: 'bg-amber-100 text-amber-800' },
-  RECEIVED_AT_WAREHOUSE: { label: 'Reçu à l\'entrepôt Chine', color: 'bg-purple-100 text-purple-800' },
+  IN_TRANSIT_TO_WAREHOUSE: { label: 'Prêt vendeur / En route entrepôt', color: 'bg-amber-100 text-amber-800' },
+  PICKED_UP: { label: 'Colis récupéré par le transitaire', color: 'bg-violet-100 text-violet-800' },
+  RECEIVED_AT_WAREHOUSE: { label: 'Vérifié à l\'entrepôt transitaire', color: 'bg-purple-100 text-purple-800' },
+  WAITING_DEPARTURE: { label: 'En attente d\'expédition', color: 'bg-sky-100 text-sky-800' },
   PREPARING: { label: 'En préparation / Emballage', color: 'bg-sky-100 text-sky-800' },
-  SHIPPED: { label: 'Expédié international', color: 'bg-blue-100 text-blue-800' },
-  IN_TRANSIT: { label: 'En vol / En mer', color: 'bg-cyan-100 text-cyan-800' },
-  ARRIVED_DESTINATION: { label: 'Arrivé au Cameroun (Douala)', color: 'bg-teal-100 text-teal-800' },
+  SHIPPED: { label: 'Expédié', color: 'bg-blue-100 text-blue-800' },
+  IN_TRANSIT: { label: 'En transit international', color: 'bg-cyan-100 text-cyan-800' },
+  ARRIVED_DESTINATION: { label: 'Arrivé au pays de destination', color: 'bg-teal-100 text-teal-800' },
   CUSTOMS_CLEARING: { label: 'En cours de dédouanement', color: 'bg-orange-100 text-orange-800' },
-  READY_FOR_PICKUP_OR_DELIVERY: { label: 'Prêt pour retrait / livraison', color: 'bg-lime-100 text-lime-800' },
-  DELIVERED: { label: 'Livré & Séquestre libéré', color: 'bg-emerald-100 text-emerald-800' },
-  DISPUTED: { label: 'En litige', color: 'bg-red-100 text-red-800' },
+  CUSTOMS_CLEARED: { label: 'Dédouané / Marchandise libérée', color: 'bg-lime-100 text-lime-800' },
+  READY_FOR_PICKUP_OR_DELIVERY: { label: 'En attente de livraison locale / Retrait', color: 'bg-emerald-100 text-emerald-800' },
+  DELIVERED: { label: 'Livré (OTP confirmé)', color: 'bg-emerald-100 text-emerald-800' },
+  COMPLETED: { label: 'Terminée (Paiements libérés)', color: 'bg-emerald-200 text-emerald-900' },
+  DISPUTED: { label: 'En litige (Fonds gelés)', color: 'bg-red-100 text-red-800' },
   CANCELLED: { label: 'Annulé', color: 'bg-gray-100 text-gray-800' }
 };
 
@@ -71,6 +75,77 @@ const ShipmentDetail = () => {
   const [docType, setDocType] = useState('PACKING_LIST');
   const [docUrl, setDocUrl] = useState('');
   const [docLoading, setDocLoading] = useState(false);
+
+  // Étape 5..11 : États complémentaires (Préparation vendeur, Vérif entrepôt, Douane, Livraison locale, Finalisation)
+  const [intakeExtra, setIntakeExtra] = useState({
+    orderMatchVerified: true,
+    quantityVerified: true,
+    packagingCondition: 'GOOD',
+    anomalyReported: false,
+    anomalyNotes: '',
+    shipmentReference: ''
+  });
+  const [statusProofUrl, setStatusProofUrl] = useState('');
+  const [customsForm, setCustomsForm] = useState({
+    status: 'IN_PROGRESS',
+    dutiesAndTaxesPaidXaf: '',
+    taxReceiptUrl: '',
+    declarationDocUrl: '',
+    notes: '',
+    extraFeeAmount: '',
+    extraFeeReason: ''
+  });
+  const [localDelivForm, setLocalDelivForm] = useState({
+    deliveryOption: 'HOME_DELIVERY',
+    agencyAddress: '',
+    localDriverName: '',
+    localDriverPhone: '',
+    estimatedDeliveryDate: ''
+  });
+  const [deliveryProofPhotoUrl, setDeliveryProofPhotoUrl] = useState('');
+  const [finalizing, setFinalizing] = useState(false);
+  const [vendorReadyForm, setVendorReadyForm] = useState({
+    availabilityConfirmed: true,
+    conformityChecked: true,
+    packagingConfirmed: true,
+    weightKg: '',
+    lengthCm: '',
+    widthCm: '',
+    heightCm: '',
+    photos: [],
+    commercialInvoiceUrl: '',
+    packingListUrl: '',
+    notes: ''
+  });
+  const [vendorReadySaving, setVendorReadySaving] = useState(false);
+  const [uploadingAny, setUploadingAny] = useState(false);
+  const [fwdRating, setFwdRating] = useState(5);
+  const [fwdComment, setFwdComment] = useState('');
+  const [fwdReviewSent, setFwdReviewSent] = useState(false);
+
+  const uploadSingleFile = async (file, onSuccess) => {
+    if (!file) return;
+    try {
+      setUploadingAny(true);
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data } = await axios.post(`${API_URL}/api/upload`, fd, {
+        headers: {
+          Authorization: `Bearer ${user.token}`,
+          'Content-Type': 'multipart/form-data'
+        }
+      });
+      const url = data.url || data.fileUrl;
+      if (url) {
+        onSuccess(url);
+        toast.success('Fichier téléversé avec succès');
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur upload fichier');
+    } finally {
+      setUploadingAny(false);
+    }
+  };
 
   useEffect(() => {
     fetchShipment();
@@ -220,7 +295,8 @@ const ShipmentDetail = () => {
     }
   };
 
-  // Ouverture d'un litige tripartite (Section 16.8)
+  // Ouverture d'un litige tripartite (Étape 12 - avec preuves justificatives)
+  const [disputeEvidenceUrls, setDisputeEvidenceUrls] = useState([]);
   const handleOpenShipmentDispute = async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -234,11 +310,13 @@ const ShipmentDetail = () => {
       const config = { headers: { Authorization: `Bearer ${user.token}` } };
       const { data } = await axios.post(`${API_URL}/api/shipments/${shipment._id}/dispute`, {
         reason,
-        description
+        description,
+        evidenceUrls: disputeEvidenceUrls
       }, config);
       setShipment(data.shipment);
+      setDisputeEvidenceUrls([]);
       form.reset();
-      toast.success('Litige tripartite ouvert. L\'administration a été notifiée.');
+      toast.success(data.message || 'Litige tripartite ouvert. Les reversements sont gelés en attente d\'examen.');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Erreur lors de l\'ouverture du litige');
     }
@@ -256,15 +334,97 @@ const ShipmentDetail = () => {
         widthCm: intakeWidth,
         heightCm: intakeHeight,
         warehousePhotos: intakePhotoUrl ? [intakePhotoUrl] : [],
-        finalQuoteAmount: intakeFinalQuote
+        finalQuoteAmount: intakeFinalQuote,
+        ...intakeExtra
       }, config);
       setShipment(data.shipment);
-      toast.success('Réception à l\'entrepôt enregistrée !');
+      toast.success('Réception et inspection à l\'entrepôt enregistrées !');
       setIntakePhotoUrl('');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Erreur lors de l\'enregistrement de la pesée');
     } finally {
       setIntakeLoading(false);
+    }
+  };
+
+  // Étape 5 : Vendeur déclare marchandise prête pour expédition
+  const handleVendorReadySubmit = async (e) => {
+    e.preventDefault();
+    try {
+      setVendorReadySaving(true);
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.put(`${API_URL}/api/shipments/${shipment._id}/vendor-ready`, vendorReadyForm, config);
+      setShipment(data.shipment);
+      toast.success(data.message || 'Marchandise prête pour expédition !');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur validation préparation vendeur');
+    } finally {
+      setVendorReadySaving(false);
+    }
+  };
+
+  // Étape 8 : Dédouanement par le transitaire
+  const handleCustomsSubmit = async (e) => {
+    e.preventDefault();
+    try {
+      setStatusLoading(true);
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.put(`${API_URL}/api/shipments/${shipment._id}/customs`, customsForm, config);
+      setShipment(data.shipment);
+      toast.success(data.message || 'Dédouanement mis à jour');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur mise à jour douane');
+    } finally {
+      setStatusLoading(false);
+    }
+  };
+
+  // Étape 9 : Organisation de la livraison locale finale
+  const handleLocalDeliverySubmit = async (e) => {
+    e.preventDefault();
+    try {
+      setStatusLoading(true);
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.put(`${API_URL}/api/shipments/${shipment._id}/local-delivery`, localDelivForm, config);
+      setShipment(data.shipment);
+      toast.success(data.message || 'Livraison locale programmée et client notifié !');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur programmation livraison locale');
+    } finally {
+      setStatusLoading(false);
+    }
+  };
+
+  // Étape 11 : Clôture définitive ("Terminée") et reversement des fonds
+  const handleFinalizeOrder = async () => {
+    try {
+      setFinalizing(true);
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.post(`${API_URL}/api/shipments/${shipment._id}/finalize`, {}, config);
+      setShipment(data.shipment);
+      toast.success(data.message || 'Commande terminée et paiements reversés !');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Impossible de finaliser');
+    } finally {
+      setFinalizing(false);
+    }
+  };
+
+  // Évaluation transitaire après clôture
+  const handleForwarderReview = async (e) => {
+    e.preventDefault();
+    if (!shipment.forwarder?._id) return;
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      await axios.post(`${API_URL}/api/forwarders/${shipment.forwarder._id}/reviews`, {
+        rating: fwdRating,
+        comment: fwdComment,
+        shipmentId: shipment._id
+      }, config);
+      setFwdReviewSent(true);
+      toast.success('Merci ! Votre évaluation du transitaire a été enregistrée.');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur enregistrement avis');
     }
   };
 
@@ -279,13 +439,15 @@ const ShipmentDetail = () => {
         status: newStatus,
         location: statusLocation,
         note: statusNote,
-        trackingNumber: statusTrackingNumber
+        trackingNumber: statusTrackingNumber,
+        proofUrl: statusProofUrl
       }, config);
       setShipment(data.shipment);
       toast.success(`Statut mis à jour vers ${newStatus}`);
       setNewStatus('');
       setStatusNote('');
       setStatusLocation('');
+      setStatusProofUrl('');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Erreur lors de la mise à jour du statut');
     } finally {
@@ -300,11 +462,13 @@ const ShipmentDetail = () => {
       setDeliveryLoading(true);
       const config = { headers: { Authorization: `Bearer ${user.token}` } };
       const { data } = await axios.post(`${API_URL}/api/shipments/${shipment._id}/confirm-delivery`, {
-        deliveryCode: deliveryCodeInput
+        deliveryCode: deliveryCodeInput,
+        deliveryProofPhotoUrl
       }, config);
       setShipment(data.shipment);
-      toast.success('Livraison validée avec succès ! Les fonds du transit ont été libérés.');
+      toast.success(data.message || 'Livraison OTP validée avec succès !');
       setDeliveryCodeInput('');
+      setDeliveryProofPhotoUrl('');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Code de livraison invalide');
     } finally {
@@ -438,28 +602,46 @@ const ShipmentDetail = () => {
           </div>
         </div>
 
-        {/* ALERTE CODE SECRET DE LIVRAISON (Section 16.6) */}
-        {shipment.status !== 'DELIVERED' && (
-          <div className="mb-8">
+        {/* ALERTE CODE SECRET OTP DE LIVRAISON & CLÔTURE (Étapes 10 & 11) */}
+        {!['COMPLETED', 'CANCELLED'].includes(shipment.status) && (
+          <div className="mb-8 space-y-4">
             {isBuyer ? (
-              <div className="bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-2xl p-6 shadow-md">
+              <div className="bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-2xl p-6 shadow-md space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <div className="flex items-center space-x-2">
                       <Key className="w-6 h-6 text-white" />
-                      <h3 className="text-lg font-extrabold">Votre Code Secret de Confirmation de Livraison</h3>
+                      <h3 className="text-lg font-extrabold">Étape 10 : Code OTP de Confirmation de Livraison</h3>
                     </div>
                     <p className="text-xs text-amber-100 mt-1 max-w-xl">
-                      Ne communiquez ce code au livreur / transitaire <strong>qu'après réception et vérification physique de votre colis</strong>. C'est ce code qui débloquera ses fonds de transit sécurisés en séquestre.
+                      Ne communiquez ce code au livreur / transitaire <strong>qu'après réception et inspection physique du colis</strong>. Après remise, confirmez la conformité ou signalez un problème avant clôture définitive.
                     </p>
                   </div>
                   <div className="bg-white/20 backdrop-blur-md px-6 py-3 rounded-xl border border-white/30 text-center">
-                    <span className="text-xs uppercase tracking-wider block text-white/80 font-semibold">Code de remise</span>
+                    <span className="text-xs uppercase tracking-wider block text-white/80 font-semibold">Code OTP unique</span>
                     <span className="text-3xl font-black font-mono tracking-widest text-white">
                       {shipment.deliveryConfirmationCode}
                     </span>
                   </div>
                 </div>
+                {shipment.status === 'DELIVERED' && !shipment.dispute?.isOpen && (
+                  <div className="bg-white text-gray-900 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs">
+                      <p className="font-bold text-emerald-700">✓ Colis livré — Vérifiez votre marchandise</p>
+                      <p className="text-gray-600 mt-0.5">
+                        Si tout est conforme, clôturez la commande (statut « Terminée ») pour libérer les paiements. Sinon, ouvrez un litige ci-dessous avant le {shipment.claimWindowEndsAt ? new Date(shipment.claimWindowEndsAt).toLocaleDateString('fr-FR') : 'fin du délai'}.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={finalizing}
+                      onClick={handleFinalizeOrder}
+                      className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
+                    >
+                      {finalizing ? 'Finalisation...' : 'Confirmer conformité & Terminer la commande'}
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="bg-white rounded-2xl shadow-sm border border-emerald-200 p-6">
@@ -467,32 +649,70 @@ const ShipmentDetail = () => {
                   <div>
                     <h3 className="text-base font-bold text-gray-900 flex items-center">
                       <Key className="w-5 h-5 text-emerald-600 mr-2" />
-                      Valider la remise du colis et débloquer les fonds (Escrow)
+                      Étape 10 : Valider la remise physique par Code OTP acheteur
                     </h3>
                     <p className="text-xs text-gray-500 mt-1">
-                      Demandez à l'acheteur son code secret à 6 chiffres lors de la remise physique pour libérer le paiement du transit dans votre portefeuille.
+                      Demandez à l'acheteur son code secret OTP à 6 chiffres lors de la remise du colis (domicile ou agence) et joignez une preuve photo.
                     </p>
                   </div>
 
-                  <form onSubmit={handleConfirmDelivery} className="flex items-center space-x-2">
+                  <form onSubmit={handleConfirmDelivery} className="flex flex-wrap items-center gap-2">
+                    <label className="px-3 py-2 border border-dashed border-emerald-300 rounded-lg text-xs text-emerald-700 font-semibold cursor-pointer hover:bg-emerald-50">
+                      <Upload className="w-3.5 h-3.5 inline mr-1" />
+                      {deliveryProofPhotoUrl ? '✓ Preuve jointe' : 'Photo preuve'}
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadSingleFile(e.target.files?.[0], setDeliveryProofPhotoUrl)} />
+                    </label>
                     <input
                       type="text"
                       maxLength="6"
-                      placeholder="Code à 6 chiffres"
+                      placeholder="Code OTP 6 chiffres"
                       value={deliveryCodeInput}
                       onChange={(e) => setDeliveryCodeInput(e.target.value)}
-                      className="py-2 px-3 border border-gray-300 rounded-lg text-sm font-mono tracking-wider text-center focus:ring-2 focus:ring-emerald-500 focus:outline-none w-36"
+                      className="py-2 px-3 border border-gray-300 rounded-lg text-sm font-mono tracking-wider text-center focus:ring-2 focus:ring-emerald-500 focus:outline-none w-40"
                     />
                     <button
                       type="submit"
                       disabled={deliveryLoading || deliveryCodeInput.length !== 6}
                       className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition flex items-center disabled:opacity-50"
                     >
-                      {deliveryLoading ? 'Validation...' : 'Confirmer'}
+                      {deliveryLoading ? 'Validation...' : 'Valider OTP'}
                     </button>
                   </form>
                 </div>
               </div>
+            )}
+          </div>
+        )}
+
+        {/* ÉTAPE 11 TERMINÉE & ÉVALUATION DU TRANSITAIRE */}
+        {shipment.status === 'COMPLETED' && (
+          <div className="mb-8 bg-emerald-50 border border-emerald-200 rounded-2xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-extrabold text-emerald-900">✓ Commande Terminée — Paiements &amp; Commissions reversés</h3>
+                <p className="text-xs text-emerald-800 mt-0.5">
+                  Livraison vérifiée et clôturée. Le vendeur, le transitaire et les commissions marketplace ont été crédités conformément aux conditions.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold">TERMINÉE</span>
+            </div>
+            {isBuyer && shipment.forwarder && !fwdReviewSent && (
+              <form onSubmit={handleForwarderReview} className="bg-white rounded-xl p-4 border border-emerald-200 flex flex-wrap items-center gap-3 text-xs">
+                <span className="font-bold text-gray-800">Évaluer le transitaire ({shipment.forwarder.companyName}) :</span>
+                <select value={fwdRating} onChange={(e) => setFwdRating(Number(e.target.value))} className="px-2.5 py-1.5 border rounded-lg bg-white font-bold">
+                  {[5, 4, 3, 2, 1].map(n => <option key={n} value={n}>{n} ★</option>)}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Votre avis sur les délais et le service..."
+                  value={fwdComment}
+                  onChange={(e) => setFwdComment(e.target.value)}
+                  className="flex-1 min-w-[200px] px-3 py-1.5 border rounded-lg"
+                />
+                <button type="submit" className="px-4 py-1.5 bg-emerald-600 text-white rounded-lg font-bold">
+                  Envoyer l'avis
+                </button>
+              </form>
             )}
           </div>
         )}
@@ -602,17 +822,81 @@ const ShipmentDetail = () => {
                 </div>
               )}
 
-              {/* Formulaire de réception pour le transitaire / admin */}
+              {/* Formulaire ÉTAPE 5 : Préparation par le Vendeur */}
+              {(isVendor || isAdmin) && !shipment.vendorPreparation?.readyAt && (
+                <form onSubmit={handleVendorReadySubmit} className="bg-indigo-50 border border-indigo-200 rounded-2xl p-6 space-y-3 mb-6">
+                  <h3 className="font-bold text-sm text-indigo-950">
+                    Étape 5 (Vendeur) : Préparation &amp; Mise à disposition pour expédition
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={vendorReadyForm.availabilityConfirmed} onChange={(e) => setVendorReadyForm(p => ({ ...p, availabilityConfirmed: e.target.checked }))} />
+                      <span>Disponibilité confirmée</span>
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={vendorReadyForm.conformityChecked} onChange={(e) => setVendorReadyForm(p => ({ ...p, conformityChecked: e.target.checked }))} />
+                      <span>Conformité vérifiée</span>
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={vendorReadyForm.packagingConfirmed} onChange={(e) => setVendorReadyForm(p => ({ ...p, packagingConfirmed: e.target.checked }))} />
+                      <span>Colis emballé</span>
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <input type="number" step="0.1" placeholder="Poids (kg)" value={vendorReadyForm.weightKg} onChange={(e) => setVendorReadyForm(p => ({ ...p, weightKg: e.target.value }))} className="px-2.5 py-1.5 border rounded-lg bg-white" />
+                    <input type="number" placeholder="L (cm)" value={vendorReadyForm.lengthCm} onChange={(e) => setVendorReadyForm(p => ({ ...p, lengthCm: e.target.value }))} className="px-2.5 py-1.5 border rounded-lg bg-white" />
+                    <input type="number" placeholder="l (cm)" value={vendorReadyForm.widthCm} onChange={(e) => setVendorReadyForm(p => ({ ...p, widthCm: e.target.value }))} className="px-2.5 py-1.5 border rounded-lg bg-white" />
+                    <input type="number" placeholder="h (cm)" value={vendorReadyForm.heightCm} onChange={(e) => setVendorReadyForm(p => ({ ...p, heightCm: e.target.value }))} className="px-2.5 py-1.5 border rounded-lg bg-white" />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <label className="px-3 py-2 bg-white border border-dashed border-indigo-300 rounded-lg cursor-pointer text-center font-semibold text-indigo-700">
+                      Photos emballage ({vendorReadyForm.photos.length})
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadSingleFile(e.target.files?.[0], (url) => setVendorReadyForm(p => ({ ...p, photos: [...p.photos, url] })))} />
+                    </label>
+                    <label className="px-3 py-2 bg-white border border-dashed border-indigo-300 rounded-lg cursor-pointer text-center font-semibold text-indigo-700">
+                      {vendorReadyForm.commercialInvoiceUrl ? '✓ Facture jointe' : 'Joindre facture commerciale'}
+                      <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadSingleFile(e.target.files?.[0], (url) => setVendorReadyForm(p => ({ ...p, commercialInvoiceUrl: url })))} />
+                    </label>
+                    <button type="submit" disabled={vendorReadySaving || uploadingAny} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold disabled:opacity-50">
+                      {vendorReadySaving ? 'Envoi...' : 'Marchandise prête pour expédition'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Formulaire de réception pour le transitaire / admin (Étape 6) */}
               {(isForwarder || isAdmin) && (
                 <form onSubmit={handleWarehouseIntakeSubmit} className="mt-6 pt-6 border-t border-gray-100 space-y-4">
                   <h3 className="font-bold text-xs uppercase text-gray-700 tracking-wider">
-                    Espace Transitaire : Enregistrer la pesée & photos
+                    Étape 6 (Transitaire) : Récupération, Contrôle &amp; Pesée Réelle
                   </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={intakeExtra.orderMatchVerified} onChange={(e) => setIntakeExtra(p => ({ ...p, orderMatchVerified: e.target.checked }))} />
+                      <span>Conforme à la commande</span>
+                    </label>
+                    <label className="flex items-center gap-1.5">
+                      <input type="checkbox" checked={intakeExtra.quantityVerified} onChange={(e) => setIntakeExtra(p => ({ ...p, quantityVerified: e.target.checked }))} />
+                      <span>Quantité vérifiée</span>
+                    </label>
+                    <select value={intakeExtra.packagingCondition} onChange={(e) => setIntakeExtra(p => ({ ...p, packagingCondition: e.target.value }))} className="px-2 py-1 border rounded-lg bg-white">
+                      <option value="GOOD">Emballage : Bon état</option>
+                      <option value="MINOR_DAMAGE">Emballage : Légèrement abîmé</option>
+                      <option value="DAMAGED">Emballage : Endommagé (Anomalie)</option>
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Réf. expédition"
+                      value={intakeExtra.shipmentReference}
+                      onChange={(e) => setIntakeExtra(p => ({ ...p, shipmentReference: e.target.value }))}
+                      className="py-1.5 px-2 border border-gray-300 rounded-lg text-xs"
+                    />
                     <input
                       type="number"
                       step="0.1"
-                      placeholder="Poids (kg)"
+                      placeholder="Poids réel (kg)"
                       value={intakeWeight}
                       onChange={(e) => setIntakeWeight(e.target.value)}
                       className="py-1.5 px-2 border border-gray-300 rounded-lg text-xs"
@@ -639,10 +923,15 @@ const ShipmentDetail = () => {
                       className="py-1.5 px-2 border border-gray-300 rounded-lg text-xs"
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label className="py-1.5 px-3 border border-dashed border-indigo-300 rounded-lg text-xs text-center font-semibold text-indigo-700 cursor-pointer hover:bg-indigo-50">
+                      <Upload className="w-3.5 h-3.5 inline mr-1" />
+                      {intakePhotoUrl ? '✓ Photo prête' : 'Uploader photo colis reçu'}
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadSingleFile(e.target.files?.[0], setIntakePhotoUrl)} />
+                    </label>
                     <input
                       type="url"
-                      placeholder="URL photo du colis à l'entrepôt..."
+                      placeholder="Ou URL photo colis..."
                       value={intakePhotoUrl}
                       onChange={(e) => setIntakePhotoUrl(e.target.value)}
                       className="py-1.5 px-3 border border-gray-300 rounded-lg text-xs"
@@ -655,13 +944,26 @@ const ShipmentDetail = () => {
                       className="py-1.5 px-3 border border-gray-300 rounded-lg text-xs"
                     />
                   </div>
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <label className="flex items-center gap-1.5 text-red-700 font-semibold">
+                      <input type="checkbox" checked={intakeExtra.anomalyReported} onChange={(e) => setIntakeExtra(p => ({ ...p, anomalyReported: e.target.checked }))} />
+                      <span>Signaler une anomalie</span>
+                    </label>
+                    {intakeExtra.anomalyReported && (
+                      <input
+                        type="text"
+                        placeholder="Précisez l'anomalie constatée..."
+                        value={intakeExtra.anomalyNotes}
+                        onChange={(e) => setIntakeExtra(p => ({ ...p, anomalyNotes: e.target.value }))}
+                        className="flex-1 px-2.5 py-1.5 border border-red-300 rounded-lg"
+                      />
+                    )}
                     <button
                       type="submit"
-                      disabled={intakeLoading}
+                      disabled={intakeLoading || uploadingAny}
                       className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition"
                     >
-                      {intakeLoading ? 'Enregistrement...' : 'Valider pesée & devis final'}
+                      {intakeLoading ? 'Enregistrement...' : 'Valider prise en charge & pesée'}
                     </button>
                   </div>
                 </form>
@@ -832,7 +1134,7 @@ const ShipmentDetail = () => {
             ) : (isBuyer || isVendor || isForwarder) && (
               <details className="bg-white border border-gray-200 rounded-2xl p-5 group">
                 <summary className="cursor-pointer text-xs font-bold text-gray-700 hover:text-red-600 transition select-none">
-                  Signaler un problème / Ouvrir un litige tripartite (colis perdu, endommagé, retard, frais contestés)
+                  Étape 12 : Signaler un problème / Ouvrir un litige (acheteur, vendeur ou transitaire)
                 </summary>
                 <form onSubmit={handleOpenShipmentDispute} className="mt-4 space-y-3 pt-3 border-t border-gray-100">
                   <div>
@@ -842,10 +1144,13 @@ const ShipmentDetail = () => {
                       defaultValue="DELAY"
                       className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white focus:ring-2 focus:ring-red-500 focus:outline-none"
                     >
-                      <option value="LOST_PARCEL">Colis perdu</option>
+                      <option value="WRONG_PRODUCT">Produit différent de celui commandé</option>
+                      <option value="DEFECTIVE">Produit défectueux</option>
                       <option value="DAMAGED_PARCEL">Colis endommagé</option>
-                      <option value="DELAY">Retard anormal</option>
-                      <option value="FEE_DISPUTED">Frais supplémentaires contestés</option>
+                      <option value="LOST_PARCEL">Colis perdu</option>
+                      <option value="DELAY">Retard de livraison anormal</option>
+                      <option value="FEE_DISPUTED">Frais supplémentaires non annoncés</option>
+                      <option value="NOT_RECEIVED">Livraison non reçue</option>
                       <option value="OTHER">Autre motif</option>
                     </select>
                   </div>
@@ -859,12 +1164,20 @@ const ShipmentDetail = () => {
                       className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-red-500 focus:outline-none"
                     />
                   </div>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition"
-                  >
-                    Ouvrir le litige tripartite
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="px-3 py-1.5 border border-dashed border-red-300 rounded-lg text-xs text-red-700 font-semibold cursor-pointer hover:bg-red-50">
+                      <Upload className="w-3.5 h-3.5 inline mr-1" />
+                      Joindre des preuves (photos, factures, captures) — {disputeEvidenceUrls.length} fichier(s)
+                      <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadSingleFile(e.target.files?.[0], (u) => setDisputeEvidenceUrls(p => [...p, u]))} />
+                    </label>
+                    <button
+                      type="submit"
+                      disabled={uploadingAny}
+                      className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition disabled:opacity-50"
+                    >
+                      Ouvrir le litige &amp; Geler le versement
+                    </button>
+                  </div>
                 </form>
               </details>
             )}
@@ -877,6 +1190,9 @@ const ShipmentDetail = () => {
               </h2>
 
               <div className="space-y-4">
+                <p className="text-[11px] text-gray-500 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  🔒 Journal immuable : aucune étape, preuve ou document historique ne peut être modifié ou supprimé.
+                </p>
                 {shipment.trackingUpdates?.slice().reverse().map((update, idx) => (
                   <div key={idx} className="flex items-start space-x-3 text-xs">
                     <div className="w-2.5 h-2.5 rounded-full bg-blue-600 flex-shrink-0 mt-1" />
@@ -893,16 +1209,21 @@ const ShipmentDetail = () => {
                         <span className="text-gray-500 font-medium block mt-0.5">📍 {update.location}</span>
                       )}
                       <p className="text-gray-600 mt-0.5">{update.note}</p>
+                      {update.proofUrl && (
+                        <a href={update.proofUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 mt-1 text-blue-600 font-semibold hover:underline">
+                          <ExternalLink className="w-3 h-3" /> Voir la preuve justificative
+                        </a>
+                      )}
                     </div>
                   </div>
                 ))}
               </div>
 
-              {/* Formulaire de mise à jour de statut (Transitaire / Admin) */}
+              {/* Formulaire de mise à jour de statut (Transitaire / Admin - Étape 7) */}
               {(isForwarder || isAdmin) && (
                 <form onSubmit={handleStatusChangeSubmit} className="mt-8 pt-6 border-t border-gray-100 space-y-3">
                   <h3 className="font-bold text-xs uppercase text-gray-700 tracking-wider">
-                    Faire avancer le statut du colis
+                    Étape 7 : Mettre à jour le statut du transport international
                   </h3>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select
@@ -911,12 +1232,15 @@ const ShipmentDetail = () => {
                       className="py-1.5 px-3 border border-gray-300 rounded-lg text-xs bg-white"
                     >
                       <option value="">Sélectionner nouveau statut...</option>
-                      <option value="PREPARING">En préparation / Emballage</option>
-                      <option value="SHIPPED">Expédié par fret international</option>
-                      <option value="IN_TRANSIT">En transit international (vol/mer)</option>
-                      <option value="ARRIVED_DESTINATION">Arrivé à destination (Douala)</option>
-                      <option value="CUSTOMS_CLEARING">En cours de dédouanement</option>
-                      <option value="READY_FOR_PICKUP_OR_DELIVERY">Prêt à retirer / Livrer</option>
+                      <option value="PICKED_UP">1. Colis récupéré</option>
+                      <option value="WAITING_DEPARTURE">2. En attente d'expédition</option>
+                      <option value="PREPARING">3. En préparation / Emballage</option>
+                      <option value="SHIPPED">4. Expédié</option>
+                      <option value="IN_TRANSIT">5. En transit international</option>
+                      <option value="ARRIVED_DESTINATION">6. Arrivé au pays de destination</option>
+                      <option value="CUSTOMS_CLEARING">7. En cours de dédouanement</option>
+                      <option value="CUSTOMS_CLEARED">8. Dédouané</option>
+                      <option value="READY_FOR_PICKUP_OR_DELIVERY">9. En attente de livraison locale</option>
                     </select>
                     <input
                       type="text"
@@ -926,7 +1250,7 @@ const ShipmentDetail = () => {
                       className="py-1.5 px-3 border border-gray-300 rounded-lg text-xs"
                     />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
                       placeholder="Note d'information destinataire..."
@@ -941,11 +1265,16 @@ const ShipmentDetail = () => {
                       onChange={(e) => setStatusTrackingNumber(e.target.value)}
                       className="py-1.5 px-3 border border-gray-300 rounded-lg text-xs"
                     />
+                    <label className="py-1.5 px-3 border border-dashed border-teal-300 rounded-lg text-xs text-center font-semibold text-teal-700 cursor-pointer hover:bg-teal-50">
+                      <Upload className="w-3.5 h-3.5 inline mr-1" />
+                      {statusProofUrl ? '✓ Preuve jointe' : 'Joindre preuve (photo/doc)'}
+                      <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadSingleFile(e.target.files?.[0], setStatusProofUrl)} />
+                    </label>
                   </div>
                   <div className="flex justify-end">
                     <button
                       type="submit"
-                      disabled={statusLoading || !newStatus}
+                      disabled={statusLoading || !newStatus || uploadingAny}
                       className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-semibold transition"
                     >
                       {statusLoading ? 'Mise à jour...' : 'Mettre à jour le statut'}
@@ -953,6 +1282,91 @@ const ShipmentDetail = () => {
                   </div>
                 </form>
               )}
+            </div>
+
+            {/* ÉTAPE 8 & 9 : DÉDOUANEMENT ET LIVRAISON LOCALE FINALE */}
+            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 sm:p-8 space-y-6">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900 mb-2">
+                  Étape 8 : Dédouanement ({shipment.customsClearance?.customsMode || 'DAP'})
+                </h2>
+                <p className="text-xs text-gray-600">
+                  {shipment.customsClearance?.responsibilityNote || 'Régime douanier appliqué à l\'importation.'}
+                  {' • '}Statut actuel : <strong className="text-indigo-700">{shipment.customsClearance?.status || 'PENDING'}</strong>
+                  {shipment.customsClearance?.dutiesAndTaxesPaidXaf > 0 && (
+                    <> • Droits enregistrés : <strong>{formatPrice(shipment.customsClearance.dutiesAndTaxesPaidXaf)}</strong></>
+                  )}
+                </p>
+                {shipment.customsClearance?.taxReceiptUrl && (
+                  <a href={shipment.customsClearance.taxReceiptUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-blue-600 font-bold mt-2 hover:underline">
+                    <ExternalLink className="w-3.5 h-3.5" /> Consulter la quittance des droits &amp; taxes
+                  </a>
+                )}
+
+                {(isForwarder || isAdmin) && (
+                  <form onSubmit={handleCustomsSubmit} className="mt-4 pt-4 border-t border-gray-100 space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <select value={customsForm.status} onChange={(e) => setCustomsForm(p => ({ ...p, status: e.target.value }))} className="px-3 py-2 border rounded-lg bg-white">
+                        <option value="IN_PROGRESS">En cours de dédouanement</option>
+                        <option value="TAX_PAYMENT_REQUIRED">Taxes à régler par l'acheteur</option>
+                        <option value="CLEARED">Marchandise dédouanée &amp; libérée</option>
+                      </select>
+                      <input type="number" placeholder="Droits & taxes payés (FCFA)" value={customsForm.dutiesAndTaxesPaidXaf} onChange={(e) => setCustomsForm(p => ({ ...p, dutiesAndTaxesPaidXaf: e.target.value }))} className="px-3 py-2 border rounded-lg" />
+                      <label className="px-3 py-2 border border-dashed border-orange-300 rounded-lg text-center font-semibold text-orange-700 cursor-pointer hover:bg-orange-50">
+                        {customsForm.taxReceiptUrl ? '✓ Justificatif douane prêt' : 'Uploader justificatif taxes'}
+                        <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadSingleFile(e.target.files?.[0], (u) => setCustomsForm(p => ({ ...p, taxReceiptUrl: u })))} />
+                      </label>
+                    </div>
+                    <input type="text" placeholder="Notes formalités douanières..." value={customsForm.notes} onChange={(e) => setCustomsForm(p => ({ ...p, notes: e.target.value }))} className="w-full px-3 py-2 border rounded-lg" />
+                    <button type="submit" disabled={statusLoading || uploadingAny} className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg font-bold">
+                      Enregistrer dédouanement / libération
+                    </button>
+                  </form>
+                )}
+              </div>
+
+              <div className="pt-6 border-t border-gray-100">
+                <h2 className="text-lg font-bold text-gray-900 mb-2">
+                  Étape 9 : Organisation de la livraison locale
+                </h2>
+                {shipment.localDelivery?.deliveryOption ? (
+                  <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-950 space-y-1">
+                    <p>
+                      Mode : <strong>{shipment.localDelivery.deliveryOption === 'AGENCY_PICKUP' ? 'Retrait en agence / point de collecte' : 'Livraison à domicile'}</strong>
+                    </p>
+                    {shipment.localDelivery.agencyAddress && <p>Agence : {shipment.localDelivery.agencyAddress}</p>}
+                    {shipment.localDelivery.localDriverName && (
+                      <p>Livreur assigné : <strong>{shipment.localDelivery.localDriverName}</strong> ({shipment.localDelivery.localDriverPhone})</p>
+                    )}
+                    {shipment.localDelivery.estimatedDeliveryDate && <p>Date estimée : <strong>{shipment.localDelivery.estimatedDeliveryDate}</strong></p>}
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-500">En attente de programmation après dédouanement.</p>
+                )}
+
+                {(isForwarder || isAdmin) && (
+                  <form onSubmit={handleLocalDeliverySubmit} className="mt-4 space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select value={localDelivForm.deliveryOption} onChange={(e) => setLocalDelivForm(p => ({ ...p, deliveryOption: e.target.value }))} className="px-3 py-2 border rounded-lg bg-white">
+                        <option value="HOME_DELIVERY">Livraison à domicile</option>
+                        <option value="AGENCY_PICKUP">Retrait en agence / Point de collecte</option>
+                      </select>
+                      <input type="text" placeholder="Date estimée de livraison (ex: 24/12/2026)" value={localDelivForm.estimatedDeliveryDate} onChange={(e) => setLocalDelivForm(p => ({ ...p, estimatedDeliveryDate: e.target.value }))} className="px-3 py-2 border rounded-lg" />
+                    </div>
+                    {localDelivForm.deliveryOption === 'AGENCY_PICKUP' ? (
+                      <input type="text" placeholder="Adresse complète de l'agence de retrait..." value={localDelivForm.agencyAddress} onChange={(e) => setLocalDelivForm(p => ({ ...p, agencyAddress: e.target.value }))} className="w-full px-3 py-2 border rounded-lg" />
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input type="text" placeholder="Nom du livreur local" value={localDelivForm.localDriverName} onChange={(e) => setLocalDelivForm(p => ({ ...p, localDriverName: e.target.value }))} className="px-3 py-2 border rounded-lg" />
+                        <input type="tel" placeholder="Téléphone du livreur" value={localDelivForm.localDriverPhone} onChange={(e) => setLocalDelivForm(p => ({ ...p, localDriverPhone: e.target.value }))} className="px-3 py-2 border rounded-lg" />
+                      </div>
+                    )}
+                    <button type="submit" disabled={statusLoading} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">
+                      Notifier l'acheteur (Colis prêt pour livraison + Code OTP)
+                    </button>
+                  </form>
+                )}
+              </div>
             </div>
 
             {/* Documents du Dossier */}

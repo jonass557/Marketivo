@@ -11,7 +11,7 @@ const { creditOrderWallets } = require('../services/walletService');
 // @route   POST /api/disputes
 // @access  Private
 const createDispute = asyncHandler(async (req, res) => {
-  const { orderId, reason, description, attachments } = req.body;
+  const { orderId, shipmentId, reason, description, attachments } = req.body;
 
   if (!orderId || !reason || !description) {
     res.status(400);
@@ -24,7 +24,13 @@ const createDispute = asyncHandler(async (req, res) => {
     throw new Error('Commande introuvable');
   }
 
-  if (order.user && order.user.toString() !== req.user._id.toString() && req.user.role !== 'ADMIN') {
+  const userIdStr = req.user._id.toString();
+  const isAdmin = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
+  const isBuyer = order.user && order.user.toString() === userIdStr;
+  const isVendor = req.user.role === 'VENDOR' && req.user.vendor && order.items?.some(i => i.vendor && i.vendor.toString() === req.user.vendor.toString());
+  const isForwarder = req.user.role === 'FORWARDER' && req.user.forwarder && order.forwarder && order.forwarder.toString() === req.user.forwarder.toString();
+
+  if (!isBuyer && !isVendor && !isForwarder && !isAdmin) {
     res.status(403);
     throw new Error('Vous n\'êtes pas autorisé à ouvrir un litige sur cette commande');
   }
@@ -48,29 +54,39 @@ const createDispute = asyncHandler(async (req, res) => {
     vendorId = fallbackVendor._id;
   }
 
+  const openedRole = isAdmin ? 'ADMIN' : (isForwarder ? 'FORWARDER' : (isVendor ? 'VENDOR' : 'BUYER'));
+  const cleanAttachments = Array.isArray(attachments) ? attachments.filter(Boolean) : [];
+
   const dispute = await Dispute.create({
     order: order._id,
-    buyer: req.user._id,
+    shipmentFolder: shipmentId || order.shipmentFolder || null,
+    buyer: order.user || req.user._id,
     vendor: vendorId,
+    forwarder: order.forwarder || null,
+    openedBy: req.user._id,
+    openedByRole: openedRole,
+    payoutFrozen: true,
     reason,
     description: description.trim(),
-    attachments: Array.isArray(attachments) ? attachments : [],
-    evidencePhotos: Array.isArray(attachments) ? attachments : [],
+    attachments: cleanAttachments,
+    evidencePhotos: cleanAttachments,
     isCrossBorder: Boolean(order.isInternationalOrder),
     mediationMessages: [{
       sender: req.user._id,
-      senderRole: 'BUYER',
-      senderName: req.user.fullName || 'Acheteur',
+      senderRole: openedRole,
+      senderName: req.user.fullName || openedRole,
       text: description.trim(),
-      attachments: Array.isArray(attachments) ? attachments : []
+      attachments: cleanAttachments
     }],
     status: 'OPEN'
   });
 
+  // Geler immédiatement les reversements pendant l'examen administratif (Étape 12)
+  order.payoutFrozen = true;
   if (order.escrowStatus === 'HELD') {
     order.escrowStatus = 'DISPUTED';
-    await order.save();
   }
+  await order.save();
 
   const populated = await Dispute.findById(dispute._id)
     .populate('order', 'orderNumber totalAmount status paymentStatus escrowStatus')
@@ -160,6 +176,7 @@ const resolveDispute = asyncHandler(async (req, res) => {
       if (decision === 'REFUND_FULL') {
         order.status = 'CANCELLED';
       }
+      order.payoutFrozen = false;
       order.escrowStatus = 'REFUNDED';
       (order.subOrders || []).forEach((sub) => {
         sub.escrowStatus = 'REFUNDED';
@@ -189,6 +206,7 @@ const resolveDispute = asyncHandler(async (req, res) => {
   } else if (decision === 'RELEASE_FUNDS') {
     if (order) {
       order.status = 'DELIVERED';
+      order.payoutFrozen = false;
       order.escrowStatus = 'RELEASED';
       order.paymentStatus = 'PAID';
       (order.subOrders || []).forEach((sub) => {
@@ -255,7 +273,7 @@ const addDisputeMessage = asyncHandler(async (req, res) => {
   }
   const role = (req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN')
     ? 'SUPPORT'
-    : (req.user.role === 'VENDOR' ? 'VENDOR' : 'BUYER');
+    : (req.user.role === 'FORWARDER' ? 'FORWARDER' : (req.user.role === 'DELIVERY_AGENT' ? 'DELIVERY_AGENT' : (req.user.role === 'VENDOR' ? 'VENDOR' : 'BUYER')));
 
   const msg = {
     sender: req.user._id,

@@ -37,6 +37,9 @@ const loginUser = asyncHandler(async (req, res) => {
       fullName: user.fullName,
       email: user.email,
       role: user.role,
+      country: user.country || user.originCountry || 'Cameroun',
+      originCountry: user.originCountry || user.country || 'Cameroun',
+      phone: user.phone || '',
       token: generateToken(user._id),
     };
 
@@ -64,7 +67,12 @@ const loginUser = asyncHandler(async (req, res) => {
 // @route   POST /api/auth/register
 // @access  Public
 const registerUser = asyncHandler(async (req, res) => {
-  const { fullName, email, password, phone, country } = req.body;
+  const { fullName, email, password, phone, country, originCountry } = req.body;
+  const resolvedCountry = String(originCountry || country || '').trim();
+  if (!resolvedCountry) {
+    res.status(400);
+    throw new Error('Veuillez sélectionner votre pays d\'origine');
+  }
 
   console.log('Tentative d\'inscription:', { fullName, email });
 
@@ -100,7 +108,8 @@ const registerUser = asyncHandler(async (req, res) => {
       email,
       password: hashedPassword,
       phone: phone || undefined,
-      country: country || 'Cameroun',
+      country: resolvedCountry,
+      originCountry: resolvedCountry,
       duplicateAccountWarning,
       riskFlags
     });
@@ -112,6 +121,8 @@ const registerUser = asyncHandler(async (req, res) => {
         fullName: user.fullName,
         email: user.email,
         role: user.role,
+        country: user.country,
+        originCountry: user.originCountry,
         token: generateToken(user._id),
       });
     } else {

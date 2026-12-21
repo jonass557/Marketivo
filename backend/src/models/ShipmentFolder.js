@@ -13,6 +13,19 @@ const shipmentTrackingUpdateSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  proofUrl: {
+    type: String,
+    default: ''
+  },
+  actorRole: {
+    type: String,
+    default: ''
+  },
+  actorId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
   timestamp: {
     type: Date,
     default: Date.now
@@ -195,27 +208,91 @@ const shipmentFolderSchema = new mongoose.Schema({
   },
   transitPaymentReference: String,
 
-  // Les 14 Statuts stricts du Cahier des charges (Section 16.5)
+  // Les Statuts du Cahier des charges (Section 16.5 & Étapes 5 à 11)
   status: {
     type: String,
     enum: [
       'WAITING_FORWARDER_CHOICE',     // En attente de choix du transitaire
       'FORWARDER_SELECTED',           // Transitaire choisi
       'QUOTE_ACCEPTED',               // Devis accepté
-      'IN_TRANSIT_TO_WAREHOUSE',      // Colis en route vers l'entrepôt en Chine
-      'RECEIVED_AT_WAREHOUSE',        // Reçu à l'entrepôt (pesé + photographié)
+      'IN_TRANSIT_TO_WAREHOUSE',      // Colis en route vers l'entrepôt / prêt vendeur
+      'PICKED_UP',                    // Colis récupéré par le transitaire
+      'RECEIVED_AT_WAREHOUSE',        // Reçu et vérifié à l'entrepôt
+      'WAITING_DEPARTURE',            // En attente d'expédition
       'PREPARING',                    // En préparation / emballage
-      'SHIPPED',                      // Expédié vers l'Afrique
+      'SHIPPED',                      // Expédié
       'IN_TRANSIT',                   // En transit international (vol / bateau)
-      'ARRIVED_DESTINATION',          // Arrivé au pays de destination (Cameroun)
-      'CUSTOMS_CLEARING',             // En dédouanement
-      'READY_FOR_PICKUP_OR_DELIVERY', // Prêt à livrer / à retirer au hub
-      'DELIVERED',                    // Livré avec succès à l'acheteur
+      'ARRIVED_DESTINATION',          // Arrivé au pays de destination
+      'CUSTOMS_CLEARING',             // En cours de dédouanement
+      'CUSTOMS_CLEARED',              // Dédouané / marchandise libérée
+      'READY_FOR_PICKUP_OR_DELIVERY', // En attente de livraison locale / retrait
+      'DELIVERED',                    // Livré avec preuve OTP
+      'COMPLETED',                    // Terminée (paiements & commissions libérés)
       'DISPUTED',                     // Litige en cours
       'CANCELLED'                     // Annulé
     ],
     default: 'FORWARDER_SELECTED'
   },
+
+  // ÉTAPE 5 : Préparation & mise à disposition par le vendeur
+  vendorPreparation: {
+    availabilityConfirmed: { type: Boolean, default: false },
+    conformityChecked: { type: Boolean, default: false },
+    packagingConfirmed: { type: Boolean, default: false },
+    weightKg: { type: Number, default: 0 },
+    dimensionsCm: {
+      length: { type: Number, default: 0 },
+      width: { type: Number, default: 0 },
+      height: { type: Number, default: 0 }
+    },
+    photos: [String],
+    commercialInvoiceUrl: { type: String, default: '' },
+    packingListUrl: { type: String, default: '' },
+    readyAt: Date,
+    notes: { type: String, default: '' }
+  },
+
+  // ÉTAPE 6 : Vérification et prise en charge à la réception par le transitaire
+  intakeVerification: {
+    orderMatchVerified: { type: Boolean, default: false },
+    quantityVerified: { type: Boolean, default: false },
+    packagingCondition: { type: String, enum: ['GOOD', 'MINOR_DAMAGE', 'DAMAGED', ''], default: '' },
+    anomalyReported: { type: Boolean, default: false },
+    anomalyNotes: { type: String, default: '' },
+    shipmentReference: { type: String, default: '' },
+    verifiedAt: Date
+  },
+
+  // ÉTAPE 8 : Dédouanement dans le pays de destination
+  customsClearance: {
+    customsMode: { type: String, enum: ['DDP', 'DAP'], default: 'DAP' },
+    responsibilityNote: { type: String, default: '' },
+    status: { type: String, enum: ['PENDING', 'IN_PROGRESS', 'TAX_PAYMENT_REQUIRED', 'CLEARED'], default: 'PENDING' },
+    dutiesAndTaxesPaidXaf: { type: Number, default: 0 },
+    taxReceiptUrl: { type: String, default: '' },
+    clearedAt: Date,
+    notes: { type: String, default: '' }
+  },
+
+  // ÉTAPE 9 & 10 : Livraison locale après dédouanement & preuve OTP
+  localDelivery: {
+    deliveryOption: { type: String, enum: ['HOME_DELIVERY', 'AGENCY_PICKUP', ''], default: '' },
+    agencyAddress: { type: String, default: '' },
+    localDriverName: { type: String, default: '' },
+    localDriverPhone: { type: String, default: '' },
+    deliveryAgentUser: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    estimatedDeliveryDate: String,
+    dispatchedAt: Date,
+    otpVerifiedAt: Date,
+    otpVerifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    deliveryProofPhotoUrl: { type: String, default: '' }
+  },
+
+  // ÉTAPE 11 : Délai de réclamation & libération des paiements
+  claimWindowEndsAt: Date,
+  finalizedAt: Date,
+  vendorPayoutReleased: { type: Boolean, default: false },
+  forwarderPayoutReleased: { type: Boolean, default: false },
 
   // Numéro de suivi et transporteur international
   trackingNumber: {

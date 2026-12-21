@@ -130,6 +130,19 @@ const productSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
+  // Informations transparentes sur la fiche produit (Parcours International Étape 1)
+  preparationDays: {
+    type: String,
+    default: '1 à 3 jours ouvrés'
+  },
+  returnPolicy: {
+    type: String,
+    default: 'Protection acheteur : retour ou remboursement garanti en cas de produit non reçu ou non conforme.'
+  },
+  importRestrictions: {
+    type: String,
+    default: ''
+  },
   // Pays de livraison autorisés (vide = tous les pays autorisés par la plateforme)
   shippingCountries: {
     type: [String],

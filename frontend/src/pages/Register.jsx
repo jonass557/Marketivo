@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { User, Mail, Lock, Eye, EyeOff, CheckCircle } from 'lucide-react';
+import { User, Mail, Lock, Eye, EyeOff, CheckCircle, Globe, Phone } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import axios from 'axios';
 import API_URL from '../config/api';
+import { INTERNATIONAL_COUNTRIES } from '../utils/intlFormat';
 
 const Register = () => {
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
+    phone: '',
+    originCountry: 'Cameroun',
     password: '',
     confirmPassword: ''
   });
@@ -27,6 +30,11 @@ const Register = () => {
     e.preventDefault();
     setError('');
 
+    if (!formData.originCountry) {
+      setError('Veuillez sélectionner votre pays d\'origine');
+      return;
+    }
+
     if (formData.password !== formData.confirmPassword) {
       setError('Les mots de passe ne correspondent pas');
       return;
@@ -43,6 +51,9 @@ const Register = () => {
       await axios.post(`${API_URL}/api/auth/register`, {
         fullName: formData.fullName,
         email: formData.email,
+        phone: formData.phone || undefined,
+        country: formData.originCountry,
+        originCountry: formData.originCountry,
         password: formData.password
       });
       
@@ -129,6 +140,48 @@ const Register = () => {
                   className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 transition-colors"
                   placeholder="exemple@email.com"
                   required
+                />
+              </div>
+            </div>
+
+            {/* Pays d'origine */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Pays d'origine / résidence *
+              </label>
+              <div className="relative">
+                <Globe className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
+                <select
+                  name="originCountry"
+                  value={formData.originCountry}
+                  onChange={handleChange}
+                  required
+                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-orange-500 focus:border-orange-500 transition-colors"
+                >
+                  {INTERNATIONAL_COUNTRIES.map((c) => (
+                    <option key={c.code} value={c.name}>
+                      {c.name} ({c.dialCode})
+                    </option>
+                  ))}
+                  <option value="Autre">Autre pays</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Téléphone (optionnel) */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Téléphone (optionnel)
+              </label>
+              <div className="relative">
+                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
+                <input
+                  type="tel"
+                  name="phone"
+                  value={formData.phone}
+                  onChange={handleChange}
+                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500 transition-colors"
+                  placeholder="+237 6XX XXX XXX"
                 />
               </div>
             </div>

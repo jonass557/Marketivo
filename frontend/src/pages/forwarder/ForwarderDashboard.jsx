@@ -117,6 +117,17 @@ const ForwarderDashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-6 space-y-6">
+      {profile.status !== 'APPROVED' && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-4 flex items-center gap-3 text-xs">
+          <AlertTriangle size={20} className="text-amber-600 flex-shrink-0" />
+          <div>
+            <p className="font-bold">Validation administrative requise ({profile.status})</p>
+            <p className="text-amber-800 mt-0.5">
+              Votre dossier KYC transitaire est en attente d'approbation par l'administrateur avant que vos services soient visibles et attribués aux commandes internationales.
+            </p>
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="bg-gradient-to-r from-blue-900 to-indigo-900 text-white rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
         <div>

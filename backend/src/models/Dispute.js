@@ -7,6 +7,12 @@ const disputeSchema = new mongoose.Schema({
     required: true,
     index: true
   },
+  shipmentFolder: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'ShipmentFolder',
+    default: null,
+    index: true
+  },
   buyer: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -19,6 +25,25 @@ const disputeSchema = new mongoose.Schema({
     required: true,
     index: true
   },
+  forwarder: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Forwarder',
+    default: null
+  },
+  openedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
+  openedByRole: {
+    type: String,
+    enum: ['BUYER', 'VENDOR', 'FORWARDER', 'DELIVERY_AGENT', 'ADMIN'],
+    default: 'BUYER'
+  },
+  payoutFrozen: {
+    type: Boolean,
+    default: true
+  },
   reason: {
     type: String,
     enum: [
@@ -28,6 +53,10 @@ const disputeSchema = new mongoose.Schema({
       'DIGITAL_ACCESS_ISSUE',
       'WRONG_ITEM',
       'SELLER_UNRESPONSIVE',
+      'DAMAGED_PARCEL',
+      'LOST_PARCEL',
+      'DELIVERY_DELAY',
+      'UNANNOUNCED_FEES',
       'OTHER'
     ],
     required: true
@@ -45,7 +74,7 @@ const disputeSchema = new mongoose.Schema({
   }],
   mediationMessages: [{
     sender: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    senderRole: { type: String, enum: ['BUYER', 'VENDOR', 'ADMIN', 'SUPPORT'], default: 'BUYER' },
+    senderRole: { type: String, enum: ['BUYER', 'VENDOR', 'FORWARDER', 'DELIVERY_AGENT', 'ADMIN', 'SUPPORT'], default: 'BUYER' },
     senderName: String,
     text: String,
     attachments: [String],

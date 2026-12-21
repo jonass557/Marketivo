@@ -251,9 +251,54 @@ const Disputes = () => {
                 )}
               </div>
 
-              <div className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700">
-                {d.description}
+              <div className="bg-gray-50 rounded-xl p-3 text-sm text-gray-700 space-y-2">
+                <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+                  <span className="px-2 py-0.5 rounded bg-gray-200 text-gray-800">
+                    Ouvert par : {d.openedByRole || 'BUYER'}
+                  </span>
+                  {d.isCrossBorder && (
+                    <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800">✈️ International / Tripartite</span>
+                  )}
+                  {d.payoutFrozen && (
+                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800">🔒 Reversement gelé</span>
+                  )}
+                </div>
+                <p>{d.description}</p>
+                {((d.evidencePhotos && d.evidencePhotos.length > 0) || (d.attachments && d.attachments.length > 0)) && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {[...new Set([...(d.evidencePhotos || []), ...(d.attachments || [])])].map((url, idx) => (
+                      <a key={idx} href={url} target="_blank" rel="noopener noreferrer" className="text-xs px-2.5 py-1 bg-white border border-blue-200 text-blue-700 rounded-lg font-semibold hover:bg-blue-50">
+                        📎 Preuve #{idx + 1}
+                      </a>
+                    ))}
+                  </div>
+                )}
               </div>
+
+              {(d.status === 'OPEN' || d.status === 'UNDER_REVIEW') && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const txt = e.currentTarget.msg.value.trim();
+                    if (!txt) return;
+                    const formEl = e.currentTarget;
+                    try {
+                      await axios.post(`${API_URL}/api/disputes/${d._id}/messages`, { text: txt }, authHeaders);
+                      formEl.reset();
+                      toast.success('Message envoyé aux parties');
+                      fetchDisputes();
+                    } catch (err) {
+                      toast.error('Erreur envoi message');
+                    }
+                  }}
+                  className="flex gap-2 text-xs"
+                >
+                  <input name="msg" type="text" placeholder="Contacter l'acheteur, le vendeur ou le transitaire..." className="flex-1 px-3 py-1.5 border rounded-xl" />
+                  <button type="submit" className="px-3 py-1.5 bg-gray-900 text-white rounded-xl font-bold">
+                    Envoyer
+                  </button>
+                </form>
+              )}
 
               {d.resolution?.decision && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900">

@@ -4,9 +4,12 @@ const {
   createShipmentFolder,
   getMyShipments,
   getShipmentById,
+  vendorMarkGoodsReady,
   updateWarehouseIntake,
   acceptShipmentQuote,
   updateShipmentStatus,
+  updateCustomsClearance,
+  arrangeLocalDelivery,
   vendorWarehouseDecision,
   proposeAdditionalFee,
   respondAdditionalFee,
@@ -15,6 +18,7 @@ const {
   addThreePartyMessage,
   uploadShipmentDocument,
   confirmShipmentDelivery,
+  finalizeShipmentAndRelease,
   adminGetAllShipments
 } = require('../controllers/shipmentController');
 const { protect, admin } = require('../middleware/auth');
@@ -27,9 +31,12 @@ router.post('/', createShipmentFolder);
 router.get('/my-shipments', getMyShipments);
 router.get('/:id', getShipmentById);
 
+router.put('/:id/vendor-ready', vendorMarkGoodsReady);
 router.put('/:id/warehouse-intake', updateWarehouseIntake);
 router.put('/:id/accept-quote', acceptShipmentQuote);
 router.put('/:id/status', updateShipmentStatus);
+router.put('/:id/customs', updateCustomsClearance);
+router.put('/:id/local-delivery', arrangeLocalDelivery);
 router.put('/:id/vendor-decision', vendorWarehouseDecision);
 router.post('/:id/additional-fees', proposeAdditionalFee);
 router.put('/:id/additional-fees/:feeId', respondAdditionalFee);
@@ -38,5 +45,6 @@ router.put('/:id/dispute/resolve', admin, resolveShipmentDispute);
 router.post('/:id/messages', addThreePartyMessage);
 router.post('/:id/documents', uploadShipmentDocument);
 router.post('/:id/confirm-delivery', confirmShipmentDelivery);
+router.post('/:id/finalize', finalizeShipmentAndRelease);
 
 module.exports = router;

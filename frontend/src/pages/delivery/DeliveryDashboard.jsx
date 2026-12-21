@@ -17,6 +17,7 @@ const STATUS_BADGE = {
   SHIPPED: { label: 'Expédiée', cls: 'bg-cyan-100 text-cyan-800' },
   OUT_FOR_DELIVERY: { label: 'En cours de livraison', cls: 'bg-orange-100 text-orange-800' },
   DELIVERED: { label: 'Livrée', cls: 'bg-emerald-100 text-emerald-800' },
+  COMPLETED: { label: 'Terminée', cls: 'bg-emerald-200 text-emerald-900' },
 };
 
 const DeliveryDashboard = () => {
@@ -28,6 +29,7 @@ const DeliveryDashboard = () => {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'LOCAL' | 'INTERNATIONAL'
   const [search, setSearch] = useState('');
   const [codeInputs, setCodeInputs] = useState({});
   const [updatingId, setUpdatingId] = useState(null);
@@ -40,7 +42,7 @@ const DeliveryDashboard = () => {
     try {
       setLoading(true);
       const { data } = await axios.get(`${API_URL}/api/orders/delivery/list`, {
-        params: { status: statusFilter, search },
+        params: { status: statusFilter, scope: scopeFilter, search },
         headers: { Authorization: `Bearer ${user.token}` }
       });
       setOrders(Array.isArray(data) ? data : []);
@@ -53,18 +55,28 @@ const DeliveryDashboard = () => {
 
   useEffect(() => {
     fetchDeliveryOrders();
-  }, [user, statusFilter]);
+  }, [user, statusFilter, scopeFilter]);
 
-  const handleUpdateStatus = async (orderId, nextStatus, deliveryCode = '') => {
+  const handleUpdateStatus = async (order, nextStatus, deliveryCode = '') => {
+    const orderId = order.id || order._id;
     try {
       setUpdatingId(orderId);
-      const { data } = await axios.put(`${API_URL}/api/orders/${orderId}/delivery-status`, {
-        status: nextStatus,
-        deliveryCode
-      }, {
-        headers: { Authorization: `Bearer ${user.token}` }
-      });
-      toast.success(data.message || 'Livraison mise à jour');
+      if (nextStatus === 'DELIVERED' && order.isInternationalOrder && order.shipmentFolder?._id) {
+        const { data } = await axios.post(`${API_URL}/api/shipments/${order.shipmentFolder._id}/confirm-delivery`, {
+          deliveryCode
+        }, {
+          headers: { Authorization: `Bearer ${user.token}` }
+        });
+        toast.success(data.message || 'Remise internationale OTP validée !');
+      } else {
+        const { data } = await axios.put(`${API_URL}/api/orders/${orderId}/delivery-status`, {
+          status: nextStatus,
+          deliveryCode
+        }, {
+          headers: { Authorization: `Bearer ${user.token}` }
+        });
+        toast.success(data.message || 'Livraison mise à jour');
+      }
       fetchDeliveryOrders();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Impossible de mettre à jour le statut');
@@ -148,7 +160,25 @@ const DeliveryDashboard = () => {
         </div>
 
         {/* Filtres */}
-        <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-sm flex flex-wrap gap-3 items-center justify-between">
+        <div className="bg-white rounded-2xl p-4 border border-gray-100 shadow-sm space-y-3">
+          <div className="flex flex-wrap gap-2 border-b border-gray-100 pb-3">
+            {[
+              { val: 'ALL', label: 'Toutes les livraisons' },
+              { val: 'LOCAL', label: '🚚 Commandes Locales (Acheteur • Vendeur • Livreur)' },
+              { val: 'INTERNATIONAL', label: '✈️ Remises Finales Internationales (Dédouanées)' }
+            ].map((sc) => (
+              <button
+                key={sc.val}
+                onClick={() => setScopeFilter(sc.val)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                  scopeFilter === sc.val ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                {sc.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-3 items-center justify-between">
           <div className="flex flex-wrap gap-2">
             {[
               { val: 'ALL', label: 'Tous' },
@@ -188,6 +218,7 @@ const DeliveryDashboard = () => {
               Chercher
             </button>
           </div>
+          </div>
         </div>
 
         {/* Liste des livraisons */}
@@ -209,9 +240,14 @@ const DeliveryDashboard = () => {
                 <div key={id} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-gray-100 pb-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-extrabold text-gray-900">
                           #{order.orderNumber || id.slice(-8)}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          order.isInternationalOrder ? 'bg-indigo-100 text-indigo-800' : 'bg-emerald-100 text-emerald-800'
+                        }`}>
+                          {order.isInternationalOrder ? '✈️ Internationale (Remise finale)' : '🚚 Locale'}
                         </span>
                         <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${badge.cls}`}>
                           {badge.label}
@@ -256,13 +292,13 @@ const DeliveryDashboard = () => {
                     </div>
                   </div>
 
-                  {order.status !== 'DELIVERED' && (
+                  {order.status !== 'DELIVERED' && order.status !== 'COMPLETED' && (
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-gray-100">
                       <div className="flex flex-wrap gap-2">
                         {order.status !== 'OUT_FOR_DELIVERY' && (
                           <button
                             disabled={updatingId === id}
-                            onClick={() => handleUpdateStatus(id, 'OUT_FOR_DELIVERY')}
+                            onClick={() => handleUpdateStatus(order, 'OUT_FOR_DELIVERY')}
                             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold disabled:opacity-50"
                           >
                             Démarrer la livraison
@@ -277,19 +313,19 @@ const DeliveryDashboard = () => {
                             <input
                               type="text"
                               maxLength={6}
-                              placeholder="Code client (6 chiffres)"
+                              placeholder="Code OTP client (6 chiffres)"
                               value={codeInputs[id] || ''}
                               onChange={(e) => setCodeInputs({ ...codeInputs, [id]: e.target.value })}
-                              className="pl-8 pr-3 py-2 border rounded-xl text-xs w-44 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                              className="pl-8 pr-3 py-2 border rounded-xl text-xs w-48 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                             />
                           </div>
                         )}
                         <button
                           disabled={updatingId === id}
-                          onClick={() => handleUpdateStatus(id, 'DELIVERED', codeInputs[id] || '')}
+                          onClick={() => handleUpdateStatus(order, 'DELIVERED', codeInputs[id] || '')}
                           className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
                         >
-                          <CheckCircle size={14} /> Confirmer la remise
+                          <CheckCircle size={14} /> Confirmer la remise OTP
                         </button>
                       </div>
                     </div>

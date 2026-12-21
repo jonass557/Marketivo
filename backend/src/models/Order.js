@@ -87,12 +87,12 @@ const subOrderSchema = new mongoose.Schema({
   commissionAmount: { type: Number, default: 0 },
   status: {
     type: String,
-    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS_CLEARANCE', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'RETURNED'],
+    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS_CLEARANCE', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'RETURNED'],
     default: 'PENDING'
   },
   escrowStatus: {
     type: String,
-    enum: ['HELD', 'RELEASED', 'REFUNDED'],
+    enum: ['HELD', 'DISPUTED', 'RELEASED', 'REFUNDED'],
     default: 'HELD'
   },
   walletCredited: { type: Boolean, default: false },
@@ -158,12 +158,21 @@ const orderSchema = new mongoose.Schema({
     default: false
   },
 
-  // Statuts de livraison conformes au Cahier des Charges 4.7
+  // Statuts de livraison conformes au Cahier des Charges 4.7 & Étape 11 (COMPLETED)
   status: {
     type: String,
-    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS_CLEARANCE', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED', 'RETURNED'],
+    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS_CLEARANCE', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'RETURNED'],
     default: 'PENDING'
   },
+  // Distinction explicite du parcours commande : LOCAL (Acheteur-Vendeur-Livreur) vs INTERNATIONAL (Acheteur-Vendeur-Transitaire) vs DIGITAL
+  orderScope: {
+    type: String,
+    enum: ['LOCAL', 'INTERNATIONAL', 'DIGITAL'],
+    default: 'LOCAL',
+    index: true
+  },
+  originCountry: { type: String, default: 'Cameroun' },
+  postalCode: { type: String, default: '' },
 
   // Code unique de confirmation de livraison pour l'acheteur (Cahier des charges 4.7)
   deliveryCode: {
@@ -202,16 +211,47 @@ const orderSchema = new mongoose.Schema({
     status: String,
     location: String,
     description: String,
+    proofUrl: { type: String, default: '' },
+    actorRole: { type: String, default: '' },
     timestamp: { type: Date, default: Date.now }
   }],
 
-  // Système de Séquestre (Escrow - Cahier des charges 4.6)
+  // Ventilation transparente des coûts internationaux (Étape 3)
+  internationalBreakdown: {
+    itemsSubtotal: { type: Number, default: 0 },
+    internationalShippingFee: { type: Number, default: 0 },
+    estimatedCustomsFee: { type: Number, default: 0 },
+    localDeliveryFee: { type: Number, default: 0 },
+    insuranceFee: { type: Number, default: 0 },
+    serviceFee: { type: Number, default: 0 },
+    customsDueAtArrivalNote: { type: String, default: '' }
+  },
+  forwarder: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Forwarder',
+    default: null
+  },
+  shipmentFolder: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'ShipmentFolder',
+    default: null
+  },
+  localDeliveryAgent: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
+
+  // Système de Séquestre & Délai de réclamation (Escrow - Étapes 10, 11 & 12)
   escrowStatus: {
     type: String,
-    enum: ['HELD', 'RELEASED', 'REFUNDED'],
+    enum: ['HELD', 'DISPUTED', 'RELEASED', 'REFUNDED'],
     default: 'HELD'
   },
   escrowReleaseDate: Date,
+  claimWindowEndsAt: Date,
+  completedAt: Date,
+  payoutFrozen: { type: Boolean, default: false },
 
   // Paiement
   paymentMethod: {

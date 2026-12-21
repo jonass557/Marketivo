@@ -63,7 +63,9 @@ const Checkout = () => {
   // Extension internationale & Transitaires (Section 15 & 16)
   const [forwardersList, setForwardersList] = useState([]);
   const [selectedForwarderId, setSelectedForwarderId] = useState('');
+  const [autoAssignForwarder, setAutoAssignForwarder] = useState(false);
   const [isExternalForwarder, setIsExternalForwarder] = useState(false);
+  const [insuranceSelected, setInsuranceSelected] = useState(false);
   const [externalForwarderDetails, setExternalForwarderDetails] = useState({
     companyName: '',
     contactName: '',
@@ -73,7 +75,7 @@ const Checkout = () => {
   });
   const [forwarderTransportMode, setForwarderTransportMode] = useState('AIR_FREIGHT');
   const [createdShipmentId, setCreatedShipmentId] = useState(null);
-  const [destinationCountry, setDestinationCountry] = useState('Cameroun');
+  const [destinationCountry, setDestinationCountry] = useState(user?.country || user?.originCountry || 'Cameroun');
   const [shippingMode, setShippingMode] = useState('LOCAL');
   const [carrier, setCarrier] = useState('DHL');
   const [customsMode, setCustomsMode] = useState('DAP');
@@ -101,17 +103,24 @@ const Checkout = () => {
     phone: savedData?.phone || '',
     address: savedData?.address || '',
     city: savedData?.city || 'Douala',
+    postalCode: savedData?.postalCode || '',
     notes: savedData?.notes || '',
     paymentMethod: savedData?.paymentMethod || ''
   });
 
-  // Hybride Chariow + Jumia : détection des produits digitaux
+  // Hybride Chariow + Jumia : détection des produits digitaux et commandes internationales vs locales
   const isDigitalOnly = cartItems.length > 0 && cartItems.every(item => item.productType === 'DIGITAL');
   const hasDigitalItems = cartItems.some(item => item.productType === 'DIGITAL');
-  const hasInternationalItems = cartItems.some(item => 
-    (item.originCountry && item.originCountry !== 'Cameroun') || 
-    item.requiresForwarder
+  const primaryOriginCountry = (
+    cartItems.find(item => item.productType !== 'DIGITAL')?.originCountry ||
+    cartItems.find(item => item.productType !== 'DIGITAL')?.vendor?.country ||
+    'Cameroun'
   );
+  const hasInternationalItems = !isDigitalOnly && cartItems.some(item => {
+    if (item.productType === 'DIGITAL') return false;
+    const itemOrigin = String(item.originCountry || item.vendor?.country || 'Cameroun').trim().toLowerCase();
+    return item.requiresForwarder || itemOrigin !== String(destinationCountry || 'Cameroun').trim().toLowerCase();
+  });
 
   // Configuration de livraison physique du vendeur (si plusieurs vendeurs, priorité à celui qui a configuré ses modes)
   const physicalCartItems = cartItems.filter(item => item.productType !== 'DIGITAL');
@@ -222,7 +231,7 @@ const Checkout = () => {
     }
   };
 
-  const isIntlCheckout = !isDigitalOnly && (hasInternationalItems || destinationCountry !== 'Cameroun');
+  const isIntlCheckout = !isDigitalOnly && (hasInternationalItems || intlQuote?.isInternational);
 
   // Estimer les frais d'expédition transfrontalière, poids volumétrique & douane DDP/DAP
   useEffect(() => {
@@ -240,7 +249,7 @@ const Checkout = () => {
         });
         setIntlQuote(data);
         if (data?.isInternational && shippingMode === 'LOCAL') {
-          setShippingMode('DIRECT_CARRIER');
+          setShippingMode('FORWARDER');
         }
       } catch (e) {
         // fallback silencieux
@@ -249,23 +258,30 @@ const Checkout = () => {
     return () => clearTimeout(timer);
   }, [cartItems, destinationCountry, carrier, customsMode, deliveryMethod, isDigitalOnly]);
 
-  // Calcul frais de livraison dynamique selon le mode choisi ou défini par défaut par le vendeur
-  const getCalculatedShipping = () => {
+  // Calcul frais de livraison locale & internationale (Étape 3)
+  const getLocalDeliveryCost = () => {
     if (isDigitalOnly || !deliveryMethod) return 0;
-    if (isIntlCheckout && intlQuote?.shippingFeeXaf > 0) {
-      return intlQuote.shippingFeeXaf;
-    }
     const selectedMode = deliveryModeOptions.find(m => m.key === deliveryMethod);
     return selectedMode ? Number(selectedMode.price || 0) : 0;
   };
+  const getCalculatedShipping = () => {
+    if (isDigitalOnly) return 0;
+    if (isIntlCheckout && intlQuote?.shippingFeeXaf > 0) {
+      return intlQuote.shippingFeeXaf;
+    }
+    return getLocalDeliveryCost();
+  };
 
   const enableShipping = !isDigitalOnly && settings?.enableShipping !== false;
+  const localDeliveryFee = enableShipping && isIntlCheckout ? getLocalDeliveryCost() : 0;
   const shippingCost = enableShipping ? getCalculatedShipping() : 0;
   const subtotal = cartTotal;
   const discountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, subtotal) : 0;
   const intlCustomsCharged = isIntlCheckout ? (intlQuote?.dutyChargedAtCheckoutXaf || 0) : 0;
   const intlCrossBorderFee = isIntlCheckout ? (intlQuote?.crossBorderFeeXaf || 0) : 0;
-  const total = Math.max(0, subtotal - discountAmount) + shippingCost + intlCustomsCharged + intlCrossBorderFee;
+  const serviceFee = (!isDigitalOnly && isIntlCheckout) ? Number(settings?.intlServiceFeeXaf || 0) : 0;
+  const insuranceFee = (!isDigitalOnly && isIntlCheckout && insuranceSelected) ? Math.round((subtotal * 2.5) / 100) : 0;
+  const total = Math.max(0, subtotal - discountAmount) + shippingCost + localDeliveryFee + intlCustomsCharged + intlCrossBorderFee + serviceFee + insuranceFee;
 
   // Sauvegarder les données du formulaire dans localStorage à chaque modification
   useEffect(() => {
@@ -303,15 +319,31 @@ const Checkout = () => {
 
   const fetchForwardersList = async () => {
     try {
-      const { data } = await axios.get(`${API_URL}/api/forwarders`);
-      setForwardersList(data || []);
-      if (data && data.length > 0 && !selectedForwarderId) {
-        setSelectedForwarderId(data[0]._id);
+      const { data } = await axios.get(`${API_URL}/api/forwarders`, {
+        params: {
+          originCountry: primaryOriginCountry || undefined,
+          destinationCountry: destinationCountry || undefined
+        }
+      });
+      let list = Array.isArray(data) ? data : [];
+      if (list.length === 0) {
+        const allRes = await axios.get(`${API_URL}/api/forwarders`);
+        list = Array.isArray(allRes.data) ? allRes.data : [];
+      }
+      setForwardersList(list);
+      if (list.length > 0 && (!selectedForwarderId || !list.some(f => f._id === selectedForwarderId))) {
+        setSelectedForwarderId(list[0]._id);
       }
     } catch (error) {
       console.error('Erreur chargement transitaires:', error);
     }
   };
+
+  useEffect(() => {
+    if (!isDigitalOnly && (hasInternationalItems || destinationCountry)) {
+      fetchForwardersList();
+    }
+  }, [primaryOriginCountry, destinationCountry, isDigitalOnly]);
 
   const fetchPaymentMethods = async () => {
     try {
@@ -404,21 +436,30 @@ const Checkout = () => {
       const finalAddress = isDigitalOnly ? (formData.address?.trim() || 'Livraison Numérique Instantanée') : formData.address;
       const finalCity = isDigitalOnly ? (formData.city || 'Numérique') : formData.city;
 
-      // Créer la commande (Hybride Chariow + Jumia avec commande invité autorisée pour digital)
+      // Créer la commande (Hybride Chariow + Jumia avec distinction LOCAL vs INTERNATIONAL)
       const { data } = await axios.post(`${API_URL}/api/orders`, {
         items: orderItems,
         shippingAddress: finalAddress,
         city: finalCity,
+        postalCode: formData.postalCode || '',
         phone: formData.phone,
         email: formData.email,
         paymentMethod: formData.paymentMethod,
         shippingCost,
+        localDeliveryFee,
+        serviceFee,
+        insuranceSelected,
         deliveryMethod: isDigitalOnly ? 'DIGITAL' : (deliveryMethod || 'STANDARD'),
         buyerCurrency: buyerCurrency || 'XAF',
         destinationCountry,
-        shippingMode: isDigitalOnly ? 'LOCAL' : (isIntlCheckout ? (hasInternationalItems ? 'FORWARDER' : 'DIRECT_CARRIER') : 'LOCAL'),
+        shippingMode: isDigitalOnly ? 'LOCAL' : (isIntlCheckout ? 'FORWARDER' : 'LOCAL'),
         carrier: isIntlCheckout ? carrier : '',
         customsMode,
+        selectedForwarderId: (!isExternalForwarder && !autoAssignForwarder) ? selectedForwarderId : undefined,
+        autoAssignForwarder,
+        forwarderTransportMode,
+        isExternalForwarder,
+        externalForwarderDetails: isExternalForwarder ? externalForwarderDetails : undefined,
         gdprConsent,
         couponCode: appliedCoupon?.code,
         notes: formData.notes,
@@ -430,16 +471,17 @@ const Checkout = () => {
 
       const orderId = data.order?.id;
       setCreatedOrderId(orderId);
-
-      // Création automatique du dossier d'expédition tripartite si la commande contient des articles internationaux (Section 16.3)
-      if (hasInternationalItems && user) {
+      if (data.order?.shipmentFolder) {
+        setCreatedShipmentId(data.order.shipmentFolder);
+      } else if ((hasInternationalItems || isIntlCheckout) && user) {
         try {
           const { data: shpData } = await axios.post(`${API_URL}/api/shipments`, {
             orderId,
-            forwarderId: !isExternalForwarder ? selectedForwarderId : undefined,
-            isExternalForwarder: isExternalForwarder,
+            forwarderId: (!isExternalForwarder && !autoAssignForwarder) ? selectedForwarderId : undefined,
+            isExternalForwarder,
             externalForwarderDetails: isExternalForwarder ? externalForwarderDetails : undefined,
             transportMode: forwarderTransportMode,
+            insuranceSelected,
             destinationAddress: {
               fullName: formData.fullName,
               phone: formData.phone,
@@ -1256,18 +1298,33 @@ const Checkout = () => {
                   )}
                   
                   {!isDigitalOnly && (
-                    <div className="md:col-span-2">
-                      <label className="block text-sm font-medium text-gray-700 mb-1">Adresse de livraison physique *</label>
-                      <input
-                        type="text"
-                        name="address"
-                        value={formData.address}
-                        onChange={handleChange}
-                        placeholder={getCountryMeta(destinationCountry).addressHint}
-                        className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
-                        required={!isDigitalOnly}
-                      />
-                    </div>
+                    <>
+                      <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div className="md:col-span-2">
+                          <label className="block text-sm font-medium text-gray-700 mb-1">Adresse complète de livraison physique *</label>
+                          <input
+                            type="text"
+                            name="address"
+                            value={formData.address}
+                            onChange={handleChange}
+                            placeholder={getCountryMeta(destinationCountry).addressHint}
+                            className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                            required={!isDigitalOnly}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">Code postal (si applicable)</label>
+                          <input
+                            type="text"
+                            name="postalCode"
+                            value={formData.postalCode || ''}
+                            onChange={handleChange}
+                            placeholder="Ex: 00237 / 75001"
+                            className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                          />
+                        </div>
+                      </div>
+                    </>
                   )}
                   
                   <div className="md:col-span-2">
@@ -1405,24 +1462,24 @@ const Checkout = () => {
                 </div>
               )}
 
-              {/* Acheminement International & Transitaire Partenaire (Section 16.3) */}
-              {hasInternationalItems && (
-                <div className="bg-gradient-to-br from-blue-50/70 to-indigo-50/70 border-2 border-blue-200 rounded-xl shadow-sm p-6">
-                  <div className="flex items-center justify-between mb-3">
+              {/* Acheminement International & Sélection du Transitaire (Étapes 2 & 3) */}
+              {(hasInternationalItems || isIntlCheckout) && (
+                <div className="bg-gradient-to-br from-blue-50/70 to-indigo-50/70 border-2 border-blue-200 rounded-xl shadow-sm p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
                       <Plane className="text-blue-600" size={20} />
-                      Acheminement International & Transitaire
+                      Étape 2 : Sélection du Transitaire ({primaryOriginCountry} ➔ {destinationCountry})
                     </h2>
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800">
-                      Chine ➔ Cameroun
+                      Commande Internationale (Acheteur • Vendeur • Transitaire)
                     </span>
                   </div>
-                  <p className="text-xs text-gray-600 mb-4 leading-relaxed">
-                    Votre commande contient des articles internationaux. Choisissez le mode d'acheminement et le transitaire partenaire qui prendra en charge la réception à l'entrepôt en Chine (Guangzhou / Yiwu) et le dédouanement.
+                  <p className="text-xs text-gray-600 leading-relaxed">
+                    Ce produit provient d'un autre pays. Choisissez votre mode de fret et votre transitaire (ou laissez la plateforme vous en attribuer un automatiquement).
                   </p>
 
                   {/* Mode de transport international */}
-                  <div className="grid grid-cols-2 gap-3 mb-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <button
                       type="button"
                       onClick={() => setForwarderTransportMode('AIR_FREIGHT')}
@@ -1434,9 +1491,9 @@ const Checkout = () => {
                     >
                       <div className="flex items-center space-x-1.5 font-bold text-xs text-gray-900">
                         <Plane className="w-4 h-4 text-blue-600" />
-                        <span>Fret Aérien (7 - 12 jours)</span>
+                        <span>Fret Aérien (7-12 j)</span>
                       </div>
-                      <span className="text-[11px] text-gray-500 mt-1 block">~8 500 FCFA / kg • Idéal colis légers</span>
+                      <span className="text-[11px] text-gray-500 mt-1 block">Rapide • Idéal colis légers</span>
                     </button>
 
                     <button
@@ -1450,84 +1507,146 @@ const Checkout = () => {
                     >
                       <div className="flex items-center space-x-1.5 font-bold text-xs text-gray-900">
                         <Ship className="w-4 h-4 text-emerald-600" />
-                        <span>Fret Maritime (35 - 50 jours)</span>
+                        <span>Fret Maritime (35-50 j)</span>
                       </div>
-                      <span className="text-[11px] text-gray-500 mt-1 block">~380 000 FCFA / m³ • Idéal volumes</span>
+                      <span className="text-[11px] text-gray-500 mt-1 block">Économique • Grands volumes</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setForwarderTransportMode('EXPRESS')}
+                      className={`p-3 rounded-xl border-2 text-left transition ${
+                        forwarderTransportMode === 'EXPRESS'
+                          ? 'border-blue-600 bg-white shadow-sm'
+                          : 'border-gray-200 bg-white/60 hover:bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center space-x-1.5 font-bold text-xs text-gray-900">
+                        <Zap className="w-4 h-4 text-purple-600" />
+                        <span>Express / Terrestre</span>
+                      </div>
+                      <span className="text-[11px] text-gray-500 mt-1 block">Prioritaire (3-7 j)</span>
                     </button>
                   </div>
 
-                  {/* Choix Transitaire Partenaire ou Externe */}
+                  {/* Choix Transitaire Partenaire, Attribution Auto ou Externe */}
                   <div className="space-y-3 bg-white p-4 rounded-xl border border-blue-100">
                     <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-gray-800">
                       <input
                         type="radio"
                         name="transitaireChoice"
-                        checked={!isExternalForwarder}
-                        onChange={() => setIsExternalForwarder(false)}
+                        checked={!isExternalForwarder && !autoAssignForwarder}
+                        onChange={() => { setIsExternalForwarder(false); setAutoAssignForwarder(false); }}
                         className="text-blue-600 focus:ring-blue-500"
                       />
-                      <span>Transitaire Partenaire Agréé Marketivo (Recommandé - Séquestre inclus)</span>
+                      <span>Choisir un Transitaire Partenaire Agréé ({forwardersList.length} disponible(s))</span>
                     </label>
 
-                    {!isExternalForwarder && (
-                      <div className="pl-6 pt-1">
+                    {!isExternalForwarder && !autoAssignForwarder && (
+                      <div className="pl-2 sm:pl-6 space-y-2">
                         {forwardersList.length === 0 ? (
-                          <p className="text-xs text-gray-400">Recherche des transitaires disponibles...</p>
+                          <p className="text-xs text-gray-400">Aucun transitaire spécifique trouvé — utilisez l'attribution automatique.</p>
                         ) : (
-                          <select
-                            value={selectedForwarderId}
-                            onChange={(e) => setSelectedForwarderId(e.target.value)}
-                            className="w-full py-2 px-3 border border-gray-300 rounded-lg text-xs bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                          >
-                            {forwardersList.map(fwd => (
-                              <option key={fwd._id} value={fwd._id}>
-                                {fwd.companyName} • {fwd.warehouses?.[0]?.city || 'Guangzhou'} (★ {fwd.rating?.toFixed(1) || '4.9'})
-                              </option>
-                            ))}
-                          </select>
+                          <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                            {forwardersList.map(fwd => {
+                              const matchingRoute = (fwd.routes || []).find(r => r.mode === forwarderTransportMode) || fwd.routes?.[0];
+                              const isSelected = selectedForwarderId === fwd._id;
+                              return (
+                                <button
+                                  type="button"
+                                  key={fwd._id}
+                                  onClick={() => setSelectedForwarderId(fwd._id)}
+                                  className={`w-full text-left p-3 rounded-xl border-2 transition text-xs space-y-1 ${
+                                    isSelected ? 'border-blue-600 bg-blue-50/70' : 'border-gray-200 hover:border-blue-300'
+                                  }`}
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-bold text-gray-900 flex items-center gap-1.5">
+                                      {fwd.companyName}
+                                      {fwd.isVerified && (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px]">✓ Vérifié</span>
+                                      )}
+                                    </span>
+                                    <span className="font-bold text-amber-600">
+                                      ★ {Number(fwd.rating || 5).toFixed(1)} ({fwd.totalReviews || 0} avis)
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-gray-600">
+                                    Trajet : <strong>{matchingRoute?.originCountry || primaryOriginCountry} ➔ {matchingRoute?.destinationCountry || destinationCountry}</strong>
+                                    {' • '}Tarif : <strong>{matchingRoute ? `${formatPrice(matchingRoute.pricePerKg)}/kg` : 'Sur devis'}</strong>
+                                    {' • '}Délai : <strong>{matchingRoute ? `${matchingRoute.estimatedDaysMin}-${matchingRoute.estimatedDaysMax} j` : `${fwd.avgDeliveryDays || 10} j`}</strong>
+                                  </p>
+                                  <p className="text-[11px] text-gray-500">
+                                    Services : {(fwd.services || []).includes('CUSTOMS_CLEARING') || matchingRoute?.includesCustoms ? 'Dédouanement inclus • ' : ''}
+                                    Domicile &amp; Retrait agence • Entrepôt : {fwd.warehouses?.[0]?.city || 'Guangzhou'}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
-                        <p className="text-[11px] text-blue-700 mt-1.5">
-                          ✓ Vos frais de transit ne sont débloqués qu'après vérification du colis avec votre code secret de remise.
-                        </p>
                       </div>
                     )}
+
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-indigo-800 pt-2 border-t border-gray-100">
+                      <input
+                        type="radio"
+                        name="transitaireChoice"
+                        checked={!isExternalForwarder && autoAssignForwarder}
+                        onChange={() => { setIsExternalForwarder(false); setAutoAssignForwarder(true); }}
+                        className="text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>Attribution automatique par Marketivo (sélectionne le meilleur transitaire disponible sur ce trajet)</span>
+                    </label>
 
                     <label className="flex items-center gap-2 cursor-pointer text-xs font-bold text-gray-800 pt-2 border-t border-gray-100">
                       <input
                         type="radio"
                         name="transitaireChoice"
                         checked={isExternalForwarder}
-                        onChange={() => setIsExternalForwarder(true)}
+                        onChange={() => { setIsExternalForwarder(true); setAutoAssignForwarder(false); }}
                         className="text-blue-600 focus:ring-blue-500"
                       />
-                      <span>J'ai mon propre transitaire en Chine (Transitaire Externe)</span>
+                      <span>J'ai mon propre transitaire à l'étranger (Transitaire Externe)</span>
                     </label>
 
                     {isExternalForwarder && (
                       <div className="pl-6 pt-2 space-y-2">
                         <input
                           type="text"
-                          placeholder="Nom de votre transitaire en Chine"
+                          placeholder="Nom de votre transitaire"
                           value={externalForwarderDetails.companyName}
                           onChange={(e) => setExternalForwarderDetails(prev => ({ ...prev, companyName: e.target.value }))}
                           className="w-full py-1.5 px-3 border border-gray-300 rounded-lg text-xs"
                         />
                         <input
                           type="text"
-                          placeholder="Adresse de son entrepôt en Chine (Guangzhou / Yiwu)"
+                          placeholder="Adresse complète de son entrepôt"
                           value={externalForwarderDetails.warehouseAddress}
                           onChange={(e) => setExternalForwarderDetails(prev => ({ ...prev, warehouseAddress: e.target.value }))}
                           className="w-full py-1.5 px-3 border border-gray-300 rounded-lg text-xs"
                         />
                         <input
                           type="tel"
-                          placeholder="Téléphone / WhatsApp du contact en Chine"
+                          placeholder="Téléphone / WhatsApp du transitaire"
                           value={externalForwarderDetails.phone}
                           onChange={(e) => setExternalForwarderDetails(prev => ({ ...prev, phone: e.target.value }))}
                           className="w-full py-1.5 px-3 border border-gray-300 rounded-lg text-xs"
                         />
                       </div>
                     )}
+
+                    <label className="flex items-center gap-2 cursor-pointer text-xs text-gray-700 pt-2 border-t border-gray-100">
+                      <input
+                        type="checkbox"
+                        checked={insuranceSelected}
+                        onChange={(e) => setInsuranceSelected(e.target.checked)}
+                        className="rounded text-blue-600"
+                      />
+                      <span>
+                        Souscrire une <strong>assurance marchandise optionnelle</strong> (+2,5% = {formatPrice(Math.round((subtotal * 2.5) / 100))})
+                      </span>
+                    </label>
                   </div>
                 </div>
               )}
@@ -1786,10 +1905,10 @@ const Checkout = () => {
                 )}
               </div>
 
-              {/* Totaux */}
+              {/* Totaux détaillés (Étape 3 : transparence complète) */}
               <div className="border-t pt-4 space-y-2">
                 <div className="flex justify-between text-sm">
-                  <span className="text-gray-600">Sous-total</span>
+                  <span className="text-gray-600">Prix des produits</span>
                   <span>{formatPrice(subtotal)}</span>
                 </div>
                 {appliedCoupon && (
@@ -1799,31 +1918,47 @@ const Checkout = () => {
                   </div>
                 )}
                 {enableShipping && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-600 flex items-center gap-1">
-                    <Truck size={14} /> Livraison {deliveryMethod ? `(${deliveryModeOptions.find(m => m.key === deliveryMethod)?.label || deliveryMethod})` : ''}
-                  </span>
-                  <span>
-                    {!deliveryMethod ? (
-                      <span className="text-amber-600 text-xs font-semibold">À sélectionner</span>
-                    ) : shippingCost === 0 ? (
-                      <span className="text-green-600 font-bold">Gratuite</span>
-                    ) : (
-                      formatPrice(shippingCost)
-                    )}
-                  </span>
-                </div>
-                )}
-                {isIntlCheckout && intlCrossBorderFee > 0 && (
-                  <div className="flex justify-between text-xs text-gray-600">
-                    <span>Frais transfrontaliers</span>
-                    <span>{formatPrice(intlCrossBorderFee)}</span>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-gray-600 flex items-center gap-1">
+                      <Truck size={14} /> {isIntlCheckout ? 'Transport international' : `Livraison locale ${deliveryMethod ? `(${deliveryModeOptions.find(m => m.key === deliveryMethod)?.label || deliveryMethod})` : ''}`}
+                    </span>
+                    <span>
+                      {!isIntlCheckout && !deliveryMethod ? (
+                        <span className="text-amber-600 text-xs font-semibold">À sélectionner</span>
+                      ) : shippingCost === 0 ? (
+                        <span className="text-green-600 font-bold">Gratuite</span>
+                      ) : (
+                        formatPrice(shippingCost)
+                      )}
+                    </span>
                   </div>
                 )}
-                {isIntlCheckout && intlCustomsCharged > 0 && (
+                {enableShipping && isIntlCheckout && (
+                  <div className="flex justify-between text-xs text-gray-600">
+                    <span>Livraison locale finale {deliveryMethod ? `(${deliveryMethod})` : ''}</span>
+                    <span>{deliveryMethod ? (localDeliveryFee === 0 ? 'Gratuite' : formatPrice(localDeliveryFee)) : 'À sélectionner'}</span>
+                  </div>
+                )}
+                {isIntlCheckout && (
                   <div className="flex justify-between text-xs text-indigo-700 font-semibold">
-                    <span>Droits de douane &amp; TVA (DDP)</span>
-                    <span>{formatPrice(intlCustomsCharged)}</span>
+                    <span>Frais de dédouanement ({customsMode})</span>
+                    <span>
+                      {customsMode === 'DDP'
+                        ? (intlCustomsCharged > 0 ? formatPrice(intlCustomsCharged) : 'Inclus')
+                        : `~${formatPrice(intlQuote?.totalCustomsAndTaxesXaf || 0)} à l'arrivée`}
+                    </span>
+                  </div>
+                )}
+                {insuranceFee > 0 && (
+                  <div className="flex justify-between text-xs text-blue-700 font-semibold">
+                    <span>Assurance marchandise (2,5%)</span>
+                    <span>{formatPrice(insuranceFee)}</span>
+                  </div>
+                )}
+                {(intlCrossBorderFee > 0 || serviceFee > 0) && (
+                  <div className="flex justify-between text-xs text-gray-600">
+                    <span>Frais de service marketplace</span>
+                    <span>{formatPrice(intlCrossBorderFee + serviceFee)}</span>
                   </div>
                 )}
                 {isDigitalOnly && (
@@ -1833,9 +1968,14 @@ const Checkout = () => {
                   </div>
                 )}
                 <div className="flex justify-between font-bold text-lg border-t pt-2">
-                  <span>Total</span>
+                  <span>Total à payer</span>
                   <span className="text-orange-500">{formatPrice(total)}</span>
                 </div>
+                {isIntlCheckout && customsMode === 'DAP' && (intlQuote?.totalCustomsAndTaxesXaf > 0) && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900">
+                    <strong>Transparence DAP :</strong> aucun frais caché — en régime DAP, les droits et taxes d'importation estimés à <strong>~{formatPrice(intlQuote.totalCustomsAndTaxesXaf)}</strong> restent exigibles à l'arrivée en douane.
+                  </div>
+                )}
                 <label className="flex items-start gap-2 pt-2 text-[11px] text-gray-600 cursor-pointer">
                   <input
                     type="checkbox"

@@ -476,32 +476,59 @@ const ProductDetail = () => {
                 </div>
               )}
 
-              {/* BANNIÈRE JUMIA / INTERNATIONALE : TRANSIT CHINE -> AFRIQUE (Section 15 & 16) */}
-              {!isDigital && (product.originCountry && product.originCountry !== 'Cameroun' || product.requiresForwarder) && (
-                <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 text-xs text-blue-950 space-y-2">
-                  <div className="flex items-center justify-between">
+              {/* BANNIÈRE PRODUIT PHYSIQUE / INTERNATIONAL (Parcours International Étape 1) */}
+              {!isDigital && (
+                <div className="p-4 rounded-2xl bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-200 text-xs text-blue-950 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 font-bold text-blue-900">
                       <Plane size={16} className="text-blue-600" />
-                      <span>ARTICLE INTERNATIONAL (Expédié depuis {product.originCountry || 'la Chine'})</span>
+                      <span>
+                        {(product.originCountry && product.originCountry !== 'Cameroun') || product.requiresForwarder
+                          ? `ARTICLE INTERNATIONAL (Origine : ${product.originCountry || product.vendor?.country || 'Étranger'})`
+                          : `EXPÉDITION DEPUIS : ${product.originCountry || product.vendor?.country || 'Cameroun'}`}
+                      </span>
                     </div>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-200 text-blue-900">
-                      {product.customsDeclarationMode || 'DDP Inclus'}
+                      {product.customsDeclarationMode === 'DDP' ? 'Douane incluse (DDP)' : 'Livraison locale & internationale'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-blue-800 leading-relaxed">
-                    Acheminement pris en charge par notre réseau de <strong>transitaires partenaires agréés</strong>. Pesée certifiée et photos haute définition prises à l'entrepôt international avant expédition.
-                  </p>
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[11px] text-blue-700">
-                      Fret Aérien (7-12 j) • Fret Maritime (35-50 j)
-                    </span>
-                    <Link
-                      to="/forwarders"
-                      className="text-[11px] font-bold text-blue-700 hover:text-blue-900 underline"
-                    >
-                      Voir les transitaires →
-                    </Link>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-white/80 rounded-xl p-2.5 border border-blue-100">
+                    <div>
+                      <span className="text-gray-500">Pays d'origine :</span>{' '}
+                      <strong className="text-gray-900">{product.originCountry || product.vendor?.country || 'Cameroun'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-gray-500">Délai de préparation :</span>{' '}
+                      <strong className="text-gray-900">{product.preparationDays || '1 à 3 jours ouvrés'}</strong>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-gray-500">Livraison internationale :</span>{' '}
+                      <strong className="text-blue-900">Fret Aérien (7-12 j) • Fret Maritime (35-50 j) • Transitaires vérifiés</strong>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-gray-500">Retours &amp; Remboursement :</span>{' '}
+                      <span className="text-gray-800">{product.returnPolicy || 'Protection acheteur : retour ou remboursement garanti si non reçu ou non conforme.'}</span>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <span className="text-gray-500">Restrictions d'importation :</span>{' '}
+                      <span className="text-amber-900">{product.importRestrictions || 'Soumis au contrôle douanier du pays de destination (articles illicites/dangereux interdits).'}</span>
+                    </div>
                   </div>
+
+                  {((product.originCountry && product.originCountry !== 'Cameroun') || product.requiresForwarder) && (
+                    <div className="flex items-center justify-between pt-0.5">
+                      <span className="text-[11px] text-blue-700">
+                        Séquestre sécurisé + inspection photo à l'entrepôt incluse
+                      </span>
+                      <Link
+                        to="/forwarders"
+                        className="text-[11px] font-bold text-blue-700 hover:text-blue-900 underline"
+                      >
+                        Voir les transitaires →
+                      </Link>
+                    </div>
+                  )}
                 </div>
               )}
 
