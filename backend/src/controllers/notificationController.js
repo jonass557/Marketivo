@@ -58,10 +58,59 @@ const clearNotifications = asyncHandler(async (req, res) => {
   res.json({ message: 'Notifications supprimées' });
 });
 
+// @desc    Get logged-in user notifications (Buyer, Vendor, Forwarder, Driver, Admin)
+// @route   GET /api/notifications/my
+// @access  Private
+const getMyNotifications = asyncHandler(async (req, res) => {
+  const notifications = await Notification.find({ userId: req.user._id })
+    .sort({ createdAt: -1 })
+    .limit(50)
+    .lean();
+
+  const unreadCount = await Notification.countDocuments({ userId: req.user._id, read: false });
+
+  res.json({
+    notifications: notifications.map(n => ({ ...n, id: n._id })),
+    unreadCount
+  });
+});
+
+// @desc    Mark own notification as read
+// @route   PUT /api/notifications/my/:id/read
+// @access  Private
+const markMyNotificationAsRead = asyncHandler(async (req, res) => {
+  const notification = await Notification.findOneAndUpdate(
+    { _id: req.params.id, userId: req.user._id },
+    { read: true },
+    { new: true }
+  );
+  if (!notification) {
+    res.status(404);
+    throw new Error('Notification introuvable');
+  }
+  res.json({ ...notification.toObject(), id: notification._id });
+});
+
+// @desc    Mark all own notifications as read
+// @route   PUT /api/notifications/my/read-all
+// @access  Private
+const markAllMyNotificationsAsRead = asyncHandler(async (req, res) => {
+  await Notification.updateMany({ userId: req.user._id, read: false }, { read: true });
+  res.json({ message: 'Toutes vos notifications ont été marquées comme lues' });
+});
+
 // Helper function to create notification (used by other controllers)
-const createNotification = async (type, title, message, orderId = null, userId = null) => {
+const createNotification = async (type, title, message, orderId = null, userId = null, extras = {}) => {
   try {
-    const notification = await Notification.create({ type, title, message, orderId, userId });
+    const notification = await Notification.create({
+      type,
+      title,
+      message,
+      orderId: type === 'SHIPMENT' ? null : orderId,
+      shipmentId: extras.shipmentId || (type === 'SHIPMENT' ? orderId : null),
+      userId,
+      targetUrl: extras.targetUrl || ''
+    });
     return notification;
   } catch (error) {
     console.error('Erreur création notification:', error);
@@ -71,6 +120,9 @@ const createNotification = async (type, title, message, orderId = null, userId =
 
 module.exports = {
   getNotifications,
+  getMyNotifications,
+  markMyNotificationAsRead,
+  markAllMyNotificationsAsRead,
   markAsRead,
   markAllAsRead,
   deleteNotification,

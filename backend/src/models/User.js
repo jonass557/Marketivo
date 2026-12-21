@@ -66,6 +66,12 @@ const userSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Forwarder'
   },
+  // Transitaire employeur pour un livreur rattaché (Section 10)
+  assignedForwarder: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Forwarder',
+    default: null
+  },
   // Favoris
   wishlist: [{
     type: mongoose.Schema.Types.ObjectId,

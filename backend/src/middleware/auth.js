@@ -12,7 +12,7 @@ const protect = async (req, res, next) => {
       token = req.headers.authorization.split(' ')[1];
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-      const user = await User.findById(decoded.id).select('email role fullName vendor forwarder isBanned bannedReason duplicateAccountWarning');
+      const user = await User.findById(decoded.id).select('email role fullName vendor forwarder assignedForwarder isBanned bannedReason duplicateAccountWarning');
 
       if (!user) {
         return res.status(401).json({ message: 'Utilisateur non trouvé' });
@@ -32,6 +32,7 @@ const protect = async (req, res, next) => {
         fullName: user.fullName,
         vendor: user.vendor || null,
         forwarder: user.forwarder || null,
+        assignedForwarder: user.assignedForwarder || null,
         duplicateAccountWarning: Boolean(user.duplicateAccountWarning)
       };
 

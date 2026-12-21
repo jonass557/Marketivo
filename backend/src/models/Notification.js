@@ -15,7 +15,23 @@ const notificationSchema = new mongoose.Schema({
   },
   orderId: {
     type: mongoose.Schema.Types.ObjectId,
-    ref: 'Order'
+    ref: 'Order',
+    default: null
+  },
+  shipmentId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'ShipmentFolder',
+    default: null
+  },
+  userId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+    index: true
+  },
+  targetUrl: {
+    type: String,
+    default: ''
   },
   read: {
     type: Boolean,

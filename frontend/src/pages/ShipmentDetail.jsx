@@ -122,6 +122,7 @@ const ShipmentDetail = () => {
   const [fwdRating, setFwdRating] = useState(5);
   const [fwdComment, setFwdComment] = useState('');
   const [fwdReviewSent, setFwdReviewSent] = useState(false);
+  const [formalQuotes, setFormalQuotes] = useState([]);
 
   const uploadSingleFile = async (file, onSuccess) => {
     if (!file) return;
@@ -196,8 +197,13 @@ const ShipmentDetail = () => {
       const config = {
         headers: { Authorization: `Bearer ${user?.token}` }
       };
-      const { data } = await axios.get(`${API_URL}/api/shipments/${id}`, config);
+      const [shipRes, quotesRes] = await Promise.all([
+        axios.get(`${API_URL}/api/shipments/${id}`, config),
+        axios.get(`${API_URL}/api/forwarder-hub/quotes/shipment/${id}`, config).catch(() => ({ data: [] }))
+      ]);
+      const data = shipRes.data;
       setShipment(data);
+      setFormalQuotes(quotesRes.data || []);
       setIntakeWeight(data.actualWeightKg || data.estimatedWeightKg || '');
       setIntakeFinalQuote(data.quote?.finalAmount || '');
     } catch (err) {
@@ -238,6 +244,32 @@ const ShipmentDetail = () => {
       toast.success('Devis accepté ! Fonds de transit bloqués en séquestre.');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Erreur lors de la validation du devis');
+    }
+  };
+
+  const handleRespondFormalQuote = async (quoteId, accept) => {
+    const rejectionReason = accept ? '' : (window.prompt('Motif du refus du devis (optionnel) :') || '');
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      await axios.put(`${API_URL}/api/forwarder-hub/quotes/${quoteId}/respond`, {
+        accept,
+        rejectionReason
+      }, config);
+      toast.success(accept ? 'Devis formel accepté et sécurisé en séquestre.' : 'Devis refusé.');
+      fetchShipment();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur lors de la réponse au devis');
+    }
+  };
+
+  const handleResendOtp = async () => {
+    try {
+      const config = { headers: { Authorization: `Bearer ${user.token}` } };
+      const { data } = await axios.post(`${API_URL}/api/shipments/${shipment._id}/otp/resend`, {}, config);
+      toast.success(data.message || 'Un nouveau code OTP a été généré.');
+      fetchShipment();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Impossible de renvoyer le code OTP');
     }
   };
 
@@ -617,11 +649,20 @@ const ShipmentDetail = () => {
                       Ne communiquez ce code au livreur / transitaire <strong>qu'après réception et inspection physique du colis</strong>. Après remise, confirmez la conformité ou signalez un problème avant clôture définitive.
                     </p>
                   </div>
-                  <div className="bg-white/20 backdrop-blur-md px-6 py-3 rounded-xl border border-white/30 text-center">
-                    <span className="text-xs uppercase tracking-wider block text-white/80 font-semibold">Code OTP unique</span>
-                    <span className="text-3xl font-black font-mono tracking-widest text-white">
-                      {shipment.deliveryConfirmationCode}
-                    </span>
+                  <div className="bg-white/20 backdrop-blur-md px-6 py-3 rounded-xl border border-white/30 text-center space-y-2">
+                    <div>
+                      <span className="text-xs uppercase tracking-wider block text-white/80 font-semibold">Code OTP unique</span>
+                      <span className="text-3xl font-black font-mono tracking-widest text-white">
+                        {shipment.deliveryConfirmationCode}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleResendOtp}
+                      className="text-[11px] font-bold underline text-white/95 hover:text-white"
+                    >
+                      Régénérer / Renvoyer un code OTP
+                    </button>
                   </div>
                 </div>
                 {shipment.status === 'DELIVERED' && !shipment.dispute?.isOpen && (
@@ -970,6 +1011,59 @@ const ShipmentDetail = () => {
               )}
             </div>
 
+            {/* Devis formels détaillés du transitaire (Cahier Section 4) */}
+            {formalQuotes.length > 0 && (
+              <div className="bg-white border border-indigo-200 rounded-2xl p-6 space-y-4">
+                <h3 className="font-bold text-indigo-950 text-base">Devis professionnels détaillés du transitaire</h3>
+                {formalQuotes.map((fq) => (
+                  <div key={fq._id} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-mono font-extrabold text-slate-900">{fq.quoteNumber}</span>
+                        <span className="ml-2 text-slate-500">Mode : {fq.transportMode} • Délai estimé : {fq.estimatedDays} j</span>
+                      </div>
+                      <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] ${
+                        fq.status === 'ACCEPTED' ? 'bg-emerald-100 text-emerald-700' :
+                        fq.status === 'REJECTED' ? 'bg-red-100 text-red-700' :
+                        'bg-amber-100 text-amber-800'
+                      }`}>
+                        {fq.status}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-600">
+                      <span>Collecte : <strong>{formatPrice(fq.collectionFee)}</strong></span>
+                      <span>Fret intl. : <strong>{formatPrice(fq.internationalFreightFee)}</strong></span>
+                      <span>Manutention : <strong>{formatPrice(fq.handlingFee)}</strong></span>
+                      <span>Entreposage : <strong>{formatPrice(fq.warehousingFee)}</strong></span>
+                      <span>Douane : <strong>{formatPrice(fq.customsClearanceFee)}</strong></span>
+                      <span>Livraison locale : <strong>{formatPrice(fq.localDeliveryFee)}</strong></span>
+                      <span>Assurance : <strong>{formatPrice(fq.insuranceFee)}</strong></span>
+                      <span className="text-indigo-700 font-extrabold">TOTAL : {formatPrice(fq.totalAmount)}</span>
+                    </div>
+                    {fq.transportConditions && <p className="text-[11px] text-slate-500">Conditions : {fq.transportConditions}</p>}
+                    {isBuyer && ['SENT', 'PENDING'].includes(fq.status) && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleRespondFormalQuote(fq._id, true)}
+                          className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold"
+                        >
+                          Accepter le devis &amp; Bloquer en séquestre
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRespondFormalQuote(fq._id, false)}
+                          className="px-4 py-1.5 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg font-bold"
+                        >
+                          Refuser
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Validation du Devis par l'Acheteur (Section 16.6) */}
             {isBuyer && !shipment.quote?.isAcceptedByBuyer && (
               <div className="bg-blue-50 border border-blue-200 rounded-2xl p-6">
@@ -1292,7 +1386,8 @@ const ShipmentDetail = () => {
                 </h2>
                 <p className="text-xs text-gray-600">
                   {shipment.customsClearance?.responsibilityNote || 'Régime douanier appliqué à l\'importation.'}
-                  {' • '}Statut actuel : <strong className="text-indigo-700">{shipment.customsClearance?.status || 'PENDING'}</strong>
+                  {' • '}Prise en charge : <strong>{shipment.customsClearance?.handlerType === 'LICENSED_BROKER' ? `Déclarant agréé (${shipment.customsClearance?.brokerName || 'N/A'})` : 'Transitaire'}</strong>
+                  {' • '}Statut actuel : <strong className="text-indigo-700">{shipment.customsClearance?.status || 'DOCUMENTS_PENDING'}</strong>
                   {shipment.customsClearance?.dutiesAndTaxesPaidXaf > 0 && (
                     <> • Droits enregistrés : <strong>{formatPrice(shipment.customsClearance.dutiesAndTaxesPaidXaf)}</strong></>
                   )}
@@ -1307,9 +1402,14 @@ const ShipmentDetail = () => {
                   <form onSubmit={handleCustomsSubmit} className="mt-4 pt-4 border-t border-gray-100 space-y-3 text-xs">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <select value={customsForm.status} onChange={(e) => setCustomsForm(p => ({ ...p, status: e.target.value }))} className="px-3 py-2 border rounded-lg bg-white">
-                        <option value="IN_PROGRESS">En cours de dédouanement</option>
-                        <option value="TAX_PAYMENT_REQUIRED">Taxes à régler par l'acheteur</option>
-                        <option value="CLEARED">Marchandise dédouanée &amp; libérée</option>
+                        <option value="DOCUMENTS_PENDING">Documents en attente</option>
+                        <option value="DOCUMENTS_INCOMPLETE">Documents incomplets</option>
+                        <option value="IN_PROGRESS">Déclaration en cours</option>
+                        <option value="IN_INSPECTION">En inspection</option>
+                        <option value="TAX_PAYMENT_REQUIRED">Taxes à régler</option>
+                        <option value="CLEARED">Dédouanement terminé</option>
+                        <option value="RELEASED">Marchandise libérée</option>
+                        <option value="CUSTOMS_BLOCKED">Blocage douanier</option>
                       </select>
                       <input type="number" placeholder="Droits & taxes payés (FCFA)" value={customsForm.dutiesAndTaxesPaidXaf} onChange={(e) => setCustomsForm(p => ({ ...p, dutiesAndTaxesPaidXaf: e.target.value }))} className="px-3 py-2 border rounded-lg" />
                       <label className="px-3 py-2 border border-dashed border-orange-300 rounded-lg text-center font-semibold text-orange-700 cursor-pointer hover:bg-orange-50">

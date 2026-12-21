@@ -151,6 +151,7 @@ const Forwarders = () => {
                 <tr>
                   <th className="px-4 py-3 text-left">Transitaire</th>
                   <th className="px-4 py-3 text-left">Entrepôts &amp; Trajets</th>
+                  <th className="px-4 py-3 text-left">Performance (Sec. 15)</th>
                   <th className="px-4 py-3 text-left">Documents KYC</th>
                   <th className="px-4 py-3 text-left">Commission</th>
                   <th className="px-4 py-3 text-left">Statut</th>
@@ -172,6 +173,11 @@ const Forwarders = () => {
                       <p className="text-[11px] text-gray-400">
                         {f.warehouses?.map(w => `${w.city} (${w.country})`).join(', ')}
                       </p>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-gray-700">
+                      <p className="font-bold text-amber-600">★ {(f.rating || 5).toFixed(1)} • {f.metrics?.completedCount ?? f.completedShipments ?? 0} livrée(s)</p>
+                      <p className="text-[11px] text-emerald-700 font-semibold">Réussite : {f.metrics?.deliverySuccessRate ?? 100}%</p>
+                      <p className="text-[11px] text-gray-500">Retards : {f.metrics?.delayRate ?? 0}% • Litiges : {f.metrics?.claimRate ?? 0}%</p>
                     </td>
                     <td className="px-4 py-3 text-xs">
                       <p>RCCM : <strong>{f.businessRegistrationNumber || 'Non fourni'}</strong></p>
@@ -245,7 +251,7 @@ const Forwarders = () => {
                   </tr>
                 ))}
                 {filteredForwarders.length === 0 && (
-                  <tr><td colSpan="6" className="text-center py-8 text-gray-400">Aucun transitaire trouvé.</td></tr>
+                  <tr><td colSpan="7" className="text-center py-8 text-gray-400">Aucun transitaire trouvé.</td></tr>
                 )}
               </tbody>
             </table>

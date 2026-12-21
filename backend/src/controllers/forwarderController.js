@@ -270,15 +270,34 @@ const updateForwarderProfile = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Admin: Get all forwarders including pending/suspended
+// @desc    Admin: Get all forwarders including pending/suspended with performance metrics (Section 15)
 // @route   GET /api/forwarders/admin/all
 // @access  Private/Admin
 const adminGetForwarders = asyncHandler(async (req, res) => {
-  const forwarders = await Forwarder.find()
-    .populate('user', 'fullName email phone')
-    .sort({ createdAt: -1 });
+  const [forwarders, allShipments] = await Promise.all([
+    Forwarder.find().populate('user', 'fullName email phone').sort({ createdAt: -1 }).lean(),
+    ShipmentFolder.find().select('forwarder status estimatedArrivalDate deliveredAt dispute').lean()
+  ]);
 
-  res.json(forwarders);
+  const enriched = forwarders.map((f) => {
+    const mine = allShipments.filter(s => s.forwarder && s.forwarder.toString() === f._id.toString());
+    const nonCancelled = mine.filter(s => s.status !== 'CANCELLED').length;
+    const completed = mine.filter(s => ['DELIVERED', 'COMPLETED'].includes(s.status)).length;
+    const delayed = mine.filter(s => s.estimatedArrivalDate && s.deliveredAt && new Date(s.deliveredAt) > new Date(s.estimatedArrivalDate)).length;
+    const disputed = mine.filter(s => s.status === 'DISPUTED' || s.dispute?.isOpen).length;
+    return {
+      ...f,
+      metrics: {
+        totalFolders: mine.length,
+        completedCount: completed,
+        deliverySuccessRate: nonCancelled > 0 ? Math.round((completed / nonCancelled) * 100) : 100,
+        delayRate: completed > 0 ? Math.round((delayed / completed) * 100) : 0,
+        claimRate: mine.length > 0 ? Math.round((disputed / mine.length) * 100) : 0
+      }
+    };
+  });
+
+  res.json(enriched);
 });
 
 // @desc    Add review & rating for forwarder (Section 16.2)

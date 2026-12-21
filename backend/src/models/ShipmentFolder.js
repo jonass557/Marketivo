@@ -144,9 +144,23 @@ const shipmentFolderSchema = new mongoose.Schema({
   // Mode de transport choisi
   transportMode: {
     type: String,
-    enum: ['AIR_FREIGHT', 'SEA_FREIGHT', 'EXPRESS'],
+    enum: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'],
     default: 'AIR_FREIGHT'
   },
+  // Décision d'acceptation du transitaire sur la demande (Section 3)
+  forwarderAcceptanceStatus: {
+    type: String,
+    enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'INFO_REQUESTED'],
+    default: 'PENDING'
+  },
+  forwarderRejectionReason: { type: String, default: '' },
+  originCountry: { type: String, default: 'Chine' },
+  destinationCountry: { type: String, default: 'Cameroun' },
+  requestedDate: { type: String, default: '' },
+  specialInstructions: { type: String, default: '' },
+  departureDate: Date,
+  estimatedArrivalDate: Date,
+  transportDocumentNumber: { type: String, default: '' }, // N° Connaissement B/L ou LTA AWB
 
   // Articles à acheminer
   items: [{
@@ -226,6 +240,7 @@ const shipmentFolderSchema = new mongoose.Schema({
       'CUSTOMS_CLEARING',             // En cours de dédouanement
       'CUSTOMS_CLEARED',              // Dédouané / marchandise libérée
       'READY_FOR_PICKUP_OR_DELIVERY', // En attente de livraison locale / retrait
+      'OUT_FOR_DELIVERY',             // En cours de livraison locale
       'DELIVERED',                    // Livré avec preuve OTP
       'COMPLETED',                    // Terminée (paiements & commissions libérés)
       'DISPUTED',                     // Litige en cours
@@ -266,8 +281,15 @@ const shipmentFolderSchema = new mongoose.Schema({
   // ÉTAPE 8 : Dédouanement dans le pays de destination
   customsClearance: {
     customsMode: { type: String, enum: ['DDP', 'DAP'], default: 'DAP' },
+    handlerType: { type: String, enum: ['FORWARDER', 'LICENSED_BROKER'], default: 'FORWARDER' },
+    brokerName: { type: String, default: '' },
+    brokerLicenseNumber: { type: String, default: '' },
     responsibilityNote: { type: String, default: '' },
-    status: { type: String, enum: ['PENDING', 'IN_PROGRESS', 'TAX_PAYMENT_REQUIRED', 'CLEARED'], default: 'PENDING' },
+    status: {
+      type: String,
+      enum: ['DOCUMENTS_PENDING', 'DOCUMENTS_INCOMPLETE', 'PENDING', 'IN_PROGRESS', 'IN_INSPECTION', 'TAX_PAYMENT_REQUIRED', 'CLEARED', 'RELEASED', 'CUSTOMS_BLOCKED'],
+      default: 'DOCUMENTS_PENDING'
+    },
     dutiesAndTaxesPaidXaf: { type: Number, default: 0 },
     taxReceiptUrl: { type: String, default: '' },
     clearedAt: Date,
@@ -276,16 +298,24 @@ const shipmentFolderSchema = new mongoose.Schema({
 
   // ÉTAPE 9 & 10 : Livraison locale après dédouanement & preuve OTP
   localDelivery: {
-    deliveryOption: { type: String, enum: ['HOME_DELIVERY', 'AGENCY_PICKUP', ''], default: '' },
+    deliveryOption: { type: String, enum: ['HOME_DELIVERY', 'AGENCY_PICKUP', 'COLLECTION_POINT', ''], default: '' },
     agencyAddress: { type: String, default: '' },
+    driverRecordId: { type: mongoose.Schema.Types.ObjectId, ref: 'ForwarderDriver', default: null },
     localDriverName: { type: String, default: '' },
     localDriverPhone: { type: String, default: '' },
     deliveryAgentUser: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    localDeliveryFeeXaf: { type: Number, default: 0 },
     estimatedDeliveryDate: String,
     dispatchedAt: Date,
     otpVerifiedAt: Date,
     otpVerifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-    deliveryProofPhotoUrl: { type: String, default: '' }
+    deliveryProofPhotoUrl: { type: String, default: '' },
+    signatureDataUrl: { type: String, default: '' },
+    failedAttempts: [{
+      reason: String,
+      note: String,
+      attemptedAt: { type: Date, default: Date.now }
+    }]
   },
 
   // ÉTAPE 11 : Délai de réclamation & libération des paiements
@@ -311,12 +341,31 @@ const shipmentFolderSchema = new mongoose.Schema({
   // Messagerie à trois (Section 16.4)
   threePartyMessages: [threePartyMessageSchema],
 
-  // Code de confirmation de remise colis (6 chiffres)
+  // Code de confirmation de remise colis (6 chiffres) & sécurité OTP (Section 11)
   deliveryConfirmationCode: {
     type: String,
     default: ''
   },
+  otpExpiresAt: Date,
+  otpAttempts: { type: Number, default: 0 },
+  otpLockedUntil: Date,
+  otpResentCount: { type: Number, default: 0 },
+  otpValidationHistory: [{
+    success: Boolean,
+    attemptedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    note: String,
+    timestamp: { type: Date, default: Date.now }
+  }],
   deliveredAt: Date,
+
+  // Journal d'audit sensible immuable (Section 20)
+  auditTrail: [{
+    action: String,
+    details: String,
+    actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    actorRole: String,
+    timestamp: { type: Date, default: Date.now }
+  }],
 
   // Assurance optionnelle & Acceptation entrepôt par le vendeur (Section 16.8)
   insuranceSelected: {

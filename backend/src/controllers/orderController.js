@@ -1172,7 +1172,16 @@ const getDeliveryOrders = asyncHandler(async (req, res) => {
     .lean();
 
   // Filtrer les commandes internationales non encore dédouanées / prêtes pour livraison locale (Étape 9)
+  // Et restreindre le livreur rattaché à un transitaire uniquement aux livraisons qui lui sont attribuées (Section 10)
+  const isDriverAssignedOnly = req.user.role === 'DELIVERY_AGENT' && Boolean(req.user.assignedForwarder);
+  const myUserIdStr = req.user._id.toString();
+
   const filteredOrders = orders.filter((o) => {
+    if (isDriverAssignedOnly) {
+      const matchOrderDriver = o.localDeliveryAgent && o.localDeliveryAgent.toString() === myUserIdStr;
+      const matchShpDriver = o.shipmentFolder?.localDelivery?.deliveryAgentUser && o.shipmentFolder.localDelivery.deliveryAgentUser.toString() === myUserIdStr;
+      if (!matchOrderDriver && !matchShpDriver) return false;
+    }
     if (!o.isInternationalOrder) return true;
     if (o.shipmentFolder && typeof o.shipmentFolder === 'object') {
       return ['READY_FOR_PICKUP_OR_DELIVERY', 'DELIVERED', 'COMPLETED'].includes(o.shipmentFolder.status);

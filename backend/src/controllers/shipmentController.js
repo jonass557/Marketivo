@@ -8,6 +8,7 @@ const { createNotification } = require('./notificationController');
 const { creditAdminWallet, creditOrderWallets } = require('../services/walletService');
 const Vendor = require('../models/Vendor');
 const Dispute = require('../models/Dispute');
+const ForwarderDriver = require('../models/ForwarderDriver');
 
 // @desc    Créer un dossier d'expédition tripartite (Section 16.3 & 16.4)
 // @route   POST /api/shipments
@@ -205,9 +206,18 @@ const getMyShipments = asyncHandler(async (req, res) => {
     .populate('forwarder', 'companyName phone email logo')
     .populate('buyer', 'fullName email phone')
     .populate('vendor', 'shopName email phone')
-    .sort({ createdAt: -1 });
+    .sort({ createdAt: -1 })
+    .lean();
 
-  res.json(shipments);
+  const isPrivilegedOtp = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
+  const safeShipments = shipments.map((s) => {
+    const isBuyer = s.buyer && (s.buyer._id || s.buyer).toString() === req.user._id.toString();
+    if (isBuyer || isPrivilegedOtp) return s;
+    const { deliveryConfirmationCode, ...rest } = s;
+    return { ...rest, hasOtpGenerated: Boolean(deliveryConfirmationCode) };
+  });
+
+  res.json(safeShipments);
 });
 
 // @desc    Obtenir un dossier par son ID ou son folderNumber (Section 16.4)
@@ -249,6 +259,14 @@ const getShipmentById = asyncHandler(async (req, res) => {
   if (!isAdmin && !isBuyer && !isVendor && !isForwarder && !isDeliveryAgent) {
     res.status(403);
     throw new Error('Non autorisé à consulter ce dossier d\'expédition');
+  }
+
+  // Règle Section 11 : le code OTP ne doit jamais être exposé au livreur ni au transitaire
+  if (!isAdmin && !isBuyer) {
+    const safeObj = shipment.toObject();
+    delete safeObj.deliveryConfirmationCode;
+    safeObj.hasOtpGenerated = Boolean(shipment.deliveryConfirmationCode);
+    return res.json(safeObj);
   }
 
   res.json(shipment);
@@ -585,6 +603,7 @@ const updateShipmentStatus = asyncHandler(async (req, res) => {
     'CUSTOMS_CLEARING',
     'CUSTOMS_CLEARED',
     'READY_FOR_PICKUP_OR_DELIVERY',
+    'OUT_FOR_DELIVERY',
     'DELIVERED',
     'COMPLETED',
     'DISPUTED',
@@ -616,6 +635,7 @@ const updateShipmentStatus = asyncHandler(async (req, res) => {
     CUSTOMS_CLEARING: 'En cours de dédouanement par le transitaire partenaire.',
     CUSTOMS_CLEARED: 'Dédouanement achevé — marchandise libérée par la douane.',
     READY_FOR_PICKUP_OR_DELIVERY: 'En attente de livraison locale ou retrait en agence.',
+    OUT_FOR_DELIVERY: 'En cours de livraison locale vers le destinataire.',
     DELIVERED: 'Colis remis à l\'acheteur avec confirmation OTP.',
     COMPLETED: 'Commande clôturée et paiements reversés.',
     DISPUTED: 'Dossier placé en litige.',
@@ -691,6 +711,9 @@ const updateShipmentStatus = asyncHandler(async (req, res) => {
 const updateCustomsClearance = asyncHandler(async (req, res) => {
   const {
     status = 'IN_PROGRESS',
+    handlerType = 'FORWARDER',
+    brokerName = '',
+    brokerLicenseNumber = '',
     dutiesAndTaxesPaidXaf = 0,
     taxReceiptUrl = '',
     declarationDocUrl = '',
@@ -699,7 +722,11 @@ const updateCustomsClearance = asyncHandler(async (req, res) => {
     extraFeeReason = ''
   } = req.body;
 
-  const validCustoms = ['PENDING', 'IN_PROGRESS', 'TAX_PAYMENT_REQUIRED', 'CLEARED'];
+  const validCustoms = [
+    'DOCUMENTS_PENDING', 'DOCUMENTS_INCOMPLETE', 'PENDING',
+    'IN_PROGRESS', 'IN_INSPECTION', 'TAX_PAYMENT_REQUIRED',
+    'CLEARED', 'RELEASED', 'CUSTOMS_BLOCKED'
+  ];
   if (!validCustoms.includes(status)) {
     res.status(400);
     throw new Error('Statut de dédouanement invalide');
@@ -711,13 +738,18 @@ const updateCustomsClearance = asyncHandler(async (req, res) => {
     throw new Error('Dossier d\'expédition introuvable');
   }
 
+  const isCleared = status === 'CLEARED' || status === 'RELEASED';
+
   shipment.customsClearance = {
     ...(shipment.customsClearance?.toObject?.() || shipment.customsClearance || {}),
+    handlerType: handlerType === 'LICENSED_BROKER' ? 'LICENSED_BROKER' : 'FORWARDER',
+    brokerName: String(brokerName || shipment.customsClearance?.brokerName || '').trim(),
+    brokerLicenseNumber: String(brokerLicenseNumber || shipment.customsClearance?.brokerLicenseNumber || '').trim(),
     status,
     dutiesAndTaxesPaidXaf: Number(dutiesAndTaxesPaidXaf) || shipment.customsClearance?.dutiesAndTaxesPaidXaf || 0,
     taxReceiptUrl: taxReceiptUrl || shipment.customsClearance?.taxReceiptUrl || '',
     notes: notes || shipment.customsClearance?.notes || '',
-    ...(status === 'CLEARED' ? { clearedAt: new Date() } : {})
+    ...(isCleared ? { clearedAt: new Date() } : {})
   };
 
   if (declarationDocUrl) {
@@ -748,28 +780,42 @@ const updateCustomsClearance = asyncHandler(async (req, res) => {
     });
   }
 
-  const nextShipmentStatus = status === 'CLEARED' ? 'CUSTOMS_CLEARED' : 'CUSTOMS_CLEARING';
+  const nextShipmentStatus = isCleared ? 'CUSTOMS_CLEARED' : 'CUSTOMS_CLEARING';
   shipment.status = nextShipmentStatus;
+
+  const handlerLabel = shipment.customsClearance.handlerType === 'LICENSED_BROKER'
+    ? `Déclarant agréé${shipment.customsClearance.brokerName ? ` (${shipment.customsClearance.brokerName})` : ''}`
+    : 'Transitaire';
 
   shipment.trackingUpdates.push({
     status: nextShipmentStatus,
     location: shipment.destinationAddress?.city || 'Douane Pays Destination',
-    note: status === 'CLEARED'
-      ? `Dédouanement terminé et marchandise libérée ! Droits acquittés : ${Number(dutiesAndTaxesPaidXaf || 0).toLocaleString('fr-FR')} FCFA. ${notes}`
-      : `Formalités douanières (${status}) : ${notes || 'Traitement douanier en cours'}`,
+    note: isCleared
+      ? `Dédouanement terminé & marchandise libérée (${handlerLabel}) ! Droits : ${Number(dutiesAndTaxesPaidXaf || 0).toLocaleString('fr-FR')} FCFA. ${notes}`
+      : `Formalités douanières [${handlerLabel}] (${status}) : ${notes || 'Traitement douanier en cours'}`,
     proofUrl: taxReceiptUrl || declarationDocUrl || '',
     actorRole: req.user.role === 'ADMIN' ? 'ADMIN' : 'FORWARDER',
     actorId: req.user._id,
     timestamp: new Date()
   });
 
+  shipment.auditTrail = shipment.auditTrail || [];
+  shipment.auditTrail.push({
+    action: `CUSTOMS_${status}`,
+    details: `${handlerLabel} — ${notes || status}`,
+    actorId: req.user._id,
+    actorRole: req.user.role
+  });
+
   await shipment.save();
 
   await createNotification(
     'SHIPMENT',
-    status === 'CLEARED'
+    isCleared
       ? `Marchandise dédouanée et libérée (${shipment.folderNumber}) !`
-      : `Mise à jour douane (${shipment.folderNumber})`,
+      : status === 'CUSTOMS_BLOCKED'
+        ? `Alerte blocage douanier (${shipment.folderNumber})`
+        : `Mise à jour douane (${shipment.folderNumber})`,
     notes || `Statut douane : ${status}`,
     shipment._id,
     shipment.buyer
@@ -777,21 +823,23 @@ const updateCustomsClearance = asyncHandler(async (req, res) => {
 
   res.json({
     success: true,
-    message: status === 'CLEARED' ? 'Marchandise confirmée dédouanée !' : 'Informations douanières mises à jour.',
-    shipment
+    message: isCleared ? 'Marchandise confirmée dédouanée et libérée !' : 'Informations douanières mises à jour.',
+    shipment: req.user.role === 'ADMIN' ? shipment : (() => { const o = shipment.toObject(); delete o.deliveryConfirmationCode; return o; })()
   });
 });
 
-// @desc    ÉTAPE 9 : Organisation de la livraison locale après dédouanement (Domicile ou Retrait Agence)
+// @desc    ÉTAPE 9 : Organisation de la livraison locale après dédouanement (Domicile, Agence ou Point de collecte)
 // @route   PUT /api/shipments/:id/local-delivery
 // @access  Private (Transitaire ou Admin)
 const arrangeLocalDelivery = asyncHandler(async (req, res) => {
   const {
     deliveryOption = 'HOME_DELIVERY',
     agencyAddress = '',
+    driverRecordId = null,
     localDriverName = '',
     localDriverPhone = '',
     deliveryAgentUserId = null,
+    localDeliveryFeeXaf = 0,
     estimatedDeliveryDate = ''
   } = req.body;
 
@@ -801,22 +849,51 @@ const arrangeLocalDelivery = asyncHandler(async (req, res) => {
     throw new Error('Dossier d\'expédition introuvable');
   }
 
+  let resolvedDriverName = String(localDriverName || '').trim();
+  let resolvedDriverPhone = String(localDriverPhone || '').trim();
+  let resolvedDriverUserId = deliveryAgentUserId || null;
+  let resolvedDriverRecordId = null;
+
+  if (driverRecordId && mongoose.Types.ObjectId.isValid(String(driverRecordId))) {
+    const drv = await ForwarderDriver.findById(driverRecordId);
+    if (drv) {
+      resolvedDriverRecordId = drv._id;
+      resolvedDriverName = resolvedDriverName || drv.fullName;
+      resolvedDriverPhone = resolvedDriverPhone || drv.phone;
+      resolvedDriverUserId = resolvedDriverUserId || drv.user || null;
+      drv.totalAssigned = (drv.totalAssigned || 0) + 1;
+      await drv.save().catch(() => {});
+    }
+  }
+
+  const normalizedOption = ['HOME_DELIVERY', 'AGENCY_PICKUP', 'COLLECTION_POINT'].includes(deliveryOption)
+    ? deliveryOption
+    : 'HOME_DELIVERY';
+
+  if (!shipment.deliveryConfirmationCode) {
+    shipment.deliveryConfirmationCode = Math.floor(100000 + Math.random() * 900000).toString();
+  }
+  shipment.otpExpiresAt = new Date(Date.now() + 72 * 3600 * 1000);
+  shipment.otpAttempts = 0;
+
   shipment.localDelivery = {
     ...(shipment.localDelivery?.toObject?.() || shipment.localDelivery || {}),
-    deliveryOption: deliveryOption === 'AGENCY_PICKUP' ? 'AGENCY_PICKUP' : 'HOME_DELIVERY',
+    deliveryOption: normalizedOption,
     agencyAddress: String(agencyAddress || '').trim(),
-    localDriverName: String(localDriverName || '').trim(),
-    localDriverPhone: String(localDriverPhone || '').trim(),
-    deliveryAgentUser: deliveryAgentUserId || null,
+    driverRecordId: resolvedDriverRecordId,
+    localDriverName: resolvedDriverName,
+    localDriverPhone: resolvedDriverPhone,
+    deliveryAgentUser: resolvedDriverUserId,
+    localDeliveryFeeXaf: Number(localDeliveryFeeXaf) || 0,
     estimatedDeliveryDate: String(estimatedDeliveryDate || '').trim(),
     dispatchedAt: new Date()
   };
 
   shipment.status = 'READY_FOR_PICKUP_OR_DELIVERY';
 
-  const modeLabel = deliveryOption === 'AGENCY_PICKUP'
-    ? `Retrait disponible en agence (${agencyAddress || shipment.destinationAddress?.city || 'Point de collecte'})`
-    : `Livraison à domicile programmée${localDriverName ? ` (Livreur: ${localDriverName} ${localDriverPhone})` : ''}`;
+  const modeLabel = normalizedOption === 'HOME_DELIVERY'
+    ? `Livraison à domicile programmée${resolvedDriverName ? ` (Livreur: ${resolvedDriverName} ${resolvedDriverPhone})` : ''}`
+    : `${normalizedOption === 'COLLECTION_POINT' ? 'Point de collecte' : 'Retrait en agence'} : ${agencyAddress || shipment.destinationAddress?.city || 'Agence partenaire'}`;
 
   shipment.trackingUpdates.push({
     status: 'READY_FOR_PICKUP_OR_DELIVERY',
@@ -957,7 +1034,7 @@ const uploadShipmentDocument = asyncHandler(async (req, res) => {
 // @route   POST /api/shipments/:id/confirm-delivery
 // @access  Private (Transitaire, Livreur, Acheteur ou Admin)
 const confirmShipmentDelivery = asyncHandler(async (req, res) => {
-  const { deliveryCode = '', deliveryProofPhotoUrl = '', finalizeNow = false } = req.body;
+  const { deliveryCode = '', deliveryProofPhotoUrl = '', signatureDataUrl = '', finalizeNow = false } = req.body;
 
   const shipment = await ShipmentFolder.findById(req.params.id);
   if (!shipment) {
@@ -968,13 +1045,50 @@ const confirmShipmentDelivery = asyncHandler(async (req, res) => {
   const isBuyer = shipment.buyer.toString() === req.user._id.toString();
   const isAdmin = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
 
-  // Le transitaire ou le livreur DOIT saisir le code OTP à 6 chiffres fourni par l'acheteur
+  // Le transitaire ou le livreur DOIT saisir le code OTP à 6 chiffres fourni par l'acheteur (Section 11)
   if (!isBuyer && !isAdmin) {
-    if (!deliveryCode || deliveryCode.trim() !== shipment.deliveryConfirmationCode) {
+    if (shipment.otpLockedUntil && new Date(shipment.otpLockedUntil) > new Date()) {
+      const minsLeft = Math.ceil((new Date(shipment.otpLockedUntil) - new Date()) / 60000);
+      res.status(429);
+      throw new Error(`Trop de tentatives erronées. Saisie OTP temporairement bloquée (${minsLeft} min).`);
+    }
+
+    if (shipment.otpExpiresAt && new Date(shipment.otpExpiresAt) < new Date()) {
       res.status(400);
-      throw new Error('Code OTP de confirmation incorrect. Demandez le code à 6 chiffres à l\'acheteur après inspection du colis.');
+      throw new Error('Code OTP expiré. Veuillez renvoyer un nouveau code à l\'acheteur.');
+    }
+
+    if (!deliveryCode || deliveryCode.trim() !== shipment.deliveryConfirmationCode) {
+      shipment.otpAttempts = (shipment.otpAttempts || 0) + 1;
+      const locked = shipment.otpAttempts >= 5;
+      if (locked) {
+        shipment.otpLockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+      }
+      shipment.otpValidationHistory = shipment.otpValidationHistory || [];
+      shipment.otpValidationHistory.push({
+        success: false,
+        attemptedBy: req.user._id,
+        note: `Code erroné saisi (tentative #${shipment.otpAttempts})${locked ? ' — compte bloqué 15 min' : ''}`
+      });
+      await shipment.save();
+
+      res.status(400);
+      throw new Error(
+        locked
+          ? 'Trop de tentatives erronées : validation OTP bloquée pendant 15 minutes.'
+          : `Code OTP incorrect (${5 - shipment.otpAttempts} tentative(s) restante(s)). Demandez le code exact à l'acheteur.`
+      );
     }
   }
+
+  shipment.otpAttempts = 0;
+  shipment.otpLockedUntil = null;
+  shipment.otpValidationHistory = shipment.otpValidationHistory || [];
+  shipment.otpValidationHistory.push({
+    success: true,
+    attemptedBy: req.user._id,
+    note: isBuyer ? 'Confirmation directe par acheteur' : 'Code OTP validé côté serveur'
+  });
 
   const settings = await Settings.findById('main').lean();
   const claimHours = Number(settings?.internationalClaimWindowHours || 48);
@@ -986,13 +1100,20 @@ const confirmShipmentDelivery = asyncHandler(async (req, res) => {
     ...(shipment.localDelivery?.toObject?.() || shipment.localDelivery || {}),
     otpVerifiedAt: new Date(),
     otpVerifiedBy: req.user._id,
-    ...(deliveryProofPhotoUrl ? { deliveryProofPhotoUrl } : {})
+    ...(deliveryProofPhotoUrl ? { deliveryProofPhotoUrl } : {}),
+    ...(signatureDataUrl ? { signatureDataUrl } : {})
   };
+
+  if (shipment.localDelivery?.driverRecordId) {
+    await ForwarderDriver.findByIdAndUpdate(shipment.localDelivery.driverRecordId, {
+      $inc: { totalDelivered: 1 }
+    }).catch(() => {});
+  }
 
   shipment.trackingUpdates.push({
     status: 'DELIVERED',
     location: shipment.destinationAddress?.city || 'Destination Finale',
-    note: `Livraison confirmée par code OTP${deliveryProofPhotoUrl ? ' avec preuve photo' : ''}. Fenêtre de vérification ouverte jusqu'au ${shipment.claimWindowEndsAt.toLocaleDateString('fr-FR')}.`,
+    note: `Livraison confirmée par code OTP${deliveryProofPhotoUrl ? ' + preuve photo' : ''}${signatureDataUrl ? ' + signature' : ''}. Fenêtre de réclamation ouverte jusqu'au ${shipment.claimWindowEndsAt.toLocaleDateString('fr-FR')}.`,
     proofUrl: deliveryProofPhotoUrl || '',
     actorRole: req.user.role || (isBuyer ? 'BUYER' : 'FORWARDER'),
     actorId: req.user._id,
@@ -1044,8 +1165,81 @@ const confirmShipmentDelivery = asyncHandler(async (req, res) => {
   res.json({
     success: true,
     message: 'Livraison OTP enregistrée ! L\'acheteur peut maintenant clôturer définitivement la commande ou ouvrir une réclamation.',
-    shipment
+    shipment: (isBuyer || isAdmin) ? shipment : (() => { const o = shipment.toObject(); delete o.deliveryConfirmationCode; return o; })()
   });
+});
+
+// @desc    Renvoyer / rafraîchir le code OTP vers l'acheteur (Section 11)
+// @route   POST /api/shipments/:id/otp/resend
+// @access  Private (Transitaire, Livreur, Acheteur ou Admin)
+const resendShipmentOtp = asyncHandler(async (req, res) => {
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier introuvable');
+  }
+  const newOtp = Math.floor(100000 + Math.random() * 900000).toString();
+  shipment.deliveryConfirmationCode = newOtp;
+  shipment.otpExpiresAt = new Date(Date.now() + 72 * 3600 * 1000);
+  shipment.otpAttempts = 0;
+  shipment.otpLockedUntil = null;
+  shipment.otpResentCount = (shipment.otpResentCount || 0) + 1;
+  shipment.otpValidationHistory = shipment.otpValidationHistory || [];
+  shipment.otpValidationHistory.push({
+    success: true,
+    attemptedBy: req.user._id,
+    note: `Nouveau code OTP généré et envoyé à l'acheteur (#${shipment.otpResentCount})`
+  });
+  await shipment.save();
+
+  await createNotification(
+    'SHIPMENT',
+    `Votre nouveau code OTP de livraison (${shipment.folderNumber})`,
+    `Nouveau code unique à communiquer uniquement après inspection du colis : ${newOtp} (valable 72h).`,
+    shipment._id,
+    shipment.buyer
+  );
+
+  res.json({ success: true, message: 'Nouveau code OTP généré et transmis à l\'acheteur par notification.' });
+});
+
+// @desc    Enregistrer une tentative de livraison infructueuse (Section 9)
+// @route   POST /api/shipments/:id/delivery-attempt
+// @access  Private (Transitaire, Livreur ou Admin)
+const recordFailedDeliveryAttempt = asyncHandler(async (req, res) => {
+  const { reason = 'Client absent', note = '' } = req.body;
+  const shipment = await ShipmentFolder.findById(req.params.id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier introuvable');
+  }
+  shipment.localDelivery = shipment.localDelivery || {};
+  shipment.localDelivery.failedAttempts = shipment.localDelivery.failedAttempts || [];
+  shipment.localDelivery.failedAttempts.push({ reason, note, attemptedAt: new Date() });
+  shipment.trackingUpdates.push({
+    status: shipment.status,
+    location: shipment.destinationAddress?.city || 'Destination',
+    note: `Tentative de livraison infructueuse : ${reason}${note ? ` (${note})` : ''}`,
+    actorRole: req.user.role || 'FORWARDER',
+    actorId: req.user._id,
+    timestamp: new Date()
+  });
+  if (shipment.localDelivery?.driverRecordId) {
+    await ForwarderDriver.findByIdAndUpdate(shipment.localDelivery.driverRecordId, {
+      $inc: { failedAttemptsCount: 1 }
+    }).catch(() => {});
+  }
+  await shipment.save();
+
+  await createNotification(
+    'SHIPMENT',
+    `Tentative de livraison manquée (${shipment.folderNumber})`,
+    `Motif : ${reason}. Le livreur ou transitaire reprogrammera le passage.`,
+    shipment._id,
+    shipment.buyer
+  );
+
+  res.json({ success: true, message: 'Tentative infructueuse enregistrée et acheteur notifié', shipment: (() => { const o = shipment.toObject(); delete o.deliveryConfirmationCode; return o; })() });
 });
 
 // @desc    ÉTAPE 11 : Clôture définitive ("Terminée") et reversement des paiements (Vendeur, Transitaire, Commissions)
@@ -1410,6 +1604,8 @@ module.exports = {
   addThreePartyMessage,
   uploadShipmentDocument,
   confirmShipmentDelivery,
+  resendShipmentOtp,
+  recordFailedDeliveryAttempt,
   finalizeShipmentAndRelease,
   adminGetAllShipments
 };

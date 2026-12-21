@@ -4,30 +4,31 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const Vendor = require('../models/Vendor');
 
-// @desc    Get or create conversation with a vendor
+// @desc    Get or create conversation with another user (vendor, buyer, forwarder, driver, admin)
 // @route   POST /api/chat/conversations
 // @access  Private
 const getOrCreateConversation = asyncHandler(async (req, res) => {
-  const { vendorUserId, productId } = req.body;
+  const targetUserId = req.body.recipientId || req.body.vendorUserId;
+  const { productId } = req.body;
 
-  if (!vendorUserId) {
+  if (!targetUserId) {
     res.status(400);
-    throw new Error('ID du vendeur requis');
+    throw new Error('Identifiant du destinataire requis');
   }
 
-  // Vérifier que le vendeur existe
-  const vendorUser = await User.findById(vendorUserId);
-  if (!vendorUser || vendorUser.role !== 'VENDOR') {
+  // Vérifier que le destinataire existe
+  const targetUser = await User.findById(targetUserId);
+  if (!targetUser) {
     res.status(404);
-    throw new Error('Vendeur non trouvé');
+    throw new Error('Destinataire non trouvé');
   }
 
-  const vendor = await Vendor.findOne({ user: vendorUserId });
+  const vendor = targetUser.role === 'VENDOR' ? await Vendor.findOne({ user: targetUserId }) : null;
 
   // Chercher une conversation existante entre ces deux utilisateurs
   let conversation = await Conversation.findOne({
-    participants: { $all: [req.user._id, vendorUserId] },
-    status: 'ACTIVE'
+    participants: { $all: [req.user._id, targetUserId] },
+    status: { $ne: 'BLOCKED' }
   })
     .populate('participants', 'fullName avatar role')
     .populate('vendor', 'shopName slug logo isOnline')
@@ -35,16 +36,19 @@ const getOrCreateConversation = asyncHandler(async (req, res) => {
 
   if (!conversation) {
     conversation = await Conversation.create({
-      participants: [req.user._id, vendorUserId],
+      participants: [req.user._id, targetUserId],
       vendor: vendor ? vendor._id : null,
       product: productId || null,
-      unreadCount: new Map([[vendorUserId.toString(), 0], [req.user._id.toString(), 0]])
+      unreadCount: new Map([[targetUserId.toString(), 0], [req.user._id.toString(), 0]])
     });
 
     conversation = await Conversation.findById(conversation._id)
       .populate('participants', 'fullName avatar role')
       .populate('vendor', 'shopName slug logo isOnline')
       .populate('product', 'name images price slug');
+  } else if (conversation.status === 'ARCHIVED') {
+    conversation.status = 'ACTIVE';
+    await conversation.save();
   }
 
   res.json({ ...conversation.toObject(), id: conversation._id });

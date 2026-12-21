@@ -18,6 +18,8 @@ const {
   addThreePartyMessage,
   uploadShipmentDocument,
   confirmShipmentDelivery,
+  resendShipmentOtp,
+  recordFailedDeliveryAttempt,
   finalizeShipmentAndRelease,
   adminGetAllShipments
 } = require('../controllers/shipmentController');
@@ -45,6 +47,8 @@ router.put('/:id/dispute/resolve', admin, resolveShipmentDispute);
 router.post('/:id/messages', addThreePartyMessage);
 router.post('/:id/documents', uploadShipmentDocument);
 router.post('/:id/confirm-delivery', confirmShipmentDelivery);
+router.post('/:id/otp/resend', resendShipmentOtp);
+router.post('/:id/delivery-attempt', recordFailedDeliveryAttempt);
 router.post('/:id/finalize', finalizeShipmentAndRelease);
 
 module.exports = router;

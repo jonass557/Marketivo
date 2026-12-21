@@ -36,6 +36,14 @@ const warehouseSchema = new mongoose.Schema({
   operatingHours: {
     type: String,
     default: '09:00 - 18:00 (GMT+8)'
+  },
+  capacityLabel: {
+    type: String,
+    default: '500 m³ / 50 tonnes'
+  },
+  availableServices: {
+    type: [String],
+    default: ['Réception', 'Pesée & Photos', 'Groupage', 'Stockage sécurisé']
   }
 });
 
@@ -54,7 +62,7 @@ const routeSchema = new mongoose.Schema({
   },
   mode: {
     type: String,
-    enum: ['AIR_FREIGHT', 'SEA_FREIGHT', 'EXPRESS'],
+    enum: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'],
     required: true
   },
   pricePerKg: {
@@ -143,14 +151,38 @@ const forwarderSchema = new mongoose.Schema({
     enum: [
       'AIR_FREIGHT',         // Fret aérien
       'SEA_FREIGHT',         // Fret maritime
+      'LAND_FREIGHT',        // Fret terrestre
       'EXPRESS',             // Express rapide
       'GROUPAGE',            // Groupage de colis
       'CUSTOMS_CLEARING',    // Dédouanement
       'INSURANCE',           // Assurance marchandise
-      'LOCAL_DELIVERY',      // Livraison à domicile au Cameroun
+      'LOCAL_DELIVERY',      // Livraison à domicile
       'WAREHOUSE_STORAGE'    // Stockage en entrepôt
     ]
   }],
+  servedCountries: {
+    type: [String],
+    default: ['Chine', 'Cameroun']
+  },
+  payoutDetails: {
+    bankName: { type: String, default: '' },
+    iban: { type: String, default: '' },
+    swift: { type: String, default: '' },
+    momoOperator: { type: String, default: 'MTN' },
+    momoNumber: { type: String, default: '' },
+    wiseEmail: { type: String, default: '' },
+    payoneerEmail: { type: String, default: '' }
+  },
+  twoFactorEnabled: {
+    type: Boolean,
+    default: false
+  },
+  notificationPreferences: {
+    dashboard: { type: Boolean, default: true },
+    email: { type: Boolean, default: true },
+    sms: { type: Boolean, default: true },
+    push: { type: Boolean, default: true }
+  },
 
   // Vérification KYC entreprise & agrément
   kycStatus: {
