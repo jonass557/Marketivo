@@ -298,6 +298,12 @@ const vendorSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   },
+  // Circuit COD applicable au vendeur (Option A = via marketplace, Option B = direct vendeur)
+  codPayoutCircuit: {
+    type: String,
+    enum: ['DEFAULT', 'MARKETPLACE_ESCROW', 'DIRECT_TO_VENDOR'],
+    default: 'DEFAULT'
+  },
   // Visibility score (calculated from subscription + rating + sales)
   visibilityScore: {
     type: Number,

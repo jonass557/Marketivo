@@ -12,6 +12,7 @@ import { useSocket } from '../context/SocketContext';
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '../context/SettingsContext';
 import { useToast } from '../context/ToastContext';
+import BuyerLocalOrdersTab from '../components/BuyerLocalOrdersTab';
 
 const MyOrders = () => {
   const { t } = useTranslation();
@@ -294,8 +295,8 @@ const MyOrders = () => {
           <span className="text-gray-800 font-medium">Mes Achats & Commandes</span>
         </div>
 
-        {/* Navigation Tabs (Hybride Chariow + Jumia) */}
-        <div className="flex items-center gap-3 mb-6">
+        {/* Navigation Tabs (Hybride Chariow + Jumia + COD Local) */}
+        <div className="flex flex-wrap items-center gap-3 mb-6">
           <button
             onClick={() => setActiveTab('orders')}
             className={`flex items-center gap-2 px-5 py-3 rounded-2xl font-bold text-sm transition-all shadow-sm ${
@@ -306,6 +307,17 @@ const MyOrders = () => {
           >
             <Package size={18} />
             Mes Commandes ({orders.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('local')}
+            className={`flex items-center gap-2 px-5 py-3 rounded-2xl font-bold text-sm transition-all shadow-sm ${
+              activeTab === 'local'
+                ? 'bg-emerald-600 text-white shadow-emerald-200'
+                : 'bg-white text-emerald-700 hover:bg-emerald-50 border border-emerald-200'
+            }`}
+          >
+            <Truck size={18} />
+            Mes commandes locales (COD)
           </button>
           <button
             onClick={() => setActiveTab('digital')}
@@ -617,6 +629,16 @@ const MyOrders = () => {
               </div>
             )}
           </div>
+        )}
+
+        {/* TAB LOCAL COD: MES COMMANDES LOCALES */}
+        {activeTab === 'local' && (
+          <BuyerLocalOrdersTab
+            user={user}
+            formatPrice={formatPrice}
+            toast={toast}
+            onOpenDispute={(o) => setDisputeModalOrder(o)}
+          />
         )}
 
         {/* TAB 2: BIBLIOTHÈQUE DIGITALE (Modèle Chariow) */}

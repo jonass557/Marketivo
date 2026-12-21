@@ -503,9 +503,19 @@ const ProductDetail = () => {
                       <strong className="text-gray-900">{product.preparationDays || '1 à 3 jours ouvrés'}</strong>
                     </div>
                     <div className="sm:col-span-2">
-                      <span className="text-gray-500">Livraison internationale :</span>{' '}
-                      <strong className="text-blue-900">Fret Aérien (7-12 j) • Fret Maritime (35-50 j) • Transitaires vérifiés</strong>
+                      <span className="text-gray-500">Conditions &amp; frais de livraison :</span>{' '}
+                      <strong className="text-blue-900">
+                        {((product.originCountry && product.originCountry !== 'Cameroun') || product.requiresForwarder)
+                          ? 'Fret Aérien (7-12 j) • Fret Maritime (35-50 j) • Transitaires vérifiés'
+                          : `Livraison locale 24h-48h • Frais estimés : ${formatPrice(product.vendor?.physicalDeliveryConfig?.modes?.STANDARD?.price ?? 2000)} • Retrait boutique possible`}
+                      </strong>
                     </div>
+                    {!product.requiresForwarder && (!product.originCountry || product.originCountry === 'Cameroun') && (
+                      <div className="sm:col-span-2 flex items-center gap-2 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-emerald-800 font-bold">
+                        <span>💵 Paiement à la livraison (COD) accepté :</span>
+                        <span className="font-normal">Payez en espèces ou Mobile Money uniquement après vérification du colis.</span>
+                      </div>
+                    )}
                     <div className="sm:col-span-2">
                       <span className="text-gray-500">Retours &amp; Remboursement :</span>{' '}
                       <span className="text-gray-800">{product.returnPolicy || 'Protection acheteur : retour ou remboursement garanti si non reçu ou non conforme.'}</span>

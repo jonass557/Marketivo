@@ -72,6 +72,41 @@ const userSchema = new mongoose.Schema({
     ref: 'Forwarder',
     default: null
   },
+  // Profil complet pour les livreurs locaux (Cahier COD Local Sections 4, 9, 14, 15)
+  deliveryProfile: {
+    approvalStatus: {
+      type: String,
+      enum: ['PENDING', 'APPROVED', 'SUSPENDED', 'REJECTED'],
+      default: 'APPROVED'
+    },
+    isAvailable: { type: Boolean, default: true },
+    city: { type: String, default: 'Douala' },
+    quarter: { type: String, default: '' },
+    coverageZones: { type: [String], default: [] },
+    vehicleType: {
+      type: String,
+      enum: ['MOTO', 'VOITURE', 'CAMIONNETTE', 'VELO', 'AUTRE'],
+      default: 'MOTO'
+    },
+    idDocumentNumber: { type: String, default: '' },
+    idDocumentUrl: { type: String, default: '' },
+    maxActiveDeliveries: { type: Number, default: 10, min: 1 },
+    // Si rattaché en interne à un vendeur (livreur propre du vendeur), sinon livreur partenaire marketplace
+    ownerVendor: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Vendor',
+      default: null
+    },
+    codCircuitOverride: {
+      type: String,
+      enum: ['', 'MARKETPLACE_ESCROW', 'DIRECT_TO_VENDOR'],
+      default: ''
+    },
+    rating: { type: Number, default: 5, min: 0, max: 5 },
+    totalRatings: { type: Number, default: 0 },
+    completedDeliveries: { type: Number, default: 0 },
+    failedDeliveries: { type: Number, default: 0 }
+  },
   // Favoris
   wishlist: [{
     type: mongoose.Schema.Types.ObjectId,

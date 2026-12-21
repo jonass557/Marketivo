@@ -158,10 +158,36 @@ const orderSchema = new mongoose.Schema({
     default: false
   },
 
-  // Statuts de livraison conformes au Cahier des Charges 4.7 & Étape 11 (COMPLETED)
+  // Statuts de livraison conformes au Cahier des Charges (International & COD Local Section 18)
   status: {
     type: String,
-    enum: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'IN_TRANSIT', 'CUSTOMS_CLEARANCE', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED', 'RETURNED'],
+    enum: [
+      'PENDING',
+      'AWAITING_VENDOR_CONFIRMATION',
+      'CONFIRMED',
+      'PREPARING',
+      'READY_FOR_DELIVERY',
+      'AWAITING_DRIVER_ASSIGNMENT',
+      'DRIVER_ASSIGNED',
+      'DRIVER_ACCEPTED',
+      'PICKED_UP',
+      'PROCESSING',
+      'SHIPPED',
+      'IN_TRANSIT',
+      'CUSTOMS_CLEARANCE',
+      'OUT_FOR_DELIVERY',
+      'DRIVER_ARRIVED',
+      'PAYMENT_PENDING',
+      'DELIVERED_PAID',
+      'DELIVERED',
+      'DELIVERY_FAILED',
+      'RETURNED_TO_VENDOR',
+      'COMPLETED',
+      'DISPUTED',
+      'CANCELLED',
+      'REFUSED',
+      'RETURNED'
+    ],
     default: 'PENDING'
   },
   // Distinction explicite du parcours commande : LOCAL (Acheteur-Vendeur-Livreur) vs INTERNATIONAL (Acheteur-Vendeur-Transitaire) vs DIGITAL
@@ -273,6 +299,9 @@ const orderSchema = new mongoose.Schema({
     required: true
   },
   city: String,
+  quarter: { type: String, default: '' },
+  addressDirections: { type: String, default: '' },
+  otherFees: { type: Number, default: 0 },
   phone: String,
   notes: String,
 
@@ -296,6 +325,135 @@ const orderSchema = new mongoose.Schema({
   digitalWalletCredited: {
     type: Boolean,
     default: false
+  },
+
+  // Workflow complet Commande Locale COD (Sections 2 à 20)
+  localCod: {
+    isCod: { type: Boolean, default: false },
+    vendorDecision: {
+      type: String,
+      enum: ['PENDING', 'ACCEPTED', 'REFUSED', 'INFO_REQUESTED'],
+      default: 'PENDING'
+    },
+    vendorDecisionNote: { type: String, default: '' },
+    vendorDecisionAt: Date,
+    stockVerified: { type: Boolean, default: false },
+    preparation: {
+      productVerified: { type: Boolean, default: false },
+      qtyVerified: { type: Boolean, default: false },
+      conditionChecked: { type: Boolean, default: false },
+      packagingConfirmed: { type: Boolean, default: false },
+      photos: { type: [String], default: [] },
+      notes: { type: String, default: '' },
+      readyAt: Date
+    },
+    assignmentMode: {
+      type: String,
+      enum: ['', 'AUTO', 'VENDOR_MANUAL', 'ADMIN_MANUAL', 'VENDOR_DRIVER'],
+      default: ''
+    },
+    driverAssignedAt: Date,
+    driverExpiresAt: Date,
+    driverResponseStatus: {
+      type: String,
+      enum: ['NONE', 'PENDING', 'ACCEPTED', 'DECLINED', 'TIMED_OUT'],
+      default: 'NONE'
+    },
+    declinedDrivers: [{
+      driver: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      reason: String,
+      at: { type: Date, default: Date.now }
+    }],
+    pickupVerification: {
+      verifiedOrderRef: { type: Boolean, default: false },
+      verifiedRecipient: { type: Boolean, default: false },
+      parcelCount: { type: Number, default: 1 },
+      packagingState: { type: String, enum: ['GOOD', 'MINOR_DAMAGE', 'DAMAGED', ''], default: '' },
+      orderMatchVerified: { type: Boolean, default: false },
+      photoUrl: { type: String, default: '' },
+      observation: { type: String, default: '' },
+      anomaly: { type: String, default: '' },
+      pickedUpAt: Date
+    },
+    otpSecurity: {
+      attempts: { type: Number, default: 0 },
+      lockedUntil: Date,
+      resentCount: { type: Number, default: 0 },
+      expiresAt: Date,
+      validationHistory: [{
+        attemptedAt: { type: Date, default: Date.now },
+        success: Boolean,
+        actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+        note: String
+      }]
+    },
+    codSettlement: {
+      expectedAmountXaf: { type: Number, default: 0 },
+      itemsAmountXaf: { type: Number, default: 0 },
+      deliveryFeeXaf: { type: Number, default: 0 },
+      commissionAmountXaf: { type: Number, default: 0 },
+      driverFeeXaf: { type: Number, default: 0 },
+      netVendorAmountXaf: { type: Number, default: 0 },
+      collectedAmountXaf: { type: Number, default: 0 },
+      paymentChannel: {
+        type: String,
+        enum: ['', 'CASH', 'MTN_MOMO', 'ORANGE_MONEY', 'OTHER'],
+        default: ''
+      },
+      transactionRef: { type: String, default: '' },
+      ikeepayVerified: { type: Boolean, default: false },
+      collectedAt: Date,
+      collectedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      collectionObservation: { type: String, default: '' },
+      circuit: {
+        type: String,
+        enum: ['MARKETPLACE_ESCROW', 'DIRECT_TO_VENDOR'],
+        default: 'MARKETPLACE_ESCROW'
+      },
+      remittanceStatus: {
+        type: String,
+        enum: ['NOT_COLLECTED', 'COLLECTED_PENDING_REMITTANCE', 'DECLARED_REMITTED', 'SETTLED'],
+        default: 'NOT_COLLECTED'
+      },
+      driverRemittedAmountXaf: { type: Number, default: 0 },
+      driverRemittedAt: Date,
+      driverRemittanceRef: { type: String, default: '' },
+      driverRemittanceProofUrl: { type: String, default: '' },
+      remittanceConfirmedByAdmin: { type: Boolean, default: false },
+      remittanceConfirmedAt: Date,
+      vendorCreditedXaf: { type: Number, default: 0 },
+      vendorCreditedAt: Date
+    },
+    failedAttempts: [{
+      reason: String,
+      observation: String,
+      photoUrl: { type: String, default: '' },
+      at: { type: Date, default: Date.now },
+      actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      nextRetryScheduled: String
+    }],
+    returnInfo: {
+      isReturned: { type: Boolean, default: false },
+      reason: { type: String, default: '' },
+      returnFeeXaf: { type: Number, default: 0 },
+      returnedAt: Date
+    },
+    ratings: {
+      vendorRating: { type: Number, min: 1, max: 5, default: null },
+      vendorComment: { type: String, default: '' },
+      vendorRatedAt: Date,
+      driverRating: { type: Number, min: 1, max: 5, default: null },
+      driverComment: { type: String, default: '' },
+      driverRatedAt: Date
+    },
+    auditLog: [{
+      status: String,
+      action: String,
+      actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      actorRole: String,
+      note: String,
+      timestamp: { type: Date, default: Date.now }
+    }]
   }
 }, {
   timestamps: true

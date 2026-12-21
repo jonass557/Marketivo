@@ -22,7 +22,8 @@ import {
   Handshake,
   Wallet,
   Smartphone,
-  Plane
+  Plane,
+  Truck
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -143,6 +144,7 @@ const AdminLayout = () => {
       title: 'Ventes & Clients',
       items: [
         { path: '/admin/orders', icon: ShoppingCart, label: 'Commandes' },
+        { path: '/admin/local-cod', icon: Truck, label: 'Commandes locales & COD' },
         { path: '/admin/disputes', icon: ShieldAlert, label: 'Litiges & Remb.' },
         { path: '/admin/users', icon: Users, label: 'Utilisateurs' },
         { path: '/admin/reviews', icon: MessageSquare, label: 'Avis clients' },

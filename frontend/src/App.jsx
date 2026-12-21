@@ -63,6 +63,7 @@ import Products from './pages/admin/Products';
 import ProductForm from './pages/admin/ProductForm';
 import Categories from './pages/admin/Categories';
 import Orders from './pages/admin/Orders';
+import LocalCodAdmin from './pages/admin/LocalCodAdmin';
 import Users from './pages/admin/Users';
 import Banners from './pages/admin/Banners';
 import Blogs from './pages/admin/Blogs';
@@ -192,6 +193,7 @@ function App() {
                       <Route path="products/:id/edit" element={<ProductForm />} />
                       <Route path="categories" element={<Categories />} />
                       <Route path="orders" element={<Orders />} />
+                      <Route path="local-cod" element={<LocalCodAdmin />} />
                       <Route path="disputes" element={<Disputes />} />
                       <Route path="users" element={<Users />} />
                       <Route path="chat" element={<ChatModeration />} />

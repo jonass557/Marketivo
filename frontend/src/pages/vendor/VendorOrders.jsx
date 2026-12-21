@@ -6,13 +6,15 @@ import API_URL from '../../config/api';
 import AuthContext from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 
+import VendorLocalCodPanel from './VendorLocalCodPanel';
+
 const VendorOrders = () => {
   const { user } = useContext(AuthContext);
   const toast = useToast();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('');
-  const [scopeFilter, setScopeFilter] = useState('ALL'); // 'ALL' | 'LOCAL' | 'INTERNATIONAL'
+  const [scopeFilter, setScopeFilter] = useState('LOCAL_COD'); // 'LOCAL_COD' | 'ALL' | 'LOCAL' | 'INTERNATIONAL'
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -159,10 +161,11 @@ const VendorOrders = () => {
           ))}
         </div>
 
-        <div className="flex gap-1.5 bg-white border rounded-xl p-1 text-xs">
+        <div className="flex flex-wrap gap-1.5 bg-white border rounded-xl p-1 text-xs">
           {[
+            { val: 'LOCAL_COD', label: '💵 Commandes locales (COD)' },
             { val: 'ALL', label: 'Toutes' },
-            { val: 'LOCAL', label: '🚚 Locales (Livreur)' },
+            { val: 'LOCAL', label: '🚚 Locales (historique)' },
             { val: 'INTERNATIONAL', label: '✈️ Internationales (Transitaire)' }
           ].map(tab => (
             <button
@@ -178,7 +181,9 @@ const VendorOrders = () => {
         </div>
       </div>
 
-      {loading ? (
+      {scopeFilter === 'LOCAL_COD' ? (
+        <VendorLocalCodPanel token={user.token} toast={toast} formatPrice={formatPrice} />
+      ) : loading ? (
         <div className="flex justify-center py-12">
           <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
         </div>

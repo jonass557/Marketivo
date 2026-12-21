@@ -86,11 +86,14 @@ const createOrder = asyncHandler(async (req, res) => {
     items,
     shippingAddress,
     city,
+    quarter = '',
+    addressDirections = '',
     postalCode = '',
     phone,
     paymentMethod,
     shippingCost = 0,
     serviceFee = 0,
+    otherFees = 0,
     localDeliveryFee = 0,
     insuranceSelected = false,
     couponCode = '',
@@ -373,10 +376,11 @@ const createOrder = asyncHandler(async (req, res) => {
     : (parseFloat(shippingCost) > 0 ? parseFloat(shippingCost) : intlQuote.shippingFeeXaf);
   const actualLocalDeliveryFee = isDigitalOnly ? 0 : (parseFloat(localDeliveryFee) || 0);
   const actualServiceFee = parseFloat(serviceFee) || 0;
+  const actualOtherFees = parseFloat(otherFees) || 0;
   const customsCharged = isDigitalOnly ? 0 : (intlQuote.dutyChargedAtCheckoutXaf || 0);
   const crossBorderFee = isDigitalOnly ? 0 : (intlQuote.crossBorderFeeXaf || 0);
   const insuranceFeeAmt = (!isDigitalOnly && insuranceSelected) ? Math.round((subtotal * 2.5) / 100) : 0;
-  const total = Math.max(0, subtotal + actualShippingCost + actualLocalDeliveryFee + actualServiceFee + customsCharged + crossBorderFee + insuranceFeeAmt - discountAmount);
+  const total = Math.max(0, subtotal + actualShippingCost + actualLocalDeliveryFee + actualServiceFee + actualOtherFees + customsCharged + crossBorderFee + insuranceFeeAmt - discountAmount);
 
   const cleanBuyerCurrency = String(buyerCurrency || 'XAF').toUpperCase().trim();
   const ratesMap = settings?.exchangeRates || {};
@@ -468,6 +472,23 @@ const createOrder = asyncHandler(async (req, res) => {
   }
   const fraudReviewRequired = fraudRiskScore >= 50;
 
+  // Préparer données COD locales (Règle fondamentale : paiement non considéré payé tant que livraison + encaissement non confirmés)
+  const isLocalCod = !isDigitalOnly && !isIntlOrder && normalizedMethod === 'cod';
+  let resolvedCodCircuit = settings?.codDefaultCircuit || 'MARKETPLACE_ESCROW';
+  if (isLocalCod && subOrders[0]?.vendor) {
+    const primaryVendor = await Vendor.findById(subOrders[0].vendor).select('codPayoutCircuit').lean();
+    if (primaryVendor?.codPayoutCircuit && primaryVendor.codPayoutCircuit !== 'DEFAULT') {
+      resolvedCodCircuit = primaryVendor.codPayoutCircuit;
+    }
+  }
+  const driverFeeXaf = isLocalCod
+    ? (settings?.codDriverFeeType === 'FIXED'
+        ? Math.round(Number(settings?.codDriverFeeValue || 0))
+        : Math.round((actualShippingCost * Number(settings?.codDriverFeeValue ?? 100)) / 100))
+    : 0;
+  const itemsNetAfterDiscount = Math.max(0, subtotal - discountAmount);
+  const netVendorAmountXaf = Math.max(0, itemsNetAfterDiscount - totalCommission);
+
   // Créer la commande
   const order = await Order.create({
     orderNumber,
@@ -484,15 +505,19 @@ const createOrder = asyncHandler(async (req, res) => {
     subTotal: subtotal,
     shippingCost: actualShippingCost,
     serviceFee: actualServiceFee,
+    otherFees: actualOtherFees,
     discountAmount,
     couponCode: appliedCoupon ? appliedCoupon.code : '',
     totalAmount: total,
     shippingAddress: shippingAddress || (isDigitalOnly ? 'Livraison Numérique Instantanée' : 'Non spécifiée'),
     city: city || (isDigitalOnly ? 'Numérique' : ''),
+    quarter: String(quarter || '').trim(),
+    addressDirections: String(addressDirections || '').trim(),
     postalCode: String(postalCode || '').trim(),
     phone: phone || (req.user ? req.user.phone : guestPhone) || '',
     notes,
     paymentMethod: paymentMethod || 'cod',
+    paymentStatus: 'PENDING',
     deliveryMethod,
     deliveryCode,
     orderScope: resolvedOrderScope,
@@ -526,19 +551,44 @@ const createOrder = asyncHandler(async (req, res) => {
     fraudFlags,
     fraudReviewRequired,
     trackingHistory: [{
-      status: 'PENDING',
-      location: destCountry,
+      status: isLocalCod ? 'AWAITING_VENDOR_CONFIRMATION' : 'PENDING',
+      location: [quarter, city, destCountry].filter(Boolean).join(', '),
       description: isIntlOrder
         ? `Commande internationale créée (${primaryOriginCountry || 'Étranger'} ➔ ${destCountry}, ${customsMode === 'DDP' ? 'DDP taxes incluses' : 'DAP taxes à l\'arrivée'})`
-        : 'Commande locale enregistrée',
+        : (isLocalCod
+            ? `Nouvelle commande locale COD enregistrée — Total à encaisser à la livraison : ${Math.round(total).toLocaleString('fr-FR')} FCFA`
+            : 'Commande locale enregistrée'),
       actorRole: 'BUYER'
     }],
-    status: 'PENDING',
+    status: isLocalCod ? 'AWAITING_VENDOR_CONFIRMATION' : 'PENDING',
     escrowStatus: 'HELD',
     escrowReleaseDate,
     totalCommission,
     hasDigitalItems,
-    isDigitalOnly
+    isDigitalOnly,
+    localCod: isLocalCod ? {
+      isCod: true,
+      vendorDecision: 'PENDING',
+      codSettlement: {
+        expectedAmountXaf: total,
+        itemsAmountXaf: itemsNetAfterDiscount,
+        deliveryFeeXaf: actualShippingCost,
+        commissionAmountXaf: totalCommission,
+        driverFeeXaf,
+        netVendorAmountXaf,
+        collectedAmountXaf: 0,
+        circuit: resolvedCodCircuit,
+        remittanceStatus: 'NOT_COLLECTED'
+      },
+      auditLog: [{
+        status: 'AWAITING_VENDOR_CONFIRMATION',
+        action: 'LOCAL_COD_ORDER_CREATED',
+        actorId: userId,
+        actorRole: 'BUYER',
+        note: `Commande locale COD créée (${Math.round(total)} FCFA à encaisser à la livraison)`,
+        timestamp: new Date()
+      }]
+    } : undefined
   });
 
   // Créer automatiquement le dossier d'expédition tripartite si commande internationale (Étape 2 & 4)
@@ -625,8 +675,8 @@ const createOrder = asyncHandler(async (req, res) => {
     }
   }
 
-  // Ajouter le séquestre physique en attente pour paiement à la livraison ou commande internationale
-  if ((order.paymentMethod || 'cod').toLowerCase() === 'cod' || isIntlOrder) {
+  // Ajouter le séquestre physique en attente pour paiement en ligne / international (pour COD local, le montant n'est comptabilisé qu'après encaissement et confirmation)
+  if (!isLocalCod && ((order.paymentMethod || 'cod').toLowerCase() === 'cod' || isIntlOrder)) {
     try {
       await addPendingEscrowToVendors(order);
     } catch (walletErr) {
@@ -675,32 +725,56 @@ const createOrder = asyncHandler(async (req, res) => {
   // Notification Admin
   await createNotification(
     'ORDER',
-    `Nouvelle commande #${order.orderNumber} !`,
+    `Nouvelle commande${isLocalCod ? ' locale COD' : ''} #${order.orderNumber} !`,
     `${customer.fullName} a passé une commande de ${new Intl.NumberFormat('fr-CM').format(order.totalAmount)} FCFA`,
     order._id
   );
 
+  // Notification Acheteur (code OTP unique conservé en sécurité)
+  if (userId) {
+    await createNotification(
+      'ORDER',
+      `Commande #${order.orderNumber} enregistrée`,
+      isLocalCod
+        ? `Paiement à la livraison (${new Intl.NumberFormat('fr-CM').format(order.totalAmount)} FCFA). Code OTP de remise (à communiquer uniquement après vérification du colis) : ${deliveryCode}`
+        : `Votre commande a été enregistrée. Code de confirmation livraison : ${deliveryCode}`,
+      order._id,
+      userId
+    );
+  }
+
   const orderResponse = { ...populatedOrder.toObject(), id: populatedOrder._id };
 
-  // Émission WebSocket
+  // Notifier chaque vendeur concerné (persistant en base + temps réel Socket.io)
   const io = req.app.get('io');
   if (io) {
     io.to('admin').emit('newOrder', orderResponse);
-
-    // Notifier chaque vendeur concerné
-    for (const sub of subOrders) {
-      if (sub.vendor) {
-        try {
-          const vDoc = await Vendor.findById(sub.vendor);
-          if (vDoc) {
+  }
+  for (const sub of subOrders) {
+    if (sub.vendor) {
+      try {
+        const vDoc = await Vendor.findById(sub.vendor);
+        if (vDoc) {
+          if (!isLocalCod) {
             vDoc.totalSales = (vDoc.totalSales || 0) + 1;
             vDoc.totalRevenue = (vDoc.totalRevenue || 0) + sub.subTotal;
             await vDoc.save();
+          }
+          if (vDoc.user) {
+            await createNotification(
+              'ORDER',
+              `Nouvelle commande${isLocalCod ? ' locale COD' : ''} #${order.orderNumber}`,
+              `${customer.fullName} • ${sub.items.length} article(s) • Total à encaisser : ${new Intl.NumberFormat('fr-CM').format(order.totalAmount)} FCFA`,
+              order._id,
+              vDoc.user
+            );
+          }
+          if (io && vDoc.user) {
             io.to(`user_${vDoc.user}`).emit('newOrder', orderResponse);
           }
-        } catch (e) {
-          console.error('Erreur notification vendeur:', e);
         }
+      } catch (e) {
+        console.error('Erreur notification vendeur:', e);
       }
     }
   }
@@ -1151,7 +1225,15 @@ const getDeliveryOrders = asyncHandler(async (req, res) => {
   if (status && status !== 'ALL') {
     query.status = status;
   } else if (!query.status) {
-    query.status = { $in: ['PENDING', 'CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED'] };
+    query.status = {
+      $in: [
+        'PENDING', 'CONFIRMED', 'PROCESSING', 'READY_FOR_DELIVERY',
+        'AWAITING_DRIVER_ASSIGNMENT', 'DRIVER_ASSIGNED', 'DRIVER_ACCEPTED',
+        'PICKED_UP', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DRIVER_ARRIVED',
+        'PAYMENT_PENDING', 'DELIVERED_PAID', 'DELIVERED', 'DELIVERY_FAILED',
+        'RETURNED_TO_VENDOR', 'COMPLETED'
+      ]
+    };
   }
 
   if (search) {
@@ -1172,8 +1254,8 @@ const getDeliveryOrders = asyncHandler(async (req, res) => {
     .lean();
 
   // Filtrer les commandes internationales non encore dédouanées / prêtes pour livraison locale (Étape 9)
-  // Et restreindre le livreur rattaché à un transitaire uniquement aux livraisons qui lui sont attribuées (Section 10)
-  const isDriverAssignedOnly = req.user.role === 'DELIVERY_AGENT' && Boolean(req.user.assignedForwarder);
+  // Et restreindre tout livreur (rattaché ou partenaire local) uniquement aux livraisons qui lui sont attribuées (Section 17)
+  const isDriverAssignedOnly = req.user.role === 'DELIVERY_AGENT';
   const myUserIdStr = req.user._id.toString();
 
   const filteredOrders = orders.filter((o) => {

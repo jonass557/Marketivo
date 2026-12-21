@@ -102,6 +102,8 @@ const Checkout = () => {
     email: savedData?.email || user?.email || '',
     phone: savedData?.phone || '',
     address: savedData?.address || '',
+    quarter: savedData?.quarter || '',
+    addressDirections: savedData?.addressDirections || '',
     city: savedData?.city || 'Douala',
     postalCode: savedData?.postalCode || '',
     notes: savedData?.notes || '',
@@ -441,6 +443,8 @@ const Checkout = () => {
         items: orderItems,
         shippingAddress: finalAddress,
         city: finalCity,
+        quarter: formData.quarter || '',
+        addressDirections: formData.addressDirections || '',
         postalCode: formData.postalCode || '',
         phone: formData.phone,
         email: formData.email,
@@ -1300,6 +1304,18 @@ const Checkout = () => {
                   {!isDigitalOnly && (
                     <>
                       <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">Quartier *</label>
+                          <input
+                            type="text"
+                            name="quarter"
+                            value={formData.quarter || ''}
+                            onChange={handleChange}
+                            placeholder="Ex: Bonapriso, Bastos, Akwa..."
+                            className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                            required={!isDigitalOnly}
+                          />
+                        </div>
                         <div className="md:col-span-2">
                           <label className="block text-sm font-medium text-gray-700 mb-1">Adresse complète de livraison physique *</label>
                           <input
@@ -1310,6 +1326,19 @@ const Checkout = () => {
                             placeholder={getCountryMeta(destinationCountry).addressHint}
                             className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
                             required={!isDigitalOnly}
+                          />
+                        </div>
+                      </div>
+                      <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div className="md:col-span-2">
+                          <label className="block text-sm font-medium text-gray-700 mb-1">Indications pour retrouver votre domicile (repères)</label>
+                          <input
+                            type="text"
+                            name="addressDirections"
+                            value={formData.addressDirections || ''}
+                            onChange={handleChange}
+                            placeholder="Ex: Face pharmacie X, portail bleu 2e rue à gauche..."
+                            className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
                           />
                         </div>
                         <div>
@@ -1968,9 +1997,14 @@ const Checkout = () => {
                   </div>
                 )}
                 <div className="flex justify-between font-bold text-lg border-t pt-2">
-                  <span>Total à payer</span>
+                  <span>{formData.paymentMethod === 'cod' ? 'Total à payer à la réception (COD)' : 'Total à payer'}</span>
                   <span className="text-orange-500">{formatPrice(total)}</span>
                 </div>
+                {formData.paymentMethod === 'cod' && !isDigitalOnly && (
+                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-900">
+                    <strong>Paiement à la livraison (COD) :</strong> Vous réglez <strong>{formatPrice(total)}</strong> en espèces ou Mobile Money au livreur uniquement après vérification physique du colis (code OTP requis).
+                  </div>
+                )}
                 {isIntlCheckout && customsMode === 'DAP' && (intlQuote?.totalCustomsAndTaxesXaf > 0) && (
                   <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900">
                     <strong>Transparence DAP :</strong> aucun frais caché — en régime DAP, les droits et taxes d'importation estimés à <strong>~{formatPrice(intlQuote.totalCustomsAndTaxesXaf)}</strong> restent exigibles à l'arrivée en douane.

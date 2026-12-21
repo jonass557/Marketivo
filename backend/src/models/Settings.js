@@ -159,6 +159,22 @@ const settingsSchema = new mongoose.Schema({
   forwarderCommissionPercentage: { type: Number, default: 5 }, // 5% commission plateforme sur le transit
   forwardersEnabled: { type: Boolean, default: true },
 
+  // Paramètres COD Commandes Locales (Cahier des charges COD Sections 4, 8, 9, 15)
+  codDefaultCircuit: {
+    type: String,
+    enum: ['MARKETPLACE_ESCROW', 'DIRECT_TO_VENDOR'], // Option A vs Option B
+    default: 'MARKETPLACE_ESCROW'
+  },
+  codDriverFeeType: {
+    type: String,
+    enum: ['PERCENTAGE_OF_SHIPPING', 'FIXED'],
+    default: 'PERCENTAGE_OF_SHIPPING'
+  },
+  codDriverFeeValue: { type: Number, default: 100, min: 0 }, // 100% des frais livraison par défaut (ou fixe en XAF)
+  codAssignmentTimeoutMinutes: { type: Number, default: 30, min: 5 },
+  codMaxDeliveryAttempts: { type: Number, default: 3, min: 1 },
+  codReturnFeeXaf: { type: Number, default: 0, min: 0 },
+
   // SEO
   metaTitle: String,
   metaDescription: String,
