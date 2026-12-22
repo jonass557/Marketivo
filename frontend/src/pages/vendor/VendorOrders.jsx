@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ShoppingCart, Clock, CheckCircle, Truck, XCircle, Eye, Plane, Upload, PackageCheck, ExternalLink } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -11,10 +11,21 @@ import VendorLocalCodPanel from './VendorLocalCodPanel';
 const VendorOrders = () => {
   const { user } = useContext(AuthContext);
   const toast = useToast();
+  const [searchParams] = useSearchParams();
+  const initialScope = ['LOCAL_COD', 'ALL', 'LOCAL', 'INTERNATIONAL'].includes(searchParams.get('scope'))
+    ? searchParams.get('scope')
+    : 'LOCAL_COD';
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('');
-  const [scopeFilter, setScopeFilter] = useState('LOCAL_COD'); // 'LOCAL_COD' | 'ALL' | 'LOCAL' | 'INTERNATIONAL'
+  const [scopeFilter, setScopeFilter] = useState(initialScope); // 'LOCAL_COD' | 'ALL' | 'LOCAL' | 'INTERNATIONAL'
+
+  useEffect(() => {
+    const sc = searchParams.get('scope');
+    if (['LOCAL_COD', 'ALL', 'LOCAL', 'INTERNATIONAL'].includes(sc)) {
+      setScopeFilter(sc);
+    }
+  }, [searchParams]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -45,7 +56,7 @@ const VendorOrders = () => {
       setPrepUploading(true);
       const fd = new FormData();
       fd.append('file', file);
-      const { data } = await axios.post(`${API_URL}/api/upload`, fd, {
+      const { data } = await axios.post(`${API_URL}/api/upload/file`, fd, {
         headers: {
           Authorization: `Bearer ${user.token}`,
           'Content-Type': 'multipart/form-data'

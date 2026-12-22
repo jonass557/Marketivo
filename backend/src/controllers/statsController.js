@@ -4,6 +4,8 @@ const Product = require('../models/Product');
 const User = require('../models/User');
 const Vendor = require('../models/Vendor');
 const Dispute = require('../models/Dispute');
+const Forwarder = require('../models/Forwarder');
+const ShipmentFolder = require('../models/ShipmentFolder');
 const { ensureAdminWallet } = require('../services/walletService');
 
 // @desc    Get dashboard stats
@@ -43,6 +45,11 @@ const getDashboardStats = asyncHandler(async (req, res) => {
     pendingVendorsCount,
     pendingKycCount,
     openDisputesCount,
+    pendingDriversCount,
+    approvedDriversCount,
+    forwardersCount,
+    pendingForwardersCount,
+    activeShipmentsCount,
     adminWallet
   ] = await Promise.all([
     Order.find({ createdAt: { $gte: startDate } }).lean(),
@@ -55,18 +62,32 @@ const getDashboardStats = asyncHandler(async (req, res) => {
     Vendor.countDocuments({ status: 'PENDING' }),
     Vendor.countDocuments({ kycStatus: { $in: ['SUBMITTED', 'PENDING'] } }),
     Dispute.countDocuments({ status: { $in: ['OPEN', 'UNDER_REVIEW'] } }),
+    User.countDocuments({ role: 'DELIVERY_AGENT', 'deliveryProfile.approvalStatus': 'PENDING' }),
+    User.countDocuments({ role: 'DELIVERY_AGENT', 'deliveryProfile.approvalStatus': 'APPROVED', isBanned: { $ne: true } }),
+    Forwarder.countDocuments(),
+    Forwarder.countDocuments({ verificationStatus: 'PENDING' }),
+    ShipmentFolder.countDocuments({ status: { $nin: ['DELIVERED', 'COMPLETED', 'CANCELLED'] } }),
     ensureAdminWallet()
   ]);
 
   const paidOrDeliveredOrders = orders.filter(
-    o => o.status === 'DELIVERED' || o.paymentStatus === 'PAID'
+    o => ['DELIVERED', 'DELIVERED_PAID', 'COMPLETED'].includes(o.status) || o.paymentStatus === 'PAID'
   );
   const totalRevenue = paidOrDeliveredOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
   const totalCommissions = paidOrDeliveredOrders.reduce((sum, o) => sum + (o.totalCommission || 0), 0);
 
   const ordersCount = orders.length;
-  const pendingOrders = orders.filter(o => o.status === 'PENDING').length;
-  const deliveredOrders = orders.filter(o => o.status === 'DELIVERED').length;
+  const pendingOrders = orders.filter(o => ['PENDING', 'AWAITING_VENDOR_CONFIRMATION', 'AWAITING_DRIVER_ASSIGNMENT'].includes(o.status)).length;
+  const deliveredOrders = orders.filter(o => ['DELIVERED', 'DELIVERED_PAID', 'COMPLETED'].includes(o.status)).length;
+
+  const localCodOrders = orders.filter(o => o.localCod?.isCod || (!o.isInternationalOrder && !o.isDigitalOnly));
+  const unremittedOrders = orders.filter(o =>
+    ['COLLECTED_PENDING_REMITTANCE', 'DECLARED_REMITTED'].includes(o.localCod?.codSettlement?.remittanceStatus)
+  );
+  const unremittedCodGapXaf = unremittedOrders.reduce((sum, o) => {
+    const s = o.localCod?.codSettlement || {};
+    return sum + Math.max(0, (s.collectedAmountXaf || o.totalAmount || 0) - (s.driverFeeXaf || 0));
+  }, 0);
 
   res.json({
     totalRevenue,
@@ -83,6 +104,14 @@ const getDashboardStats = asyncHandler(async (req, res) => {
     pendingVendorsCount,
     pendingKycCount,
     openDisputesCount,
+    pendingDriversCount,
+    approvedDriversCount,
+    forwardersCount,
+    pendingForwardersCount,
+    activeShipmentsCount,
+    localCodOrdersCount: localCodOrders.length,
+    unremittedCodCount: unremittedOrders.length,
+    unremittedCodGapXaf,
     adminWalletBalance: adminWallet?.balance || 0,
     subscriptionsRevenue: adminWallet?.subscriptionsRevenue || 0,
     withdrawalFeesRevenue: adminWallet?.withdrawalFeesRevenue || 0,

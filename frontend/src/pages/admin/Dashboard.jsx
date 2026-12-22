@@ -19,7 +19,11 @@ import {
   Wallet,
   Percent,
   ShieldAlert,
-  FileWarning
+  FileWarning,
+  Truck,
+  Plane,
+  Smartphone,
+  CreditCard
 } from 'lucide-react';
 import AuthContext from '../../context/AuthContext';
 import { useSocket } from '../../context/SocketContext';
@@ -52,12 +56,38 @@ const Dashboard = () => {
   const [showSearch, setShowSearch] = useState(false);
   const searchRef = useRef(null);
 
-  // Mapping des statuts
+  // Mapping des statuts complets (COD local, International & Standard)
   const statusMap = {
-    'PENDING': 'En attente',
-    'CONFIRMED': 'Confirmé',
-    'DELIVERED': 'Livré',
-    'CANCELLED': 'Annulé'
+    PENDING: 'En attente',
+    AWAITING_VENDOR_CONFIRMATION: 'Attente confirmation vendeur',
+    CONFIRMED: 'Confirmé',
+    PREPARING: 'En préparation',
+    READY_FOR_DELIVERY: 'Prête pour livraison',
+    AWAITING_DRIVER_ASSIGNMENT: 'Attente livreur',
+    DRIVER_ASSIGNED: 'Livreur attribué',
+    DRIVER_ACCEPTED: 'Mission acceptée',
+    EN_ROUTE_TO_VENDOR: 'Vers vendeur',
+    ARRIVED_AT_VENDOR: 'Chez vendeur',
+    PICKED_UP: 'Colis récupéré',
+    PROCESSING: 'En cours',
+    SHIPPED: 'Expédiée',
+    IN_TRANSIT: 'En transit intl',
+    CUSTOMS_CLEARANCE: 'En douane',
+    OUT_FOR_DELIVERY: 'En livraison',
+    DRIVER_ARRIVED: 'Livreur arrivé',
+    PAYMENT_PENDING: 'Paiement en attente',
+    PAYMENT_DECLARED: 'Paiement déclaré',
+    PAYMENT_VERIFIED: 'Paiement vérifié',
+    DELIVERED_PAID: 'Livrée & Payée',
+    DELIVERED: 'Livrée',
+    COMPLETED: 'Terminée',
+    DELIVERY_FAILED: 'Échec livraison',
+    RETURN_REQUESTED: 'Retour demandé',
+    RETURNING_TO_VENDOR: 'En retour vendeur',
+    RETURN_CONFIRMED: 'Retour confirmé',
+    RETURNED_TO_VENDOR: 'Retournée vendeur',
+    REFUSED: 'Refusée',
+    CANCELLED: 'Annulée'
   };
 
   const location = useLocation();
@@ -530,6 +560,52 @@ const Dashboard = () => {
           <h3 className="text-gray-500 text-xs sm:text-sm">Litiges ouverts</h3>
           <p className="text-lg sm:text-2xl font-bold text-red-600 mt-1">{stats.openDisputesCount || 0}</p>
         </Link>
+      </div>
+
+      {/* Pilotage Logistique Locale (Livreurs & COD), Transitaires & Accès Rapides */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Link to="/admin/local-cod" className="bg-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition border border-emerald-200 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-emerald-700 uppercase">Livreurs Locaux</p>
+            <p className="text-xl font-black text-gray-900 mt-1">{stats.approvedDriversCount || 0} actif(s)</p>
+            <p className="text-xs text-amber-700 font-semibold mt-0.5">
+              {stats.pendingDriversCount || 0} dossier(s) KYC livreur à valider
+            </p>
+          </div>
+          <div className="p-3 bg-emerald-100 text-emerald-700 rounded-xl"><Truck size={24} /></div>
+        </Link>
+
+        <Link to="/admin/local-cod" className="bg-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition border border-amber-200 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-amber-700 uppercase">COD à rapprocher</p>
+            <p className="text-xl font-black text-gray-900 mt-1">{formatPrice(stats.unremittedCodGapXaf || 0)}</p>
+            <p className="text-xs text-gray-500 mt-0.5">
+              {stats.unremittedCodCount || 0} reversement(s) COD en attente
+            </p>
+          </div>
+          <div className="p-3 bg-amber-100 text-amber-700 rounded-xl"><Wallet size={24} /></div>
+        </Link>
+
+        <Link to="/admin/forwarders" className="bg-white rounded-xl shadow-sm p-4 sm:p-5 hover:shadow-md transition border border-indigo-200 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-indigo-700 uppercase">Transitaires &amp; Fret Intl</p>
+            <p className="text-xl font-black text-gray-900 mt-1">{stats.forwardersCount || 0} transitaire(s)</p>
+            <p className="text-xs text-indigo-600 font-semibold mt-0.5">
+              {stats.activeShipmentsCount || 0} expédition(s) • {stats.pendingForwardersCount || 0} à valider
+            </p>
+          </div>
+          <div className="p-3 bg-indigo-100 text-indigo-700 rounded-xl"><Plane size={24} /></div>
+        </Link>
+      </div>
+
+      {/* Raccourcis rapides modules clés */}
+      <div className="bg-white rounded-xl shadow-sm border p-4 flex flex-wrap gap-2 text-xs">
+        <span className="font-bold text-gray-500 uppercase self-center mr-2">Accès rapides :</span>
+        <Link to="/admin/local-cod" className="px-3 py-1.5 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 rounded-lg font-bold flex items-center gap-1.5"><Truck size={14} /> Livreurs &amp; COD</Link>
+        <Link to="/admin/vendors" className="px-3 py-1.5 bg-purple-50 text-purple-800 hover:bg-purple-100 rounded-lg font-bold flex items-center gap-1.5"><Store size={14} /> Vendeurs &amp; KYC</Link>
+        <Link to="/admin/forwarders" className="px-3 py-1.5 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 rounded-lg font-bold flex items-center gap-1.5"><Plane size={14} /> Transitaires</Link>
+        <Link to="/admin/settings?tab=payment" className="px-3 py-1.5 bg-orange-50 text-orange-800 hover:bg-orange-100 rounded-lg font-bold flex items-center gap-1.5"><Smartphone size={14} /> Passerelle iKeepay &amp; Frais</Link>
+        <Link to="/admin/subscriptions" className="px-3 py-1.5 bg-blue-50 text-blue-800 hover:bg-blue-100 rounded-lg font-bold flex items-center gap-1.5"><CreditCard size={14} /> Plans &amp; Abonnements</Link>
       </div>
 
       {/* Chart des ventes */}

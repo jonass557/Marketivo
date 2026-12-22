@@ -144,7 +144,7 @@ const AdminLayout = () => {
       title: 'Ventes & Clients',
       items: [
         { path: '/admin/orders', icon: ShoppingCart, label: 'Commandes' },
-        { path: '/admin/local-cod', icon: Truck, label: 'Commandes locales & COD' },
+        { path: '/admin/local-cod', icon: Truck, label: 'Livreurs & COD Local' },
         { path: '/admin/disputes', icon: ShieldAlert, label: 'Litiges & Remb.' },
         { path: '/admin/users', icon: Users, label: 'Utilisateurs' },
         { path: '/admin/reviews', icon: MessageSquare, label: 'Avis clients' },

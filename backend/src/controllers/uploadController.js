@@ -8,19 +8,27 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
 
+const resolveUploadedFile = (req) => {
+  if (req.file) return req.file;
+  if (req.files?.image?.[0]) return req.files.image[0];
+  if (req.files?.file?.[0]) return req.files.file[0];
+  return null;
+};
+
 // @desc    Upload image or document to Cloudinary
 // @route   POST /api/upload
 // @access  Private
 const uploadImage = asyncHandler(async (req, res) => {
-  if (!req.file) {
+  const file = resolveUploadedFile(req);
+  if (!file) {
     res.status(400);
     throw new Error('Aucun fichier fourni');
   }
 
   try {
     // Convert buffer to base64
-    const b64 = Buffer.from(req.file.buffer).toString('base64');
-    const dataURI = `data:${req.file.mimetype};base64,${b64}`;
+    const b64 = Buffer.from(file.buffer).toString('base64');
+    const dataURI = `data:${file.mimetype};base64,${b64}`;
 
     // Upload to Cloudinary (resource_type: 'auto' handles images, PDFs, archives, etc.)
     const result = await cloudinary.uploader.upload(dataURI, {
@@ -31,8 +39,8 @@ const uploadImage = asyncHandler(async (req, res) => {
     res.json({
       url: result.secure_url,
       public_id: result.public_id,
-      name: req.file.originalname,
-      size: req.file.size
+      name: file.originalname,
+      size: file.size
     });
   } catch (error) {
     console.error('Cloudinary error:', error);
@@ -45,14 +53,15 @@ const uploadImage = asyncHandler(async (req, res) => {
 // @route   POST /api/upload/file
 // @access  Private
 const uploadFile = asyncHandler(async (req, res) => {
-  if (!req.file) {
+  const file = resolveUploadedFile(req);
+  if (!file) {
     res.status(400);
     throw new Error('Aucun fichier fourni');
   }
 
   try {
-    const b64 = Buffer.from(req.file.buffer).toString('base64');
-    const dataURI = `data:${req.file.mimetype};base64,${b64}`;
+    const b64 = Buffer.from(file.buffer).toString('base64');
+    const dataURI = `data:${file.mimetype};base64,${b64}`;
 
     const result = await cloudinary.uploader.upload(dataURI, {
       folder: 'myshop/digital',
@@ -63,9 +72,9 @@ const uploadFile = asyncHandler(async (req, res) => {
     res.json({
       url: result.secure_url,
       public_id: result.public_id,
-      name: req.file.originalname,
-      size: req.file.size,
-      mimeType: req.file.mimetype
+      name: file.originalname,
+      size: file.size,
+      mimeType: file.mimetype
     });
   } catch (error) {
     console.error('Upload file error:', error);

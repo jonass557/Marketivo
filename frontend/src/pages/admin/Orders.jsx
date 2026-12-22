@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { useLocation } from 'react-router-dom';
-import { Search, Eye, ChevronLeft, ChevronRight, Download, Loader, CheckCircle, XCircle, Truck, Package, Clock, RotateCcw, ShieldCheck, Tag, AlertTriangle } from 'lucide-react';
+import { useLocation, Link } from 'react-router-dom';
+import { Search, Eye, ChevronLeft, ChevronRight, Download, Loader, CheckCircle, XCircle, Truck, Package, Clock, RotateCcw, ShieldCheck, Tag, AlertTriangle, Plane } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
 import { FALLBACK_IMAGE_SVG, safeImage } from '../../data/defaultData';
@@ -55,11 +55,26 @@ const Orders = () => {
     }
   };
 
-  // Mapping des statuts API vers affichage
+  // Mapping des statuts API vers affichage (Standard, COD Local & International)
   const statusMap = {
     'PENDING': 'En attente',
+    'AWAITING_VENDOR_CONFIRMATION': 'Attente vendeur',
     'CONFIRMED': 'Confirmé',
+    'PREPARING': 'En préparation',
+    'READY_FOR_DELIVERY': 'Prêt livraison',
+    'AWAITING_DRIVER_ASSIGNMENT': 'Attente livreur',
+    'DRIVER_ASSIGNED': 'Livreur attribué',
+    'DRIVER_ACCEPTED': 'Mission acceptée',
+    'PICKED_UP': 'Colis récupéré',
+    'OUT_FOR_DELIVERY': 'En livraison',
+    'DRIVER_ARRIVED': 'Livreur arrivé',
+    'DELIVERED_PAID': 'Livré & Payé',
     'DELIVERED': 'Livré',
+    'COMPLETED': 'Terminé',
+    'DELIVERY_FAILED': 'Échec livraison',
+    'RETURN_REQUESTED': 'Retour demandé',
+    'RETURNED_TO_VENDOR': 'Retourné vendeur',
+    'REFUSED': 'Refusé',
     'CANCELLED': 'Annulé'
   };
 
@@ -270,14 +285,22 @@ const Orders = () => {
           <h1 className="text-2xl font-bold text-gray-800">Commandes</h1>
           <p className="text-gray-500">Gérez toutes les commandes de votre boutique</p>
         </div>
-        <button
-          onClick={handleExport}
-          disabled={exporting}
-          className={`flex items-center gap-2 px-4 py-2 border rounded-lg hover:bg-gray-50 ${exporting ? 'opacity-50' : ''}`}
-        >
-          <Download size={18} className={exporting ? 'animate-spin' : ''} />
-          {exporting ? 'Export...' : 'Exporter'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/admin/local-cod" className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 text-white rounded-lg text-xs font-bold hover:bg-emerald-700">
+            <Truck size={15} /> Pilotage COD &amp; Livreurs
+          </Link>
+          <Link to="/admin/forwarders" className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-700">
+            <Plane size={15} /> Dossiers Transitaires
+          </Link>
+          <button
+            onClick={handleExport}
+            disabled={exporting}
+            className={`flex items-center gap-2 px-4 py-2 border rounded-lg hover:bg-gray-50 ${exporting ? 'opacity-50' : ''}`}
+          >
+            <Download size={18} className={exporting ? 'animate-spin' : ''} />
+            {exporting ? 'Export...' : 'Exporter'}
+          </button>
+        </div>
       </div>
 
       {/* Stats */}

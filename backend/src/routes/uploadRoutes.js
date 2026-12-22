@@ -13,8 +13,8 @@ const upload = multer({
   }
 });
 
-router.post('/', protect, upload.single('image'), uploadImage);
-router.post('/file', protect, upload.single('file'), uploadFile);
+router.post('/', protect, upload.fields([{ name: 'image', maxCount: 1 }, { name: 'file', maxCount: 1 }]), uploadImage);
+router.post('/file', protect, upload.fields([{ name: 'file', maxCount: 1 }, { name: 'image', maxCount: 1 }]), uploadFile);
 router.delete('/:publicId', protect, deleteImage);
 
 module.exports = router;

@@ -3,7 +3,7 @@ import { Link, useOutletContext } from 'react-router-dom';
 import {
   Package, ShoppingCart, DollarSign, TrendingUp, Star, Eye,
   CreditCard, MessageCircle, ArrowUpRight, ShieldAlert, ShieldCheck,
-  Zap, Box, Download, FileText
+  Zap, Box, Download, FileText, Truck, Plane, Tag, FolderTree, Clock, Globe
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -14,10 +14,24 @@ const VendorDashboard = () => {
   const { vendorData } = useOutletContext();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [nowTs, setNowTs] = useState(() => Date.now());
 
   useEffect(() => {
     fetchStats();
+    const timer = setInterval(() => setNowTs(Date.now()), 1000);
+    return () => clearInterval(timer);
   }, []);
+
+  const getPlanCountdown = (endDate) => {
+    if (!endDate) return null;
+    const diff = new Date(endDate).getTime() - nowTs;
+    if (diff <= 0) return { expired: true, days: 0, hours: 0, minutes: 0, seconds: 0 };
+    const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+    const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+    const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+    return { expired: false, days, hours, minutes, seconds };
+  };
 
   const fetchStats = async () => {
     try {
@@ -209,9 +223,25 @@ const VendorDashboard = () => {
               <div className="flex justify-between">
                 <span className="text-gray-500 text-sm">Expire le</span>
                 <span className="font-semibold text-sm">
-                  {new Date(stats.subscription.endDate).toLocaleDateString('fr-FR')}
+                  {(stats.subscription.price ?? 0) === 0 ? 'Illimité' : new Date(stats.subscription.endDate).toLocaleDateString('fr-FR')}
                 </span>
               </div>
+              {(stats.subscription.price ?? 0) > 0 && (() => {
+                const cd = getPlanCountdown(stats.subscription.endDate);
+                if (!cd) return null;
+                return (
+                  <div className={`p-3 rounded-xl text-xs border ${cd.expired ? 'bg-red-50 border-red-200 text-red-700' : 'bg-blue-50 border-blue-200 text-blue-900'}`}>
+                    <p className="font-bold flex items-center gap-1 mb-1">
+                      <Clock size={12} /> {cd.expired ? 'Plan expiré — Renouvellement requis' : 'Temps restant avant renouvellement :'}
+                    </p>
+                    {!cd.expired && (
+                      <p className="font-mono font-black text-sm">
+                        {String(cd.days).padStart(2, '0')}j : {String(cd.hours).padStart(2, '0')}h : {String(cd.minutes).padStart(2, '0')}m : {String(cd.seconds).padStart(2, '0')}s
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           ) : (
             <p className="text-gray-500 text-sm">Aucun abonnement actif</p>
@@ -220,30 +250,70 @@ const VendorDashboard = () => {
 
         {/* Actions rapides */}
         <div className="bg-white rounded-xl border p-5">
-          <h3 className="font-bold text-gray-800 mb-4">Actions rapides</h3>
-          <div className="grid grid-cols-2 gap-3">
+          <h3 className="font-bold text-gray-800 mb-4">Actions rapides &amp; Nouveaux modules</h3>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <Link to="/vendor/dashboard/products/new"
-              className="flex flex-col items-center gap-2 p-4 bg-orange-50 rounded-xl hover:bg-orange-100 transition-colors">
-              <Package size={24} className="text-orange-600" />
+              className="flex flex-col items-center gap-2 p-3.5 bg-orange-50 rounded-xl hover:bg-orange-100 transition-colors text-center">
+              <Package size={22} className="text-orange-600" />
               <span className="text-xs font-semibold text-orange-800">Ajouter produit</span>
             </Link>
-            <Link to="/vendor/dashboard/orders"
-              className="flex flex-col items-center gap-2 p-4 bg-green-50 rounded-xl hover:bg-green-100 transition-colors">
-              <ShoppingCart size={24} className="text-green-600" />
-              <span className="text-xs font-semibold text-green-800">Voir commandes</span>
+            <Link to="/vendor/dashboard/local-cod"
+              className="flex flex-col items-center gap-2 p-3.5 bg-emerald-50 rounded-xl hover:bg-emerald-100 transition-colors text-center">
+              <Truck size={22} className="text-emerald-600" />
+              <span className="text-xs font-semibold text-emerald-800">Livreurs &amp; COD</span>
+            </Link>
+            <Link to="/vendor/dashboard/categories"
+              className="flex flex-col items-center gap-2 p-3.5 bg-indigo-50 rounded-xl hover:bg-indigo-100 transition-colors text-center">
+              <FolderTree size={22} className="text-indigo-600" />
+              <span className="text-xs font-semibold text-indigo-800">Catégories</span>
+            </Link>
+            <Link to="/vendor/dashboard/coupons"
+              className="flex flex-col items-center gap-2 p-3.5 bg-pink-50 rounded-xl hover:bg-pink-100 transition-colors text-center">
+              <Tag size={22} className="text-pink-600" />
+              <span className="text-xs font-semibold text-pink-800">Codes Promo</span>
             </Link>
             <Link to="/vendor/dashboard/settings"
-              className="flex flex-col items-center gap-2 p-4 bg-purple-50 rounded-xl hover:bg-purple-100 transition-colors">
-              <ShieldCheck size={24} className="text-purple-600" />
-              <span className="text-xs font-semibold text-purple-800">Vérification KYC</span>
+              className="flex flex-col items-center gap-2 p-3.5 bg-purple-50 rounded-xl hover:bg-purple-100 transition-colors text-center">
+              <Globe size={22} className="text-purple-600" />
+              <span className="text-xs font-semibold text-purple-800">Domaine / KYC</span>
             </Link>
             <Link to="/vendor/dashboard/subscription"
-              className="flex flex-col items-center gap-2 p-4 bg-blue-50 rounded-xl hover:bg-blue-100 transition-colors">
-              <TrendingUp size={24} className="text-blue-600" />
+              className="flex flex-col items-center gap-2 p-3.5 bg-blue-50 rounded-xl hover:bg-blue-100 transition-colors text-center">
+              <TrendingUp size={22} className="text-blue-600" />
               <span className="text-xs font-semibold text-blue-800">Upgrade plan</span>
             </Link>
           </div>
         </div>
+      </div>
+
+      {/* Logistique Locale COD, Livreurs internes & Expéditions Internationales */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Link to="/vendor/dashboard/local-cod" className="bg-white rounded-xl border border-emerald-200 p-4 hover:shadow-md transition flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold text-emerald-700 uppercase">Commandes locales COD</p>
+            <p className="text-xl font-black text-gray-900 mt-1">{stats?.localCodOrdersCount || 0} commande(s)</p>
+            <p className="text-xs text-amber-700 font-semibold mt-0.5">{stats?.localCodPendingVendorCount || 0} à confirmer / préparer</p>
+          </div>
+          <div className="p-3 bg-emerald-100 text-emerald-700 rounded-xl"><Truck size={22} /></div>
+        </Link>
+
+        <Link to="/vendor/dashboard/local-cod" className="bg-white rounded-xl border border-indigo-200 p-4 hover:shadow-md transition flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold text-indigo-700 uppercase">Mes livreurs &amp; Codes Promo</p>
+            <p className="text-xl font-black text-gray-900 mt-1">{stats?.ownDriversCount || 0} livreur(s)</p>
+            <p className="text-xs text-indigo-600 font-semibold mt-0.5">{stats?.couponsCount || 0} code(s) promo créé(s)</p>
+          </div>
+          <div className="p-3 bg-indigo-100 text-indigo-700 rounded-xl"><Tag size={22} /></div>
+        </Link>
+
+        <Link to="/vendor/dashboard/orders?scope=INTERNATIONAL" className="bg-white rounded-xl border border-sky-200 p-4 hover:shadow-md transition flex items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-bold text-sky-700 uppercase">Commandes Internationales</p>
+            <p className="text-xl font-black text-gray-900 mt-1">{stats?.internationalOrdersCount || 0} commande(s)</p>
+            <p className="text-xs text-sky-700 font-semibold mt-0.5">Via Transitaires partenaires</p>
+          </div>
+          <div className="p-3 bg-sky-100 text-sky-700 rounded-xl"><Plane size={22} /></div>
+        </Link>
       </div>
 
       {/* Résumé commandes */}

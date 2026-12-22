@@ -9,6 +9,7 @@ const SubscriptionPlan = require('../models/SubscriptionPlan');
 const UserSubscription = require('../models/UserSubscription');
 const PlanPayment = require('../models/PlanPayment');
 const Settings = require('../models/Settings');
+const Coupon = require('../models/Coupon');
 const axios = require('axios');
 const { creditAdminWallet } = require('../services/walletService');
 const generateToken = require('../utils/generateToken');
@@ -548,8 +549,16 @@ const getVendorStats = asyncHandler(async (req, res) => {
     });
   });
 
-  const pendingOrders = orders.filter(o => o.status === 'PENDING').length;
-  const deliveredOrders = orders.filter(o => o.status === 'DELIVERED').length;
+  const pendingOrders = orders.filter(o => ['PENDING', 'AWAITING_VENDOR_CONFIRMATION'].includes(o.status)).length;
+  const deliveredOrders = orders.filter(o => ['DELIVERED', 'DELIVERED_PAID', 'COMPLETED'].includes(o.status)).length;
+  const localCodOrdersCount = orders.filter(o => !o.isInternationalOrder && !o.isDigitalOnly).length;
+  const localCodPendingVendorCount = orders.filter(o => ['AWAITING_VENDOR_CONFIRMATION', 'PENDING', 'CONFIRMED', 'PREPARING'].includes(o.status) && !o.isInternationalOrder && !o.isDigitalOnly).length;
+  const internationalOrdersCount = orders.filter(o => Boolean(o.isInternationalOrder)).length;
+
+  const [ownDriversCount, couponsCount] = await Promise.all([
+    User.countDocuments({ role: 'DELIVERY_AGENT', 'deliveryProfile.ownerVendor': vendor._id }),
+    Coupon.countDocuments({ vendor: vendor._id })
+  ]);
 
   // Abonnement actif
   const subscription = await UserSubscription.findOne({
@@ -571,6 +580,11 @@ const getVendorStats = asyncHandler(async (req, res) => {
     digitalSales,
     pendingOrders,
     deliveredOrders,
+    localCodOrdersCount,
+    localCodPendingVendorCount,
+    internationalOrdersCount,
+    ownDriversCount,
+    couponsCount,
     rating: vendor.rating,
     totalReviews: vendor.totalReviews,
     kycStatus: vendor.kycStatus || 'NOT_SUBMITTED',
@@ -578,6 +592,7 @@ const getVendorStats = asyncHandler(async (req, res) => {
     kycRejectionReason: vendor.kycRejectionReason || '',
     subscription: subscription ? {
       planName: subscription.planSnapshot.name,
+      price: subscription.planSnapshot.price ?? 0,
       endDate: subscription.endDate,
       commission: subscription.planSnapshot.commission,
       maxProducts: subscription.planSnapshot.maxProducts

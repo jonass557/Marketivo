@@ -2,7 +2,7 @@ import React, { useState, useContext, useEffect } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import {
   LayoutDashboard, Package, ShoppingCart, MessageCircle, BarChart3,
-  CreditCard, Settings, LogOut, Menu, X, Bell, Store, Plus, ChevronDown, Home, Wallet, Tag
+  CreditCard, Settings, LogOut, Menu, X, Bell, Store, Plus, ChevronDown, Home, Wallet, Tag, Truck, FolderTree
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
@@ -87,7 +87,9 @@ const VendorLayout = () => {
   const menuItems = [
     { path: '/vendor/dashboard', icon: LayoutDashboard, label: 'Tableau de bord', exact: true },
     { path: '/vendor/dashboard/products', icon: Package, label: 'Produits' },
+    { path: '/vendor/dashboard/categories', icon: FolderTree, label: 'Catégories' },
     { path: '/vendor/dashboard/orders', icon: ShoppingCart, label: 'Commandes' },
+    { path: '/vendor/dashboard/local-cod', icon: Truck, label: 'Livreurs & COD Local' },
     { path: '/vendor/dashboard/coupons', icon: Tag, label: 'Codes Promo' },
     { path: '/vendor/dashboard/wallet', icon: Wallet, label: 'Portefeuille & Retraits' },
     { path: '/vendor/dashboard/messages', icon: MessageCircle, label: 'Messages' },
@@ -204,8 +206,8 @@ const VendorLayout = () => {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <div className="absolute inset-0 bg-black/50" onClick={() => setMobileMenuOpen(false)} />
-          <aside className="absolute left-0 top-0 bottom-0 w-72 bg-white">
-            <div className="h-16 flex items-center justify-between px-4 border-b">
+          <aside className="absolute left-0 top-0 bottom-0 w-72 bg-white flex flex-col h-full">
+            <div className="h-16 flex-shrink-0 flex items-center justify-between px-4 border-b">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 bg-blue-600 rounded-xl flex items-center justify-center">
                   <Store size={22} className="text-white" />
@@ -216,7 +218,7 @@ const VendorLayout = () => {
                 <X size={20} />
               </button>
             </div>
-            <nav className="p-3 space-y-1">
+            <nav className="flex-1 overflow-y-auto p-3 space-y-1">
               {menuItems.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item.path, item.exact);

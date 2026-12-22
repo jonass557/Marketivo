@@ -50,6 +50,8 @@ import VendorSettings from './pages/vendor/VendorSettings';
 import VendorProductForm from './pages/vendor/VendorProductForm';
 import VendorWallet from './pages/vendor/VendorWallet';
 import VendorCoupons from './pages/vendor/VendorCoupons';
+import VendorCategories from './pages/vendor/VendorCategories';
+import VendorLocalCodPage from './pages/vendor/VendorLocalCodPage';
 
 // Delivery Agent Dashboard & Registration
 import DeliveryDashboard from './pages/delivery/DeliveryDashboard';
@@ -173,6 +175,8 @@ function App() {
                       <Route path="products/new" element={<VendorProductForm />} />
                       <Route path="products/:id/edit" element={<VendorProductForm />} />
                       <Route path="orders" element={<VendorOrders />} />
+                      <Route path="local-cod" element={<VendorLocalCodPage />} />
+                      <Route path="categories" element={<VendorCategories />} />
                       <Route path="wallet" element={<VendorWallet />} />
                       <Route path="coupons" element={<VendorCoupons />} />
                       <Route path="messages" element={<Messages />} />

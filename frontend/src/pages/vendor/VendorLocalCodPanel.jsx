@@ -93,7 +93,7 @@ const VendorLocalCodPanel = ({ token, toast, formatPrice }) => {
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const { data } = await axios.post(`${API_URL}/api/upload`, fd, {
+      const { data } = await axios.post(`${API_URL}/api/upload/file`, fd, {
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/form-data' }
       });
       const url = data.url || data.fileUrl;
