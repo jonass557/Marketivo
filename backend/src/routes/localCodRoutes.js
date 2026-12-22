@@ -1,5 +1,8 @@
 const express = require('express');
+const multer = require('multer');
 const router = express.Router();
+const { uploadFile } = require('../controllers/uploadController');
+const uploadDoc = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 const {
   getVendorLocalOrders,
   vendorRespondLocalOrder,
@@ -8,15 +11,21 @@ const {
   assignLocalDriver,
   getVendorOwnDrivers,
   createVendorOwnDriver,
+  getDriverRegistrationMeta,
+  registerDeliveryDriver,
   getDriverLocalDashboard,
   driverRespondMission,
   driverConfirmPickup,
   driverUpdateTransitStatus,
   driverInitiateCodMomo,
+  driverRecordCodPayment,
   driverResendCodOtp,
   driverCollectAndDeliver,
   driverFailDelivery,
+  driverConfirmReturnToVendor,
   driverDeclareRemittance,
+  driverUpdateProfileAndSettings,
+  driverUpdateLocation,
   getBuyerLocalOrders,
   cancelBuyerLocalOrder,
   rateBuyerLocalOrder,
@@ -27,6 +36,11 @@ const {
   adminUpdateLocalCodSettings
 } = require('../controllers/localCodController');
 const { protect, vendor, vendorOrAdmin, deliveryAgent, admin } = require('../middleware/auth');
+
+// Inscription publique livreur (Indépendant ou Rattaché boutique)
+router.get('/drivers/registration-meta', getDriverRegistrationMeta);
+router.post('/drivers/upload-doc', uploadDoc.single('file'), uploadFile);
+router.post('/drivers/register', registerDeliveryDriver);
 
 // Acheteur (Mes commandes locales)
 router.get('/buyer/orders', protect, getBuyerLocalOrders);
@@ -46,13 +60,17 @@ router.post('/orders/:id/assign-driver', protect, vendorOrAdmin, assignLocalDriv
 
 // Espace Livreur (Strictement isolé aux missions attribuées)
 router.get('/driver/dashboard', protect, deliveryAgent, getDriverLocalDashboard);
+router.put('/driver/profile', protect, deliveryAgent, driverUpdateProfileAndSettings);
 router.put('/driver/missions/:id/respond', protect, deliveryAgent, driverRespondMission);
 router.put('/driver/missions/:id/pickup', protect, deliveryAgent, driverConfirmPickup);
 router.put('/driver/missions/:id/status', protect, deliveryAgent, driverUpdateTransitStatus);
+router.put('/driver/missions/:id/location', protect, deliveryAgent, driverUpdateLocation);
 router.post('/driver/missions/:id/initiate-momo', protect, deliveryAgent, driverInitiateCodMomo);
+router.post('/driver/missions/:id/record-payment', protect, deliveryAgent, driverRecordCodPayment);
 router.post('/driver/missions/:id/otp/resend', protect, driverResendCodOtp);
 router.post('/driver/missions/:id/collect-and-deliver', protect, deliveryAgent, driverCollectAndDeliver);
 router.post('/driver/missions/:id/fail', protect, deliveryAgent, driverFailDelivery);
+router.post('/driver/missions/:id/confirm-return', protect, deliveryAgent, driverConfirmReturnToVendor);
 router.post('/driver/remit', protect, deliveryAgent, driverDeclareRemittance);
 
 // Espace Administrateur COD Local

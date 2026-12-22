@@ -16,6 +16,16 @@ const conversationSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Product'
   },
+  // Référence optionnelle à une commande (messagerie acheteur / vendeur / livreur / admin)
+  order: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Order',
+    default: null
+  },
+  orderNumber: {
+    type: String,
+    default: ''
+  },
   lastMessage: {
     text: String,
     sender: {

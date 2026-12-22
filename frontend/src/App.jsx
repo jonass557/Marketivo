@@ -51,8 +51,9 @@ import VendorProductForm from './pages/vendor/VendorProductForm';
 import VendorWallet from './pages/vendor/VendorWallet';
 import VendorCoupons from './pages/vendor/VendorCoupons';
 
-// Delivery Agent Dashboard
+// Delivery Agent Dashboard & Registration
 import DeliveryDashboard from './pages/delivery/DeliveryDashboard';
+import DeliveryRegister from './pages/DeliveryRegister';
 import StaticPageView from './pages/StaticPageView';
 
 // Admin Pages
@@ -161,7 +162,8 @@ function App() {
                     <Route path="/privacy" element={<PublicLayout><StaticPageView fixedSlug="privacy" /></PublicLayout>} />
                     <Route path="/page/:slug" element={<PublicLayout><StaticPageView /></PublicLayout>} />
 
-                    {/* Delivery Agent Dashboard */}
+                    {/* Delivery Agent Registration & Dashboard */}
+                    <Route path="/delivery/register" element={<PublicLayout><DeliveryRegister /></PublicLayout>} />
                     <Route path="/delivery/dashboard" element={<PublicLayout><DeliveryDashboard /></PublicLayout>} />
 
                     {/* Vendor Dashboard Routes */}

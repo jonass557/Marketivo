@@ -159,7 +159,7 @@ const settingsSchema = new mongoose.Schema({
   forwarderCommissionPercentage: { type: Number, default: 5 }, // 5% commission plateforme sur le transit
   forwardersEnabled: { type: Boolean, default: true },
 
-  // Paramètres COD Commandes Locales (Cahier des charges COD Sections 4, 8, 9, 15)
+  // Paramètres COD Commandes Locales & Rémunération Livreurs (Sections 4, 8, 9, 12, 15, 20)
   codDefaultCircuit: {
     type: String,
     enum: ['MARKETPLACE_ESCROW', 'DIRECT_TO_VENDOR'], // Option A vs Option B
@@ -167,10 +167,20 @@ const settingsSchema = new mongoose.Schema({
   },
   codDriverFeeType: {
     type: String,
-    enum: ['PERCENTAGE_OF_SHIPPING', 'FIXED'],
+    enum: ['PERCENTAGE_OF_SHIPPING', 'FIXED', 'BY_ZONE', 'BY_DISTANCE'],
     default: 'PERCENTAGE_OF_SHIPPING'
   },
   codDriverFeeValue: { type: Number, default: 100, min: 0 }, // 100% des frais livraison par défaut (ou fixe en XAF)
+  codDriverBaseDistanceFee: { type: Number, default: 500, min: 0 },
+  codDriverDistanceRatePerKm: { type: Number, default: 250, min: 0 },
+  codDriverBonusThresholdCount: { type: Number, default: 10, min: 1 },
+  codDriverBonusAmountXaf: { type: Number, default: 0, min: 0 },
+  codDriverCommissionPct: { type: Number, default: 0, min: 0, max: 100 },
+  codDriverPayoutFrequency: {
+    type: String,
+    enum: ['DAILY', 'WEEKLY', 'BIWEEKLY', 'MONTHLY', 'ON_DEMAND'],
+    default: 'WEEKLY'
+  },
   codAssignmentTimeoutMinutes: { type: Number, default: 30, min: 5 },
   codMaxDeliveryAttempts: { type: Number, default: 3, min: 1 },
   codReturnFeeXaf: { type: Number, default: 0, min: 0 },

@@ -3,13 +3,19 @@ const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const Vendor = require('../models/Vendor');
+const { createNotification } = require('./notificationController');
 
 // @desc    Get or create conversation with another user (vendor, buyer, forwarder, driver, admin)
 // @route   POST /api/chat/conversations
 // @access  Private
 const getOrCreateConversation = asyncHandler(async (req, res) => {
-  const targetUserId = req.body.recipientId || req.body.vendorUserId;
-  const { productId } = req.body;
+  let targetUserId = req.body.recipientId || req.body.vendorUserId;
+  const { productId, recipientRole, orderId, orderNumber } = req.body;
+
+  if (!targetUserId && recipientRole === 'ADMIN') {
+    const adminUser = await User.findOne({ role: { $in: ['ADMIN', 'SUPER_ADMIN'] }, isBanned: { $ne: true } }).select('_id');
+    if (adminUser) targetUserId = adminUser._id;
+  }
 
   if (!targetUserId) {
     res.status(400);
@@ -25,12 +31,15 @@ const getOrCreateConversation = asyncHandler(async (req, res) => {
 
   const vendor = targetUser.role === 'VENDOR' ? await Vendor.findOne({ user: targetUserId }) : null;
 
-  // Chercher une conversation existante entre ces deux utilisateurs
-  let conversation = await Conversation.findOne({
+  // Chercher une conversation existante entre ces deux utilisateurs (optionnellement sur la même commande)
+  const convQuery = {
     participants: { $all: [req.user._id, targetUserId] },
     status: { $ne: 'BLOCKED' }
-  })
-    .populate('participants', 'fullName avatar role')
+  };
+  if (orderId) convQuery.order = orderId;
+
+  let conversation = await Conversation.findOne(convQuery)
+    .populate('participants', 'fullName avatar role phone')
     .populate('vendor', 'shopName slug logo isOnline')
     .populate('product', 'name images price slug');
 
@@ -39,11 +48,13 @@ const getOrCreateConversation = asyncHandler(async (req, res) => {
       participants: [req.user._id, targetUserId],
       vendor: vendor ? vendor._id : null,
       product: productId || null,
+      order: orderId || null,
+      orderNumber: orderNumber || '',
       unreadCount: new Map([[targetUserId.toString(), 0], [req.user._id.toString(), 0]])
     });
 
     conversation = await Conversation.findById(conversation._id)
-      .populate('participants', 'fullName avatar role')
+      .populate('participants', 'fullName avatar role phone')
       .populate('vendor', 'shopName slug logo isOnline')
       .populate('product', 'name images price slug');
   } else if (conversation.status === 'ARCHIVED') {
@@ -62,8 +73,8 @@ const getMyConversations = asyncHandler(async (req, res) => {
     participants: req.user._id,
     status: { $ne: 'BLOCKED' }
   })
-    .populate('participants', 'fullName avatar role')
-    .populate('vendor', 'shopName slug logo isOnline')
+    .populate('participants', 'fullName avatar role phone')
+    .populate('vendor', 'shopName slug logo isOnline phone')
     .populate('product', 'name images price slug')
     .sort({ updatedAt: -1 })
     .lean();
@@ -201,18 +212,25 @@ const sendMessage = asyncHandler(async (req, res) => {
     .populate('productRef', 'name images price slug')
     .lean();
 
-  // Émettre via Socket.io
+  // Émettre via Socket.io + Notification persistante (Section 16)
   const io = req.app.get('io');
-  if (io) {
-    conversation.participants.forEach(p => {
-      if (p.toString() !== req.user._id.toString()) {
+  for (const p of conversation.participants) {
+    if (p.toString() !== req.user._id.toString()) {
+      await createNotification(
+        'CHAT',
+        `Nouveau message de ${req.user.fullName}${conversation.orderNumber ? ` (#${conversation.orderNumber})` : ''}`,
+        (text || (type === 'image' ? 'Pièce jointe envoyée' : 'Nouveau message')).slice(0, 120),
+        conversation.order || null,
+        p
+      ).catch(() => {});
+      if (io) {
         io.to(`user_${p}`).emit('newMessage', {
           ...populated,
           id: populated._id,
           conversationId: conversation._id
         });
       }
-    });
+    }
   }
 
   res.status(201).json({ ...populated, id: populated._id });

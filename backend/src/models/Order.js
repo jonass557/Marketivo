@@ -170,6 +170,8 @@ const orderSchema = new mongoose.Schema({
       'AWAITING_DRIVER_ASSIGNMENT',
       'DRIVER_ASSIGNED',
       'DRIVER_ACCEPTED',
+      'EN_ROUTE_TO_VENDOR',
+      'ARRIVED_AT_VENDOR',
       'PICKED_UP',
       'PROCESSING',
       'SHIPPED',
@@ -178,9 +180,14 @@ const orderSchema = new mongoose.Schema({
       'OUT_FOR_DELIVERY',
       'DRIVER_ARRIVED',
       'PAYMENT_PENDING',
+      'PAYMENT_DECLARED',
+      'PAYMENT_VERIFIED',
       'DELIVERED_PAID',
       'DELIVERED',
       'DELIVERY_FAILED',
+      'RETURN_REQUESTED',
+      'RETURNING_TO_VENDOR',
+      'RETURN_CONFIRMED',
       'RETURNED_TO_VENDOR',
       'COMPLETED',
       'DISPUTED',
@@ -327,9 +334,16 @@ const orderSchema = new mongoose.Schema({
     default: false
   },
 
-  // Workflow complet Commande Locale COD (Sections 2 à 20)
+  // Workflow complet Commande Locale COD (Sections 2 à 24 Livreur & COD Local)
   localCod: {
     isCod: { type: Boolean, default: false },
+    deliveryType: {
+      type: String,
+      enum: ['HOME', 'AGENCY', 'PICKUP_POINT'],
+      default: 'HOME'
+    },
+    estimatedDistanceKm: { type: Number, default: 0 },
+    estimatedDurationMin: { type: Number, default: 0 },
     vendorDecision: {
       type: String,
       enum: ['PENDING', 'ACCEPTED', 'REFUSED', 'INFO_REQUESTED'],
@@ -338,6 +352,7 @@ const orderSchema = new mongoose.Schema({
     vendorDecisionNote: { type: String, default: '' },
     vendorDecisionAt: Date,
     stockVerified: { type: Boolean, default: false },
+    stockDeducted: { type: Boolean, default: false },
     preparation: {
       productVerified: { type: Boolean, default: false },
       qtyVerified: { type: Boolean, default: false },
@@ -373,7 +388,22 @@ const orderSchema = new mongoose.Schema({
       photoUrl: { type: String, default: '' },
       observation: { type: String, default: '' },
       anomaly: { type: String, default: '' },
+      arrivedAtVendorAt: Date,
       pickedUpAt: Date
+    },
+    driverProofOfDelivery: {
+      photoUrl: { type: String, default: '' },
+      observation: { type: String, default: '' },
+      recipientConfirmed: { type: Boolean, default: false },
+      deliveryType: { type: String, enum: ['HOME', 'AGENCY', 'PICKUP_POINT', ''], default: 'HOME' },
+      arrivedAtBuyerAt: Date,
+      deliveredAt: Date
+    },
+    driverLocation: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      updatedAt: Date,
+      authorized: { type: Boolean, default: false }
     },
     otpSecurity: {
       attempts: { type: Number, default: 0 },
@@ -393,11 +423,20 @@ const orderSchema = new mongoose.Schema({
       deliveryFeeXaf: { type: Number, default: 0 },
       commissionAmountXaf: { type: Number, default: 0 },
       driverFeeXaf: { type: Number, default: 0 },
+      driverBonusXaf: { type: Number, default: 0 },
+      driverCommissionXaf: { type: Number, default: 0 },
+      netDriverEarningXaf: { type: Number, default: 0 },
+      driverPayoutStatus: {
+        type: String,
+        enum: ['PENDING_VALIDATION', 'AVAILABLE', 'PAID'],
+        default: 'PENDING_VALIDATION'
+      },
+      driverPaidAt: Date,
       netVendorAmountXaf: { type: Number, default: 0 },
       collectedAmountXaf: { type: Number, default: 0 },
       paymentChannel: {
         type: String,
-        enum: ['', 'CASH', 'MTN_MOMO', 'ORANGE_MONEY', 'OTHER'],
+        enum: ['', 'CASH', 'MTN_MOMO', 'ORANGE_MONEY', 'OTHER', 'PREPAID_ONLINE'],
         default: ''
       },
       transactionRef: { type: String, default: '' },
@@ -419,7 +458,9 @@ const orderSchema = new mongoose.Schema({
       driverRemittedAt: Date,
       driverRemittanceRef: { type: String, default: '' },
       driverRemittanceProofUrl: { type: String, default: '' },
+      cashDiscrepancyXaf: { type: Number, default: 0 },
       remittanceConfirmedByAdmin: { type: Boolean, default: false },
+      remittanceConfirmedByRole: { type: String, default: '' },
       remittanceConfirmedAt: Date,
       vendorCreditedXaf: { type: Number, default: 0 },
       vendorCreditedAt: Date
@@ -434,8 +475,15 @@ const orderSchema = new mongoose.Schema({
     }],
     returnInfo: {
       isReturned: { type: Boolean, default: false },
+      returnStatus: {
+        type: String,
+        enum: ['NONE', 'RETURN_REQUESTED', 'RETURNING_TO_VENDOR', 'RETURN_CONFIRMED'],
+        default: 'NONE'
+      },
       reason: { type: String, default: '' },
       returnFeeXaf: { type: Number, default: 0 },
+      returnConfirmedPhotoUrl: { type: String, default: '' },
+      returnObservation: { type: String, default: '' },
       returnedAt: Date
     },
     ratings: {

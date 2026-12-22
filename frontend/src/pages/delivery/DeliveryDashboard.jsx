@@ -1,39 +1,36 @@
 import React, { useState, useEffect, useContext } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Truck, Package, CheckCircle, MapPin, Phone, User, RefreshCw, KeyRound,
-  LogOut, ShieldCheck, Wallet, AlertTriangle, Clock, Camera, Navigation,
-  XCircle, Send, Star, Plane, Smartphone
+  LayoutDashboard, Inbox, ListOrdered, Package, Truck, CheckCircle, XCircle,
+  RotateCcw, Banknote, ArrowLeftRight, Wallet, MessageCircle, Bell, Award,
+  User, Settings as SettingsIcon, LogOut, RefreshCw, ShieldCheck, AlertTriangle,
+  Menu, X, Plane, KeyRound
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
 import AuthContext from '../../context/AuthContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
+import DeliveryMissionCard from './DeliveryMissionCard';
+import DeliverySecondaryTabs from './DeliverySecondaryTabs';
 
-const STATUS_BADGE = {
-  DRIVER_ASSIGNED: { label: 'Nouvelle mission attribuée', cls: 'bg-sky-100 text-sky-800' },
-  DRIVER_ACCEPTED: { label: 'Mission acceptée (À récupérer)', cls: 'bg-teal-100 text-teal-800' },
-  PICKED_UP: { label: 'Colis récupéré', cls: 'bg-purple-100 text-purple-800' },
-  OUT_FOR_DELIVERY: { label: 'En cours de livraison', cls: 'bg-orange-100 text-orange-800' },
-  DRIVER_ARRIVED: { label: 'Livreur arrivé à destination', cls: 'bg-amber-200 text-amber-900' },
-  PAYMENT_PENDING: { label: 'Paiement en attente', cls: 'bg-yellow-100 text-yellow-800' },
-  DELIVERED_PAID: { label: 'Livré et payé', cls: 'bg-emerald-100 text-emerald-800' },
-  DELIVERED: { label: 'Livrée', cls: 'bg-emerald-100 text-emerald-800' },
-  COMPLETED: { label: 'Terminée', cls: 'bg-emerald-200 text-emerald-900' },
-  DELIVERY_FAILED: { label: 'Livraison échouée', cls: 'bg-red-100 text-red-700' },
-  RETURNED_TO_VENDOR: { label: 'Retour au vendeur', cls: 'bg-rose-100 text-rose-800' }
-};
-
-const FAIL_REASONS = [
-  { value: 'BUYER_ABSENT', label: 'Acheteur absent' },
-  { value: 'BUYER_UNREACHABLE', label: 'Acheteur injoignable' },
-  { value: 'WRONG_ADDRESS', label: 'Mauvaise adresse' },
-  { value: 'BUYER_REFUSED', label: 'Acheteur ayant refusé le produit' },
-  { value: 'INSUFFICIENT_FUNDS', label: 'Acheteur ne disposant pas du montant nécessaire' },
-  { value: 'PRODUCT_ISSUE', label: 'Problème avec le produit' },
-  { value: 'DAMAGED_PARCEL', label: 'Colis endommagé' },
-  { value: 'OTHER', label: 'Livraison impossible pour une autre raison' }
+const SIDEBAR_ITEMS = [
+  { id: 'dashboard', label: 'Tableau de bord', icon: LayoutDashboard },
+  { id: 'new_missions', label: 'Nouvelles missions', icon: Inbox, badgeKey: 'newMissions' },
+  { id: 'all_deliveries', label: 'Mes livraisons', icon: ListOrdered, badgeKey: 'totalAssigned' },
+  { id: 'to_pickup', label: 'Colis à récupérer', icon: Package, badgeKey: 'toPickup' },
+  { id: 'in_progress', label: 'Livraisons en cours', icon: Truck, badgeKey: 'inProgress' },
+  { id: 'completed', label: 'Livraisons terminées', icon: CheckCircle, badgeKey: 'completedMissions' },
+  { id: 'failed', label: 'Livraisons échouées', icon: XCircle, badgeKey: 'failedMissions' },
+  { id: 'returns', label: 'Retours de colis', icon: RotateCcw, badgeKey: 'returnedCount' },
+  { id: 'collections', label: 'Encaissements COD', icon: Banknote },
+  { id: 'remittances', label: 'Reversements', icon: ArrowLeftRight },
+  { id: 'earnings', label: 'Mes revenus', icon: Wallet },
+  { id: 'messages', label: 'Messagerie', icon: MessageCircle },
+  { id: 'notifications', label: 'Notifications', icon: Bell, badgeKey: 'unreadNotificationsCount' },
+  { id: 'performance', label: 'Évaluations et performances', icon: Award },
+  { id: 'profile', label: 'Mon profil', icon: User },
+  { id: 'settings', label: 'Paramètres', icon: SettingsIcon }
 ];
 
 const DeliveryDashboard = () => {
@@ -42,19 +39,15 @@ const DeliveryDashboard = () => {
   const toast = useToast();
   const navigate = useNavigate();
 
-  const [tab, setTab] = useState('missions'); // 'missions' | 'finances' | 'history' | 'intl'
+  const [section, setSection] = useState('dashboard');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dashboard, setDashboard] = useState(null);
   const [intlOrders, setIntlOrders] = useState([]);
+  const [intlOtps, setIntlOtps] = useState({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState('');
-
-  // États formulaires par mission
-  const [pickupState, setPickupState] = useState({});
-  const [collectState, setCollectState] = useState({});
-  const [failState, setFailState] = useState({});
-  const [remitSelectedIds, setRemitSelectedIds] = useState([]);
-  const [remitRef, setRemitRef] = useState('');
-  const [remitProofUrl, setRemitProofUrl] = useState('');
+  const [activeChatConv, setActiveChatConv] = useState(null);
+  const [deliveryFilter, setDeliveryFilter] = useState('ALL');
 
   const allowedRoles = ['DELIVERY_AGENT', 'FORWARDER', 'ADMIN', 'SUPER_ADMIN'];
   const isAuthorized = user && allowedRoles.includes(user.role);
@@ -81,33 +74,45 @@ const DeliveryDashboard = () => {
     loadAll();
   }, [user?.token]);
 
-  const uploadSinglePhoto = async (file, onDone) => {
+  const uploadFile = async (file, onDone) => {
     if (!file) return;
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const { data } = await axios.post(`${API_URL}/api/upload`, fd, {
+      const { data } = await axios.post(`${API_URL}/api/upload/file`, fd, {
         headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'multipart/form-data' }
       });
-      const url = data.url || data.fileUrl;
-      if (url) {
-        onDone(url);
-        toast.success('Photo téléversée');
+      if (data?.url) {
+        onDone(data.url);
+        toast.success('Document téléversé');
       }
     } catch {
-      toast.error('Erreur upload photo');
+      toast.error('Erreur téléversement fichier');
     }
   };
 
-  const handleRespondMission = async (id, action) => {
-    let reason = '';
-    if (action === 'DECLINE') {
-      reason = window.prompt('Motif du refus de cette mission :') || 'Indisponible';
+  const handleAvailabilityChange = async (availabilityStatus) => {
+    try {
+      await axios.put(`${API_URL}/api/local-cod/driver/profile`, { availabilityStatus }, cfg);
+      toast.success(
+        availabilityStatus === 'AVAILABLE' ? 'Statut : Disponible pour de nouvelles missions' :
+        availabilityStatus === 'ON_BREAK' ? 'Statut : En pause' : 'Statut : Indisponible'
+      );
+      loadAll();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur mise à jour statut');
     }
+  };
+
+  const handleRespondMission = async (id, action, reason = '') => {
     try {
       setBusyId(id);
       const { data } = await axios.put(`${API_URL}/api/local-cod/driver/missions/${id}/respond`, { action, reason }, cfg);
-      toast.success(action === 'ACCEPT' ? 'Mission acceptée ! Rendez-vous chez le vendeur.' : (data.reassignedTo ? 'Mission refusée et proposée à un autre livreur.' : 'Mission refusée.'));
+      toast.success(
+        action === 'ACCEPT'
+          ? 'Mission acceptée ! Rendez-vous chez le vendeur.'
+          : (data.reassignedTo ? 'Mission refusée et proposée à un autre livreur.' : 'Mission refusée.')
+      );
       loadAll();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Action impossible');
@@ -116,18 +121,16 @@ const DeliveryDashboard = () => {
     }
   };
 
-  const handlePickupConfirm = async (e, id) => {
-    e.preventDefault();
-    const p = pickupState[id] || { parcelCount: 1, packagingState: 'GOOD', photoUrl: '', observation: '', anomaly: '' };
+  const handleConfirmPickup = async (id, payload) => {
     try {
       setBusyId(id);
       await axios.put(`${API_URL}/api/local-cod/driver/missions/${id}/pickup`, {
         verifiedOrderRef: true,
         verifiedRecipient: true,
         orderMatchVerified: true,
-        ...p
+        ...payload
       }, cfg);
-      toast.success('Récupération confirmée ! Acheteur et vendeur notifiés.');
+      toast.success('Récupération confirmée !');
       loadAll();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Erreur confirmation récupération');
@@ -154,37 +157,57 @@ const DeliveryDashboard = () => {
     }
   };
 
-  const handleInitiateMomo = async (order) => {
+  const handleInitiateMomo = async (order, cs, setCs) => {
     const id = order._id;
-    const cs = collectState[id] || {};
     const operator = cs.paymentChannel === 'ORANGE_MONEY' ? 'ORANGE' : 'MTN';
-    const phone = cs.momoPhone || order.phone || order.user?.phone;
     try {
       setBusyId(id);
       const { data } = await axios.post(`${API_URL}/api/local-cod/driver/missions/${id}/initiate-momo`, {
         operator,
-        phoneNumber: phone
+        phoneNumber: cs.phoneNumber || order.phone,
+        country: 'CM'
       }, cfg);
-      setCollectState((p) => ({ ...p, [id]: { ...cs, transactionRef: data.external_reference } }));
-      toast.success(`Demande ${operator} envoyée sur ${phone}. Réf: ${data.external_reference}`);
-      if (data.payment_link) window.open(data.payment_link, '_blank');
+      setCs((p) => ({ ...p, transactionRef: data.external_reference || '' }));
+      toast.success(`Push ${operator} initié (${data.external_reference}). Vérifiez le téléphone client puis validez.`);
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Impossible d\'initier Mobile Money');
+      toast.error(err.response?.data?.message || 'Erreur initiation Mobile Money');
     } finally {
       setBusyId('');
     }
   };
 
-  const handleCollectAndDeliver = async (e, id) => {
-    e.preventDefault();
-    const cs = collectState[id] || { paymentChannel: 'CASH', transactionRef: '', deliveryCode: '', observation: '' };
+  const handleRecordPayment = async (order, cs) => {
     try {
-      setBusyId(id);
-      const { data } = await axios.post(`${API_URL}/api/local-cod/driver/missions/${id}/collect-and-deliver`, cs, cfg);
-      toast.success(data.message || 'Livraison confirmée & encaissement enregistré !');
+      setBusyId(order._id);
+      await axios.post(`${API_URL}/api/local-cod/driver/missions/${order._id}/record-payment`, {
+        paymentChannel: cs.paymentChannel || 'CASH',
+        transactionRef: cs.transactionRef || '',
+        observation: cs.observation || ''
+      }, cfg);
+      toast.success('Paiement enregistré ! Saisissez maintenant le code OTP remis par l\'acheteur.');
       loadAll();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Échec validation OTP / encaissement');
+      toast.error(err.response?.data?.message || 'Erreur enregistrement paiement');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleCollectAndDeliver = async (order, cs) => {
+    try {
+      setBusyId(order._id);
+      await axios.post(`${API_URL}/api/local-cod/driver/missions/${order._id}/collect-and-deliver`, {
+        paymentChannel: order.isPrepaidOnline ? 'PREPAID_ONLINE' : (cs.paymentChannel || 'CASH'),
+        transactionRef: cs.transactionRef || '',
+        deliveryCode: cs.deliveryCode || '',
+        observation: cs.observation || '',
+        proofPhotoUrl: cs.proofPhotoUrl || '',
+        deliveryType: cs.deliveryType || 'HOME'
+      }, cfg);
+      toast.success('Livraison confirmée par OTP et enregistrée !');
+      loadAll();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Échec validation OTP / paiement');
     } finally {
       setBusyId('');
     }
@@ -194,7 +217,7 @@ const DeliveryDashboard = () => {
     try {
       setBusyId(id);
       await axios.post(`${API_URL}/api/local-cod/driver/missions/${id}/otp/resend`, {}, cfg);
-      toast.success('Nouveau code OTP envoyé par notification à l\'acheteur');
+      toast.success('Nouveau code OTP envoyé à l\'acheteur');
     } catch (err) {
       toast.error(err.response?.data?.message || 'Erreur renvoi OTP');
     } finally {
@@ -202,13 +225,11 @@ const DeliveryDashboard = () => {
     }
   };
 
-  const handleFailDelivery = async (e, id) => {
-    e.preventDefault();
-    const fs = failState[id] || { reason: 'BUYER_ABSENT', observation: '', photoUrl: '', nextRetryScheduled: '', returnToVendor: false };
+  const handleFailDelivery = async (id, fs) => {
     try {
       setBusyId(id);
       await axios.post(`${API_URL}/api/local-cod/driver/missions/${id}/fail`, fs, cfg);
-      toast.success(fs.returnToVendor ? 'Colis marqué en retour au vendeur' : 'Échec de livraison enregistré');
+      toast.success(fs.returnToVendor ? 'Retour au vendeur déclenché' : 'Échec de livraison enregistré');
       loadAll();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Erreur signalement échec');
@@ -217,33 +238,64 @@ const DeliveryDashboard = () => {
     }
   };
 
-  const handleDeclareRemit = async (e) => {
-    e.preventDefault();
-    if (remitSelectedIds.length === 0) {
-      toast.error('Cochez au moins une commande encaissée à reverser');
-      return;
-    }
+  const handleConfirmReturn = async (id, form) => {
     try {
-      await axios.post(`${API_URL}/api/local-cod/driver/remit`, {
-        orderIds: remitSelectedIds,
-        reference: remitRef,
-        proofUrl: remitProofUrl
-      }, cfg);
-      toast.success('Déclaration de reversement enregistrée pour rapprochement');
-      setRemitSelectedIds([]);
-      setRemitRef('');
-      setRemitProofUrl('');
+      setBusyId(id);
+      await axios.post(`${API_URL}/api/local-cod/driver/missions/${id}/confirm-return`, form, cfg);
+      toast.success('Retour au vendeur confirmé !');
       loadAll();
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Erreur déclaration reversement');
+      toast.error(err.response?.data?.message || 'Erreur confirmation retour');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const handleShareLocation = (id) => {
+    if (!navigator.geolocation) {
+      toast.error('Géolocalisation non prise en charge sur cet appareil');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          await axios.put(`${API_URL}/api/local-cod/driver/missions/${id}/location`, {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude
+          }, cfg);
+          toast.success('Position GPS partagée avec la commande active');
+        } catch (err) {
+          toast.error(err.response?.data?.message || 'Impossible de mettre à jour la position');
+        }
+      },
+      () => toast.error('Accès GPS refusé par le navigateur')
+    );
+  };
+
+  const handleOpenChat = async (recipientId, mission, recipientRole = null) => {
+    try {
+      const { data } = await axios.post(`${API_URL}/api/chat/conversations`, {
+        recipientId,
+        recipientRole,
+        orderId: mission?._id,
+        orderNumber: mission?.orderNumber
+      }, cfg);
+      setActiveChatConv(data);
+      setSection('messages');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Impossible d\'ouvrir la messagerie');
     }
   };
 
   const handleIntlOtp = async (order, code) => {
+    if (!code || !order.shipmentFolder?._id) {
+      toast.error('Code OTP international requis');
+      return;
+    }
     try {
       setBusyId(order._id);
-      await axios.post(`${API_URL}/api/shipments/${order.shipmentFolder._id}/confirm-delivery`, { deliveryCode: code }, cfg);
-      toast.success('Remise internationale OTP validée !');
+      await axios.post(`${API_URL}/api/shipments/${order.shipmentFolder._id}/otp/verify`, { code }, cfg);
+      toast.success('Remise internationale confirmée par OTP !');
       loadAll();
     } catch (err) {
       toast.error(err.response?.data?.message || 'Code OTP invalide');
@@ -252,404 +304,393 @@ const DeliveryDashboard = () => {
     }
   };
 
-  if (!user) {
-    return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center">
-        <Truck className="w-12 h-12 text-orange-500 mb-3" />
-        <h2 className="text-xl font-bold mb-2">Connexion Livreur requise</h2>
-        <Link to="/login" className="px-5 py-2.5 bg-orange-600 text-white rounded-xl font-bold text-sm">Se connecter</Link>
-      </div>
-    );
-  }
-
   if (!isAuthorized) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center">
-        <ShieldCheck className="w-12 h-12 text-red-500 mb-3" />
-        <h2 className="text-xl font-bold mb-2">Accès réservé aux Livreurs</h2>
-        <p className="text-sm text-gray-500 mb-4">Rôle actuel : {user.role}</p>
-        <Link to="/" className="px-5 py-2.5 bg-gray-900 text-white rounded-xl font-bold text-sm">Retour à l&apos;accueil</Link>
+      <div className="min-h-[70vh] flex items-center justify-center px-4">
+        <div className="max-w-md w-full bg-white rounded-2xl shadow-sm border p-8 text-center space-y-4">
+          <ShieldCheck size={40} className="mx-auto text-emerald-600" />
+          <h1 className="text-xl font-bold text-gray-900">Espace Livreur Partenaire</h1>
+          <p className="text-sm text-gray-500">Connectez-vous avec votre compte livreur ou déposez votre dossier d'inscription.</p>
+          <div className="flex flex-col gap-2">
+            <Link to="/login" className="px-6 py-2.5 bg-slate-900 text-white rounded-xl text-sm font-bold">Se connecter</Link>
+            <Link to="/delivery/register" className="px-6 py-2.5 bg-emerald-600 text-white rounded-xl text-sm font-bold">Devenir Livreur</Link>
+          </div>
+        </div>
       </div>
     );
   }
 
   const k = dashboard?.kpis || {};
+  const perf = dashboard?.performance || {};
+  const dp = dashboard?.driverProfile || {};
+  const alerts = dashboard?.alerts || [];
   const missions = dashboard?.missions || [];
-  const transactions = dashboard?.transactions || [];
-  const ratingsHistory = dashboard?.ratingsHistory || [];
-  const activeMissions = missions.filter((m) => !['COMPLETED', 'DELIVERED_PAID', 'DELIVERED', 'RETURNED_TO_VENDOR', 'CANCELLED', 'REFUSED'].includes(m.status));
-  const historyMissions = missions.filter((m) => ['COMPLETED', 'DELIVERED_PAID', 'DELIVERED', 'DELIVERY_FAILED', 'RETURNED_TO_VENDOR', 'CANCELLED', 'REFUSED'].includes(m.status));
+  const notifications = dashboard?.notifications || [];
+
+  const getFilteredMissions = () => {
+    if (section === 'new_missions') return missions.filter((m) => m.status === 'DRIVER_ASSIGNED');
+    if (section === 'to_pickup') return missions.filter((m) => ['DRIVER_ACCEPTED', 'EN_ROUTE_TO_VENDOR', 'ARRIVED_AT_VENDOR'].includes(m.status));
+    if (section === 'in_progress') return missions.filter((m) => ['PICKED_UP', 'OUT_FOR_DELIVERY', 'DRIVER_ARRIVED', 'PAYMENT_PENDING', 'PAYMENT_DECLARED', 'PAYMENT_VERIFIED'].includes(m.status));
+    if (section === 'completed') return missions.filter((m) => ['DELIVERED_PAID', 'DELIVERED', 'COMPLETED'].includes(m.status) && m.paymentStatus === 'PAID');
+    if (section === 'failed') return missions.filter((m) => ['DELIVERY_FAILED', 'REFUSED'].includes(m.status));
+    if (section === 'returns') return missions.filter((m) => ['RETURN_REQUESTED', 'RETURNING_TO_VENDOR', 'RETURN_CONFIRMED', 'RETURNED_TO_VENDOR'].includes(m.status));
+    if (section === 'all_deliveries') {
+      if (deliveryFilter === 'NEW') return missions.filter((m) => m.status === 'DRIVER_ASSIGNED');
+      if (deliveryFilter === 'PICKUP') return missions.filter((m) => ['DRIVER_ACCEPTED', 'EN_ROUTE_TO_VENDOR', 'ARRIVED_AT_VENDOR'].includes(m.status));
+      if (deliveryFilter === 'IN_PROGRESS') return missions.filter((m) => ['PICKED_UP', 'OUT_FOR_DELIVERY', 'DRIVER_ARRIVED', 'PAYMENT_PENDING', 'PAYMENT_DECLARED', 'PAYMENT_VERIFIED'].includes(m.status));
+      if (deliveryFilter === 'COMPLETED') return missions.filter((m) => ['DELIVERED_PAID', 'DELIVERED', 'COMPLETED'].includes(m.status) && m.paymentStatus === 'PAID');
+      if (deliveryFilter === 'FAILED') return missions.filter((m) => ['DELIVERY_FAILED', 'REFUSED'].includes(m.status));
+      if (deliveryFilter === 'RETURNED') return missions.filter((m) => ['RETURN_REQUESTED', 'RETURNING_TO_VENDOR', 'RETURN_CONFIRMED', 'RETURNED_TO_VENDOR'].includes(m.status));
+      return missions;
+    }
+    return [];
+  };
+
+  const badgeCounts = {
+    newMissions: k.newMissions || 0,
+    totalAssigned: k.totalAssigned || 0,
+    toPickup: k.toPickup || 0,
+    inProgress: k.inProgress || 0,
+    completedMissions: k.completedMissions || 0,
+    failedMissions: k.failedMissions || 0,
+    returnedCount: k.returnedCount || 0,
+    unreadNotificationsCount: dashboard?.unreadNotificationsCount || 0
+  };
+
+  const isMissionSection = ['new_missions', 'all_deliveries', 'to_pickup', 'in_progress', 'completed', 'failed', 'returns'].includes(section);
+  const currentList = getFilteredMissions();
 
   return (
-    <div className="min-h-screen bg-slate-50 py-6">
-      <div className="max-w-7xl mx-auto px-4 space-y-6">
-        {/* Header Livreur */}
-        <div className="bg-gradient-to-r from-slate-900 to-slate-800 text-white rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4 shadow-md">
-          <div>
-            <div className="inline-flex items-center gap-2 bg-orange-500/20 text-orange-300 text-xs font-bold px-3 py-1 rounded-full mb-2">
-              <Truck size={14} /> ESPACE PERSONNEL LIVREUR
+    <div className="min-h-screen bg-slate-50 flex">
+      {/* Overlay mobile */}
+      {sidebarOpen && (
+        <div onClick={() => setSidebarOpen(false)} className="fixed inset-0 bg-black/40 z-40 lg:hidden" />
+      )}
+
+      {/* MENU LATÉRAL 16 RUBRIQUES (Section 23) */}
+      <aside className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 bg-slate-900 text-slate-100 flex flex-col transition-transform ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-emerald-600 text-white"><Truck size={18} /></div>
+            <div>
+              <p className="font-black text-sm leading-tight">Espace Livreur</p>
+              <p className="text-[10px] text-slate-400 truncate max-w-[140px]">{user.fullName}</p>
             </div>
-            <h1 className="text-2xl font-black">Tableau de bord Livraisons &amp; Encaissements COD</h1>
-            <p className="text-xs text-slate-300 mt-1">
-              {user.fullName} ({user.phone || user.email}) • Zone : {dashboard?.driverProfile?.city || 'Cameroun'} {dashboard?.driverProfile?.quarter || ''} • Note : {(dashboard?.driverProfile?.rating || 5).toFixed(1)}★
-            </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button onClick={loadAll} className="px-3.5 py-2 bg-white/10 hover:bg-white/20 rounded-xl text-xs font-bold flex items-center gap-1.5">
-              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Actualiser
-            </button>
-            <button onClick={() => { logout(); navigate('/login'); }} className="px-3.5 py-2 bg-red-600 hover:bg-red-700 rounded-xl text-xs font-bold flex items-center gap-1.5">
-              <LogOut size={14} /> Déconnexion
-            </button>
-          </div>
+          <button type="button" onClick={() => setSidebarOpen(false)} className="lg:hidden p-1 text-slate-400"><X size={18} /></button>
         </div>
 
-        {/* KPIs Missions & Finances (Section 14) */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          <div className="bg-white border rounded-2xl p-4"><p className="text-[11px] font-bold text-slate-500">Nouvelles missions</p><p className="text-2xl font-black text-sky-600 mt-1">{k.newMissions || 0}</p></div>
-          <div className="bg-white border rounded-2xl p-4"><p className="text-[11px] font-bold text-slate-500">À récupérer / En cours</p><p className="text-2xl font-black text-orange-600 mt-1">{(k.toPickup || 0) + (k.inProgress || 0)}</p></div>
-          <div className="bg-white border rounded-2xl p-4"><p className="text-[11px] font-bold text-slate-500">Terminées / Échouées</p><p className="text-2xl font-black mt-1"><span className="text-emerald-600">{k.completedMissions || 0}</span> / <span className="text-red-500">{k.failedMissions || 0}</span></p></div>
-          <div className="bg-white border rounded-2xl p-4"><p className="text-[11px] font-bold text-slate-500">À encaisser (COD)</p><p className="text-lg font-black text-amber-600 mt-1">{formatPrice(k.toCollectXaf || 0)}</p><p className="text-[10px] text-slate-400">Encaissé : {formatPrice(k.collectedTotalXaf || 0)}</p></div>
-          <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4"><p className="text-[11px] font-bold text-emerald-800">Rémunération livreur</p><p className="text-lg font-black text-emerald-700 mt-1">{formatPrice(k.driverEarningsXaf || 0)}</p><p className="text-[10px] text-red-600 font-bold">À reverser : {formatPrice(k.remainingToRemitXaf || 0)}</p></div>
-        </div>
-
-        {/* Navigation Onglets */}
-        <div className="flex flex-wrap gap-2 bg-white border rounded-2xl p-2 text-xs">
-          {[
-            { id: 'missions', label: `Missions actives (${activeMissions.length})` },
-            { id: 'finances', label: `Finances & Reversements (${formatPrice(k.remainingToRemitXaf || 0)})` },
-            { id: 'history', label: `Historique & Avis (${historyMissions.length})` },
-            { id: 'intl', label: `Remises Internationales (${intlOrders.length})` }
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`px-4 py-2 rounded-xl font-bold transition ${tab === t.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {/* ONGLET 1 : MISSIONS ACTIVES */}
-        {tab === 'missions' && (
-          <div className="space-y-4">
-            {activeMissions.map((m) => {
-              const badge = STATUS_BADGE[m.status] || { label: m.status, cls: 'bg-gray-100 text-gray-800' };
-              const vendor = m.items?.[0]?.vendor || m.subOrders?.[0]?.vendor;
-              const expected = m.localCod?.codSettlement?.expectedAmountXaf || m.totalAmount || 0;
-              const ps = pickupState[m._id] || { parcelCount: 1, packagingState: 'GOOD', photoUrl: '', observation: '', anomaly: '' };
-              const cs = collectState[m._id] || { paymentChannel: 'CASH', transactionRef: '', deliveryCode: '', observation: '' };
-              const fs = failState[m._id] || { reason: 'BUYER_ABSENT', observation: '', photoUrl: '', nextRetryScheduled: '', returnToVendor: false };
-              const mapsQuery = encodeURIComponent(`${m.shippingAddress} ${m.quarter || ''} ${m.city || 'Cameroun'}`);
-
-              return (
-                <div key={m._id} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 text-xs shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono font-black text-base text-slate-900">#{m.orderNumber}</span>
-                        <span className={`px-2.5 py-0.5 rounded-full font-bold text-[11px] ${badge.cls}`}>{badge.label}</span>
-                      </div>
-                      <p className="text-slate-600 mt-1">
-                        Vendeur (récupération) : <strong>{vendor?.shopName || 'Boutique'}</strong> ({vendor?.address || vendor?.city || ''})
-                        {vendor?.phone && <> • <a href={`tel:${vendor.phone}`} className="text-blue-600 font-bold underline">Appeler vendeur</a></>}
-                      </p>
-                      <p className="text-slate-800 mt-0.5">
-                        Acheteur : <strong>{m.user?.fullName || m.guestCheckout?.name}</strong> •{' '}
-                        <a href={`tel:${m.phone || m.user?.phone}`} className="text-emerald-700 font-bold underline inline-flex items-center gap-1"><Phone size={12} /> {m.phone || m.user?.phone}</a>
-                      </p>
-                      <p className="text-slate-600 mt-0.5 flex items-center gap-1">
-                        <MapPin size={12} className="text-red-500" /> {m.shippingAddress} {m.quarter ? `(${m.quarter})` : ''} — {m.city}
-                        {m.addressDirections ? ` • Repères : ${m.addressDirections}` : ''}
-                      </p>
-                    </div>
-                    <div className="text-right space-y-1.5">
-                      <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2">
-                        <p className="text-[10px] font-bold uppercase text-amber-800">Montant exact à encaisser (verrouillé)</p>
-                        <p className="text-lg font-black text-amber-950">{formatPrice(expected)}</p>
-                        <p className="text-[10px] text-amber-700">Produits: {formatPrice(m.localCod?.codSettlement?.itemsAmountXaf ?? m.subTotal)} • Livraison: {formatPrice(m.shippingCost || 0)}</p>
-                      </div>
-                      <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${mapsQuery}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg font-bold"
-                      >
-                        <Navigation size={12} /> Itinéraire carte
-                      </a>
-                    </div>
-                  </div>
-
-                  {/* ÉTAPE 3 : Accepter / Refuser nouvelle mission */}
-                  {m.status === 'DRIVER_ASSIGNED' && (
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" disabled={busyId === m._id} onClick={() => handleRespondMission(m._id, 'ACCEPT')} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center gap-1">
-                        <CheckCircle size={14} /> Accepter la mission
-                      </button>
-                      <button type="button" disabled={busyId === m._id} onClick={() => handleRespondMission(m._id, 'DECLINE')} className="px-4 py-2 bg-red-100 hover:bg-red-200 text-red-700 rounded-xl font-bold flex items-center gap-1">
-                        <XCircle size={14} /> Refuser
-                      </button>
-                    </div>
-                  )}
-
-                  {/* ÉTAPE 4 : Récupération chez le vendeur */}
-                  {['DRIVER_ACCEPTED', 'DRIVER_ASSIGNED'].includes(m.status) && !m.localCod?.pickupVerification?.pickedUpAt && (
-                    <form onSubmit={(e) => handlePickupConfirm(e, m._id)} className="p-4 bg-purple-50 border border-purple-200 rounded-xl space-y-2">
-                      <p className="font-extrabold text-purple-950 flex items-center gap-1"><Package size={14} /> Étape 4 : Confirmation récupération chez le vendeur</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                        <input type="number" min="1" placeholder="Nb colis" value={ps.parcelCount} onChange={(e) => setPickupState((p) => ({ ...p, [m._id]: { ...ps, parcelCount: Number(e.target.value) } }))} className="px-2.5 py-1.5 border rounded-lg bg-white" />
-                        <select value={ps.packagingState} onChange={(e) => setPickupState((p) => ({ ...p, [m._id]: { ...ps, packagingState: e.target.value } }))} className="px-2.5 py-1.5 border rounded-lg bg-white">
-                          <option value="GOOD">Emballage : Bon état</option>
-                          <option value="MINOR_DAMAGE">Légèrement abîmé</option>
-                          <option value="DAMAGED">Endommagé</option>
-                        </select>
-                        <label className="px-3 py-1.5 bg-white border border-dashed border-purple-300 rounded-lg cursor-pointer text-center font-bold text-purple-700">
-                          <Camera size={12} className="inline mr-1" /> {ps.photoUrl ? '✓ Photo jointe' : 'Photo colis'}
-                          <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadSinglePhoto(e.target.files?.[0], (u) => setPickupState((p) => ({ ...p, [m._id]: { ...ps, photoUrl: u } })))} />
-                        </label>
-                        <input type="text" placeholder="Observation / anomalie..." value={ps.anomaly} onChange={(e) => setPickupState((p) => ({ ...p, [m._id]: { ...ps, anomaly: e.target.value } }))} className="px-2.5 py-1.5 border rounded-lg bg-white" />
-                      </div>
-                      <button type="submit" disabled={busyId === m._id} className="px-4 py-2 bg-purple-700 hover:bg-purple-800 text-white rounded-xl font-bold">
-                        Confirmer récupération du colis
-                      </button>
-                    </form>
-                  )}
-
-                  {/* ÉTAPE 5 : Progression livraison */}
-                  {['PICKED_UP', 'OUT_FOR_DELIVERY', 'DRIVER_ARRIVED'].includes(m.status) && (
-                    <div className="flex flex-wrap gap-2">
-                      {m.status === 'PICKED_UP' && (
-                        <button type="button" disabled={busyId === m._id} onClick={() => handleUpdateTransit(m._id, 'OUT_FOR_DELIVERY')} className="px-3.5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold">
-                          Démarrer livraison (En route)
-                        </button>
-                      )}
-                      {['PICKED_UP', 'OUT_FOR_DELIVERY'].includes(m.status) && (
-                        <button type="button" disabled={busyId === m._id} onClick={() => handleUpdateTransit(m._id, 'DRIVER_ARRIVED')} className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold">
-                          Je suis arrivé chez l&apos;acheteur
-                        </button>
-                      )}
-                      <button type="button" disabled={busyId === m._id} onClick={() => handleUpdateTransit(m._id, 'DELAY_ALERT')} className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl font-bold flex items-center gap-1">
-                        <Clock size={13} /> Signaler un retard / difficulté
-                      </button>
-                    </div>
-                  )}
-
-                  {/* ÉTAPE 6 & 7 : Encaissement COD + OTP */}
-                  {['PICKED_UP', 'OUT_FOR_DELIVERY', 'DRIVER_ARRIVED', 'PAYMENT_PENDING'].includes(m.status) && (
-                    <form onSubmit={(e) => handleCollectAndDeliver(e, m._id)} className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-extrabold text-emerald-950 flex items-center gap-1.5">
-                          <KeyRound size={15} /> Étape 6 &amp; 7 : Encaissement ({formatPrice(expected)}) &amp; Code OTP acheteur
-                        </p>
-                        <button type="button" onClick={() => handleResendOtp(m._id)} className="text-emerald-800 underline font-bold text-[11px]">
-                          Renvoyer OTP au client
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                        <select value={cs.paymentChannel} onChange={(e) => setCollectState((p) => ({ ...p, [m._id]: { ...cs, paymentChannel: e.target.value } }))} className="px-3 py-2 border rounded-xl bg-white font-bold">
-                          <option value="CASH">💵 Espèces (Cash)</option>
-                          <option value="MTN_MOMO">🟡 MTN Mobile Money</option>
-                          <option value="ORANGE_MONEY">🟠 Orange Money</option>
-                          <option value="OTHER">💳 Autre moyen local</option>
-                        </select>
-                        {['MTN_MOMO', 'ORANGE_MONEY', 'OTHER'].includes(cs.paymentChannel) && (
-                          <>
-                            <input type="text" placeholder="Réf transaction MoMo *" value={cs.transactionRef} onChange={(e) => setCollectState((p) => ({ ...p, [m._id]: { ...cs, transactionRef: e.target.value } }))} className="px-3 py-2 border rounded-xl bg-white" />
-                            <button type="button" disabled={busyId === m._id} onClick={() => handleInitiateMomo(m)} className="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold flex items-center justify-center gap-1">
-                              <Smartphone size={13} /> Débiter client iKeepay
-                            </button>
-                          </>
-                        )}
-                        <input
-                          type="text"
-                          maxLength={6}
-                          required
-                          placeholder="Code OTP 6 chiffres *"
-                          value={cs.deliveryCode}
-                          onChange={(e) => setCollectState((p) => ({ ...p, [m._id]: { ...cs, deliveryCode: e.target.value } }))}
-                          className="px-3 py-2 border rounded-xl bg-white font-mono text-center tracking-widest font-bold"
-                        />
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <input type="text" placeholder="Observation encaissement..." value={cs.observation} onChange={(e) => setCollectState((p) => ({ ...p, [m._id]: { ...cs, observation: e.target.value } }))} className="flex-1 min-w-[200px] px-3 py-2 border rounded-xl bg-white" />
-                        <button type="submit" disabled={busyId === m._id} className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-extrabold">
-                          Valider paiement &amp; Livrer (OTP)
-                        </button>
-                      </div>
-                    </form>
-                  )}
-
-                  {/* ÉTAPE 9 : Livraison échouée / Retour vendeur */}
-                  {['DRIVER_ACCEPTED', 'PICKED_UP', 'OUT_FOR_DELIVERY', 'DRIVER_ARRIVED', 'PAYMENT_PENDING'].includes(m.status) && (
-                    <details className="bg-red-50/70 border border-red-200 rounded-xl p-3">
-                      <summary className="cursor-pointer font-bold text-red-800 flex items-center gap-1.5">
-                        <AlertTriangle size={14} /> Signaler un échec de livraison / Refus client / Retour au vendeur
-                      </summary>
-                      <form onSubmit={(e) => handleFailDelivery(e, m._id)} className="mt-3 space-y-2">
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <select value={fs.reason} onChange={(e) => setFailState((p) => ({ ...p, [m._id]: { ...fs, reason: e.target.value } }))} className="px-3 py-2 border rounded-lg bg-white">
-                            {FAIL_REASONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                          </select>
-                          <input type="text" placeholder="Observation détaillée..." value={fs.observation} onChange={(e) => setFailState((p) => ({ ...p, [m._id]: { ...fs, observation: e.target.value } }))} className="px-3 py-2 border rounded-lg bg-white" />
-                          <label className="px-3 py-2 bg-white border border-dashed border-red-300 rounded-lg cursor-pointer text-center font-semibold text-red-700">
-                            {fs.photoUrl ? '✓ Preuve jointe' : 'Photo preuve'}
-                            <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadSinglePhoto(e.target.files?.[0], (u) => setFailState((p) => ({ ...p, [m._id]: { ...fs, photoUrl: u } })))} />
-                          </label>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <label className="flex items-center gap-1.5 font-bold text-red-900">
-                            <input type="checkbox" checked={Boolean(fs.returnToVendor)} onChange={(e) => setFailState((p) => ({ ...p, [m._id]: { ...fs, returnToVendor: e.target.checked } }))} />
-                            Retourner immédiatement le colis au vendeur
-                          </label>
-                          <button type="submit" disabled={busyId === m._id} className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg font-bold">
-                            Enregistrer échec / retour
-                          </button>
-                        </div>
-                      </form>
-                    </details>
-                  )}
-                </div>
-              );
-            })}
-            {activeMissions.length === 0 && (
-              <div className="bg-white border rounded-2xl p-10 text-center text-sm text-slate-400">
-                Aucune mission locale en cours pour le moment.
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ONGLET 2 : FINANCES & REVERSEMENTS */}
-        {tab === 'finances' && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div className="bg-white border rounded-2xl p-4"><p className="text-[11px] font-bold text-slate-500">Total COD encaissé</p><p className="text-lg font-black mt-1">{formatPrice(k.collectedTotalXaf || 0)}</p></div>
-              <div className="bg-white border rounded-2xl p-4"><p className="text-[11px] font-bold text-slate-500">Espèces encaissées</p><p className="text-lg font-black text-amber-700 mt-1">{formatPrice(k.cashCollectedXaf || 0)}</p></div>
-              <div className="bg-white border rounded-2xl p-4"><p className="text-[11px] font-bold text-slate-500">MoMo encaissés</p><p className="text-lg font-black text-indigo-700 mt-1">{formatPrice(k.momoCollectedXaf || 0)}</p></div>
-              <div className="bg-white border rounded-2xl p-4"><p className="text-[11px] font-bold text-slate-500">Montants reversés</p><p className="text-lg font-black text-emerald-700 mt-1">{formatPrice(k.remittedXaf || 0)}</p></div>
-              <div className="bg-red-50 border border-red-200 rounded-2xl p-4"><p className="text-[11px] font-bold text-red-700">Restant à reverser</p><p className="text-lg font-black text-red-700 mt-1">{formatPrice(k.remainingToRemitXaf || 0)}</p></div>
-            </div>
-
-            <form onSubmit={handleDeclareRemit} className="bg-white border rounded-2xl p-5 space-y-4 text-xs">
-              <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2"><Wallet size={16} className="text-emerald-600" /> Déclarer un reversement (Espèces / encaissements à reverser)</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input type="text" placeholder="Référence versement / bordereau..." value={remitRef} onChange={(e) => setRemitRef(e.target.value)} className="px-3 py-2 border rounded-xl" />
-                <label className="px-3 py-2 border border-dashed rounded-xl cursor-pointer font-semibold text-center">
-                  {remitProofUrl ? '✓ Justificatif prêt' : 'Joindre justificatif reversement'}
-                  <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadSinglePhoto(e.target.files?.[0], setRemitProofUrl)} />
-                </label>
-                <button type="submit" className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold flex items-center justify-center gap-1.5">
-                  <Send size={14} /> Déclarer reversement ({remitSelectedIds.length} cmd)
-                </button>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-50 text-slate-500">
-                    <tr>
-                      <th className="p-2 text-left">Reverser</th>
-                      <th className="p-2 text-left">Commande</th>
-                      <th className="p-2 text-left">Canal</th>
-                      <th className="p-2 text-right">Encaissé</th>
-                      <th className="p-2 text-right">Part livreur</th>
-                      <th className="p-2 text-right">Net à reverser</th>
-                      <th className="p-2 text-left">Statut</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {transactions.map((t) => {
-                      const canSelect = t.remittanceStatus === 'COLLECTED_PENDING_REMITTANCE';
-                      const checked = remitSelectedIds.includes(t.orderId);
-                      return (
-                        <tr key={t.orderId}>
-                          <td className="p-2">
-                            {canSelect && (
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={(e) => setRemitSelectedIds((p) => e.target.checked ? [...p, t.orderId] : p.filter((x) => x !== t.orderId))}
-                              />
-                            )}
-                          </td>
-                          <td className="p-2 font-mono font-bold">{t.orderNumber}</td>
-                          <td className="p-2">{t.channel} {t.ikeepayVerified ? '✓' : ''}</td>
-                          <td className="p-2 text-right font-bold">{formatPrice(t.amount)}</td>
-                          <td className="p-2 text-right text-emerald-700">{formatPrice(t.driverFee)}</td>
-                          <td className="p-2 text-right font-bold text-red-700">{formatPrice(t.dueToRemit)}</td>
-                          <td className="p-2">{t.remittanceStatus}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </form>
-          </div>
-        )}
-
-        {/* ONGLET 3 : HISTORIQUE & AVIS REÇUS */}
-        {tab === 'history' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-white border rounded-2xl p-5 space-y-3 text-xs">
-              <h3 className="font-extrabold text-sm text-slate-900">Historique des missions ({historyMissions.length})</h3>
-              {historyMissions.map((m) => (
-                <div key={m._id} className="p-3 rounded-xl bg-slate-50 border flex justify-between gap-2">
-                  <div>
-                    <p className="font-mono font-bold">#{m.orderNumber} — {m.status}</p>
-                    <p className="text-slate-500">{m.user?.fullName} • {m.city}</p>
-                  </div>
-                  <span className="font-bold text-emerald-700">{formatPrice(m.totalAmount)}</span>
-                </div>
-              ))}
-              {historyMissions.length === 0 && <p className="text-slate-400">Aucune mission archivée.</p>}
-            </div>
-
-            <div className="bg-white border rounded-2xl p-5 space-y-3 text-xs">
-              <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-1.5"><Star size={15} className="text-amber-500" /> Évaluations reçues ({ratingsHistory.length})</h3>
-              {ratingsHistory.map((r, i) => (
-                <div key={i} className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex justify-between">
-                  <div>
-                    <p className="font-bold text-slate-900">{r.buyerName} (#{r.orderNumber})</p>
-                    <p className="text-slate-600">{r.comment || 'Aucun commentaire'}</p>
-                  </div>
-                  <span className="text-amber-500 font-black">{'★'.repeat(r.rating)}</span>
-                </div>
-              ))}
-              {ratingsHistory.length === 0 && <p className="text-slate-400">Aucune évaluation client reçue pour le moment.</p>}
-            </div>
-          </div>
-        )}
-
-        {/* ONGLET 4 : REMISES INTERNATIONALES FINALES */}
-        {tab === 'intl' && (
-          <div className="space-y-3">
-            {intlOrders.map((o) => (
-              <div key={o._id} className="bg-white border rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div>
-                  <p className="font-bold text-sm flex items-center gap-1.5"><Plane size={14} className="text-indigo-600" /> #{o.orderNumber} ({o.shipmentFolder?.folderNumber})</p>
-                  <p className="text-slate-500">{o.user?.fullName} • {o.shippingAddress} ({o.city})</p>
-                </div>
-                {o.shipmentFolder?._id && !['DELIVERED', 'COMPLETED'].includes(o.status) && (
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      maxLength={6}
-                      placeholder="OTP 6 chiffres"
-                      value={collectState[o._id]?.intlOtp || ''}
-                      onChange={(e) => setCollectState((p) => ({ ...p, [o._id]: { ...(p[o._id] || {}), intlOtp: e.target.value } }))}
-                      className="px-3 py-1.5 border rounded-lg font-mono w-32 text-center"
-                    />
-                    <button type="button" onClick={() => handleIntlOtp(o, collectState[o._id]?.intlOtp || '')} className="px-4 py-1.5 bg-indigo-600 text-white rounded-lg font-bold">
-                      Valider OTP Transitaire
-                    </button>
-                  </div>
+        <nav className="flex-1 overflow-y-auto p-2 space-y-0.5 text-xs">
+          {SIDEBAR_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            const bVal = item.badgeKey ? badgeCounts[item.badgeKey] : 0;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => { setSection(item.id); setSidebarOpen(false); }}
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl font-semibold transition ${
+                  active ? 'bg-emerald-600 text-white font-bold' : 'text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <span className="flex items-center gap-2.5 truncate">
+                  <Icon size={15} className="flex-shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {bVal > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${active ? 'bg-white text-emerald-700' : 'bg-slate-700 text-slate-100'}`}>
+                    {bVal}
+                  </span>
                 )}
-              </div>
-            ))}
-            {intlOrders.length === 0 && <div className="bg-white border rounded-2xl p-8 text-center text-sm text-slate-400">Aucune remise internationale assignée.</div>}
+              </button>
+            );
+          })}
+
+          {intlOrders.length > 0 && (
+            <button
+              type="button"
+              onClick={() => { setSection('intl'); setSidebarOpen(false); }}
+              className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl font-semibold mt-2 border-t border-slate-800 pt-3 ${
+                section === 'intl' ? 'bg-indigo-600 text-white font-bold' : 'text-indigo-300 hover:bg-slate-800'
+              }`}
+            >
+              <span className="flex items-center gap-2.5"><Plane size={15} /> Remises Transitaire</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-indigo-500 text-white text-[10px] font-black">{intlOrders.length}</span>
+            </button>
+          )}
+        </nav>
+
+        <div className="p-3 border-t border-slate-800">
+          <button type="button" onClick={() => { logout(); navigate('/'); }} className="w-full py-2 bg-red-600/20 hover:bg-red-600/30 text-red-300 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5">
+            <LogOut size={14} /> Déconnexion
+          </button>
+        </div>
+      </aside>
+
+      {/* CONTENU PRINCIPAL */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* TOPBAR RESPONSIVE */}
+        <header className="bg-white border-b px-4 py-3 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5">
+            <button type="button" onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 rounded-xl bg-slate-100 text-slate-700">
+              <Menu size={18} />
+            </button>
+            <div>
+              <h1 className="font-black text-slate-900 text-sm sm:text-base">
+                {SIDEBAR_ITEMS.find((i) => i.id === section)?.label || 'Remises Transitaire'}
+              </h1>
+              <p className="text-[11px] text-slate-500">
+                {dp.driverCategory === 'VENDOR_ATTACHED' ? `Livreur boutique (${dp.companyOrShopName || dp.ownerVendor?.shopName || 'Interne'})` : 'Livreur Indépendant'} • {dp.city || 'Cameroun'} {dp.quarter ? `(${dp.quarter})` : ''}
+              </p>
+            </div>
           </div>
-        )}
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              value={dp.availabilityStatus || 'AVAILABLE'}
+              onChange={(e) => handleAvailabilityChange(e.target.value)}
+              className={`px-3 py-1.5 rounded-xl border font-bold cursor-pointer ${
+                (dp.availabilityStatus || 'AVAILABLE') === 'AVAILABLE' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' :
+                dp.availabilityStatus === 'ON_BREAK' ? 'bg-amber-50 border-amber-200 text-amber-800' :
+                'bg-red-50 border-red-200 text-red-700'
+              }`}
+            >
+              <option value="AVAILABLE">🟢 Disponible</option>
+              <option value="ON_BREAK">🟡 En pause</option>
+              <option value="UNAVAILABLE">🔴 Indisponible</option>
+            </select>
+
+            <button type="button" onClick={loadAll} className="px-3 py-1.5 border rounded-xl font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1">
+              <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Actualiser
+            </button>
+          </div>
+        </header>
+
+        <main className="p-4 sm:p-6 max-w-6xl w-full mx-auto space-y-6">
+          {/* ALERTE STATUT COMPTE SI NON VALIDÉ (Section 2) */}
+          {dp.approvalStatus && dp.approvalStatus !== 'APPROVED' && (
+            <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle size={18} className="text-amber-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-black">Compte livreur en statut : {dp.approvalStatus}</p>
+                  <p>Vous ne recevrez aucune nouvelle mission tant que l'administrateur n'a pas validé vos documents dans « Mon profil ».</p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setSection('profile')} className="px-3.5 py-1.5 bg-amber-600 text-white rounded-xl font-bold">
+                Compléter mes documents
+              </button>
+            </div>
+          )}
+
+          {/* RUBRIQUE 1 : TABLEAU DE BORD PRINCIPAL (Section 3) */}
+          {section === 'dashboard' && (
+            <div className="space-y-6">
+              {/* Alertes importantes */}
+              {alerts.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {alerts.map((al, i) => (
+                    <div key={i} className={`rounded-2xl border p-3.5 text-xs flex items-start gap-2.5 ${
+                      al.level === 'danger' ? 'bg-red-50 border-red-200 text-red-900' :
+                      al.level === 'warning' ? 'bg-amber-50 border-amber-200 text-amber-900' :
+                      'bg-sky-50 border-sky-200 text-sky-900'
+                    }`}>
+                      <AlertTriangle size={16} className="flex-shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-black">{al.title}</p>
+                        <p className="opacity-85 mt-0.5">{al.message}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* 14 Statistiques en temps réel */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">Nouvelles missions</p><p className="text-xl font-black text-sky-600 mt-1">{k.newMissions || 0}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">En attente accept.</p><p className="text-xl font-black text-amber-600 mt-1">{k.pendingAcceptance || 0}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">Acceptées</p><p className="text-xl font-black text-teal-600 mt-1">{k.acceptedMissions || 0}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">À récupérer</p><p className="text-xl font-black text-indigo-600 mt-1">{k.toPickup || 0}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">Colis récupérés</p><p className="text-xl font-black text-purple-600 mt-1">{k.pickedUpCount || 0}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">En cours</p><p className="text-xl font-black text-orange-600 mt-1">{k.inProgress || 0}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">Terminées</p><p className="text-xl font-black text-emerald-600 mt-1">{k.completedMissions || 0}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">Échouées</p><p className="text-xl font-black text-red-600 mt-1">{k.failedMissions || 0}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">Retournées vendeur</p><p className="text-xl font-black text-rose-600 mt-1">{k.returnedCount || 0}</p></div>
+                <div className="bg-orange-50 border border-orange-200 rounded-2xl p-3.5"><p className="text-[11px] font-bold text-orange-700">COD à encaisser</p><p className="text-sm font-black text-orange-700 mt-1">{formatPrice(k.toCollectXaf || 0)}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">Déjà encaissés</p><p className="text-sm font-black text-slate-800 mt-1">{formatPrice(k.collectedTotalXaf || 0)}</p></div>
+                <div className="bg-red-50 border border-red-200 rounded-2xl p-3.5"><p className="text-[11px] font-bold text-red-700">À reverser</p><p className="text-sm font-black text-red-700 mt-1">{formatPrice(k.remainingToRemitXaf || 0)}</p></div>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5"><p className="text-[11px] font-bold text-emerald-700">Revenus générés</p><p className="text-sm font-black text-emerald-700 mt-1">{formatPrice(k.driverEarningsXaf || 0)}</p></div>
+                <div className="bg-white border rounded-2xl p-3.5"><p className="text-[11px] font-bold text-slate-500">Commissions / frais</p><p className="text-sm font-black text-slate-700 mt-1">{formatPrice(k.driverCommissionsXaf || 0)}</p></div>
+              </div>
+
+              {/* Résumé Revenus & Performances */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-white border rounded-2xl p-5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-black text-sm text-slate-900">Résumé des revenus</h3>
+                    <button type="button" onClick={() => setSection('earnings')} className="text-emerald-700 font-bold hover:underline">Voir détails →</button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="bg-slate-50 rounded-xl p-3"><p className="text-slate-500">Aujourd'hui</p><p className="font-black text-base text-emerald-700 mt-0.5">{formatPrice(k.earningsTodayXaf || 0)}</p></div>
+                    <div className="bg-slate-50 rounded-xl p-3"><p className="text-slate-500">Ce mois</p><p className="font-black text-base text-blue-700 mt-0.5">{formatPrice(k.earningsMonthXaf || 0)}</p></div>
+                    <div className="bg-slate-50 rounded-xl p-3"><p className="text-slate-500">Disponible</p><p className="font-black text-base text-slate-900 mt-0.5">{formatPrice(k.driverAvailableEarningsXaf || 0)}</p></div>
+                  </div>
+                </div>
+
+                <div className="bg-white border rounded-2xl p-5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-black text-sm text-slate-900">Performances livreur</h3>
+                    <button type="button" onClick={() => setSection('performance')} className="text-amber-700 font-bold hover:underline">Voir avis →</button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="bg-amber-50 rounded-xl p-3"><p className="text-amber-800">Note moyenne</p><p className="font-black text-base text-amber-600 mt-0.5">{(perf.rating || 5).toFixed(1)} ★</p></div>
+                    <div className="bg-emerald-50 rounded-xl p-3"><p className="text-emerald-800">Taux réussite</p><p className="font-black text-base text-emerald-700 mt-0.5">{perf.successRatePct ?? 100}%</p></div>
+                    <div className="bg-slate-50 rounded-xl p-3"><p className="text-slate-500">Temps moyen</p><p className="font-black text-base text-slate-800 mt-0.5">{perf.avgDeliveryMinutes || 28} min</p></div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Prochaines livraisons / Dernières missions & Notifications */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-white border rounded-2xl p-5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-black text-sm text-slate-900">Prochaines livraisons &amp; Dernières missions</h3>
+                    <button type="button" onClick={() => setSection('all_deliveries')} className="text-orange-600 font-bold hover:underline">Tout voir →</button>
+                  </div>
+                  {missions.slice(0, 5).map((m) => (
+                    <div key={m._id} className="p-3 rounded-xl bg-slate-50 border flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-mono font-bold text-slate-900">#{m.orderNumber} — {m.status}</p>
+                        <p className="text-slate-500">{m.city}{m.quarter ? ` (${m.quarter})` : ''} • {m.user?.fullName || 'Client'}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSection(m.status === 'DRIVER_ASSIGNED' ? 'new_missions' : 'all_deliveries')}
+                        className="px-3 py-1 bg-slate-900 text-white rounded-lg font-bold"
+                      >
+                        Ouvrir
+                      </button>
+                    </div>
+                  ))}
+                  {missions.length === 0 && <p className="text-slate-400">Aucune mission attribuée pour le moment.</p>}
+                </div>
+
+                <div className="bg-white border rounded-2xl p-5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-black text-sm text-slate-900">Dernières notifications</h3>
+                    <button type="button" onClick={() => setSection('notifications')} className="text-blue-600 font-bold hover:underline">Tout voir →</button>
+                  </div>
+                  {notifications.slice(0, 5).map((n) => (
+                    <div key={n._id} className={`p-3 rounded-xl border ${n.read ? 'bg-slate-50' : 'bg-orange-50 border-orange-200'}`}>
+                      <p className="font-bold text-slate-900">{n.title}</p>
+                      <p className="text-slate-600 line-clamp-1">{n.message}</p>
+                    </div>
+                  ))}
+                  {notifications.length === 0 && <p className="text-slate-400">Aucune notification récente.</p>}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* RUBRIQUES 2 à 8 : MISSIONS & LIVRAISONS */}
+          {isMissionSection && (
+            <div className="space-y-4">
+              {section === 'all_deliveries' && (
+                <div className="flex flex-wrap gap-1.5 bg-white border rounded-2xl p-2 text-xs">
+                  {[
+                    { id: 'ALL', label: `Toutes (${missions.length})` },
+                    { id: 'NEW', label: `Nouvelles (${k.newMissions || 0})` },
+                    { id: 'PICKUP', label: `À récupérer (${k.toPickup || 0})` },
+                    { id: 'IN_PROGRESS', label: `En cours (${k.inProgress || 0})` },
+                    { id: 'COMPLETED', label: `Terminées (${k.completedMissions || 0})` },
+                    { id: 'FAILED', label: `Échouées (${k.failedMissions || 0})` },
+                    { id: 'RETURNED', label: `Retournées (${k.returnedCount || 0})` }
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setDeliveryFilter(f.id)}
+                      className={`px-3 py-1.5 rounded-xl font-bold ${deliveryFilter === f.id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {currentList.map((m) => (
+                <DeliveryMissionCard
+                  key={m._id}
+                  mission={m}
+                  formatPrice={formatPrice}
+                  busyId={busyId}
+                  driverProfile={dp}
+                  onRespond={handleRespondMission}
+                  onConfirmPickup={handleConfirmPickup}
+                  onUpdateTransit={handleUpdateTransit}
+                  onInitiateMomo={handleInitiateMomo}
+                  onRecordPayment={handleRecordPayment}
+                  onCollectAndDeliver={handleCollectAndDeliver}
+                  onResendOtp={handleResendOtp}
+                  onFailDelivery={handleFailDelivery}
+                  onConfirmReturn={handleConfirmReturn}
+                  onShareLocation={handleShareLocation}
+                  onOpenChat={handleOpenChat}
+                  uploadFile={uploadFile}
+                />
+              ))}
+
+              {currentList.length === 0 && (
+                <div className="bg-white border rounded-2xl p-10 text-center text-sm text-slate-400">
+                  Aucune livraison dans cette rubrique pour le moment.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* RUBRIQUES 9 à 16 : FINANCES, MESSAGERIE, NOTIFS, PERFS, PROFIL & PARAMÈTRES */}
+          <DeliverySecondaryTabs
+            section={section}
+            dashboard={dashboard}
+            formatPrice={formatPrice}
+            token={user.token}
+            toast={toast}
+            onReload={loadAll}
+            uploadFile={uploadFile}
+            activeChatConv={activeChatConv}
+            setActiveChatConv={setActiveChatConv}
+          />
+
+          {/* REMISES INTERNATIONALES TRANSITAIRES */}
+          {section === 'intl' && (
+            <div className="space-y-3">
+              {intlOrders.map((o) => (
+                <div key={o._id} className="bg-white border rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-bold text-sm flex items-center gap-1.5"><Plane size={14} className="text-indigo-600" /> #{o.orderNumber} ({o.shipmentFolder?.folderNumber})</p>
+                    <p className="text-slate-500">{o.user?.fullName} • {o.shippingAddress} ({o.city})</p>
+                  </div>
+                  {o.shipmentFolder?._id && !['DELIVERED', 'COMPLETED'].includes(o.status) && (
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={6}
+                        placeholder="OTP 6 chiffres"
+                        value={intlOtps[o._id] || ''}
+                        onChange={(e) => setIntlOtps((p) => ({ ...p, [o._id]: e.target.value }))}
+                        className="px-3 py-1.5 border rounded-lg font-mono w-32 text-center"
+                      />
+                      <button type="button" onClick={() => handleIntlOtp(o, intlOtps[o._id] || '')} className="px-4 py-1.5 bg-indigo-600 text-white rounded-lg font-bold flex items-center gap-1">
+                        <KeyRound size={12} /> Valider OTP Transitaire
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </main>
       </div>
     </div>
   );

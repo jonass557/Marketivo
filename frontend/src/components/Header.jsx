@@ -91,6 +91,8 @@ const Header = () => {
           <div className="flex items-center gap-2 sm:gap-4">
             <Link to="/pricing" className="hidden xs:inline hover:text-orange-400">Vendez sur MyShop</Link>
             <span className="hidden md:inline">|</span>
+            <Link to="/delivery/register" className="hidden sm:inline hover:text-orange-400">Devenir Livreur</Link>
+            <span className="hidden md:inline">|</span>
             <Link to="/vendors" className="hidden md:inline hover:text-orange-400 flex items-center gap-1"><Store size={12} /> Boutiques</Link>
             <span className="hidden md:inline">|</span>
             <Link to="/forwarders" className="hidden md:inline hover:text-orange-400 flex items-center gap-1"><Plane size={12} /> Fret & Transit</Link>
@@ -266,6 +268,7 @@ const Header = () => {
                       <Link to="/login" className="block px-4 py-2 hover:bg-gray-100">Se connecter</Link>
                       <Link to="/register" className="block px-4 py-2 hover:bg-gray-100">Créer un compte</Link>
                       <Link to="/pricing" className="block px-4 py-2 hover:bg-gray-100 text-orange-600">Devenir Vendeur</Link>
+                      <Link to="/delivery/register" className="block px-4 py-2 hover:bg-emerald-50 text-emerald-700 font-semibold">🚚 Devenir Livreur</Link>
                     </>
                   )}
                 </div>

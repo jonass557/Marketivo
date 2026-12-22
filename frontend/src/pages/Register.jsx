@@ -241,11 +241,17 @@ const Register = () => {
               </button>
               </form>
 
-              {/* Lien de connexion */}
+              {/* Lien de connexion & livreur */}
               <p className="text-center mt-6 text-gray-600">
                 Vous avez déjà un compte ?{' '}
                 <Link to="/login" className="text-orange-500 hover:underline font-medium">
                   Se connecter
+                </Link>
+              </p>
+              <p className="text-center mt-2 text-xs text-gray-500">
+                Vous souhaitez livrer des colis ?{' '}
+                <Link to="/delivery/register" className="text-emerald-600 hover:underline font-bold">
+                  Devenir Livreur Partenaire
                 </Link>
               </p>
             </>

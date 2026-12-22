@@ -224,9 +224,11 @@ const createOrder = asyncHandler(async (req, res) => {
         vendorId = product.vendor._id;
         const vendor = await Vendor.findById(vendorId);
 
+        const safeUnitPrice = Number(item.price) || Number(product.price) || 0;
+        const safeQty = Number(item.quantity) || 1;
         // Vérifier le plafond de vente progressif des nouveaux vendeurs étrangers (Section 15.1)
         if (vendor && vendor.monthlySalesCap > 0) {
-          const lineTotal = (item.price || 0) * (item.quantity || 1);
+          const lineTotal = safeUnitPrice * safeQty;
           vendorMonthlyTotals[vendorId.toString()] = (vendorMonthlyTotals[vendorId.toString()] || 0) + lineTotal;
           if ((vendor.totalRevenue || 0) + vendorMonthlyTotals[vendorId.toString()] > vendor.monthlySalesCap) {
             res.status(400);
@@ -252,7 +254,7 @@ const createOrder = asyncHandler(async (req, res) => {
           }
         }
 
-        commissionAmount = Math.round((item.price * item.quantity * commission) / 100);
+        commissionAmount = Math.round((safeUnitPrice * safeQty * (Number(commission) || 0)) / 100);
         totalCommission += commissionAmount;
       }
     }
@@ -568,6 +570,7 @@ const createOrder = asyncHandler(async (req, res) => {
     isDigitalOnly,
     localCod: isLocalCod ? {
       isCod: true,
+      stockDeducted: false,
       vendorDecision: 'PENDING',
       codSettlement: {
         expectedAmountXaf: total,
@@ -590,6 +593,22 @@ const createOrder = asyncHandler(async (req, res) => {
       }]
     } : undefined
   });
+
+  // Réserver le stock physique pour les commandes locales COD afin que les refus/retours restaurent exactement ce qui a été réservé
+  if (isLocalCod) {
+    let anyDeducted = false;
+    for (const it of enrichedItems) {
+      if (it.product && it.productType !== 'DIGITAL') {
+        const qty = Number(it.quantity) || 1;
+        const decRes = await Product.updateOne({ _id: it.product, stock: { $gte: qty } }, { $inc: { stock: -qty } }).catch(() => ({ modifiedCount: 0 }));
+        if (decRes.modifiedCount > 0) anyDeducted = true;
+      }
+    }
+    if (anyDeducted) {
+      order.localCod.stockDeducted = true;
+      await order.save();
+    }
+  }
 
   // Créer automatiquement le dossier d'expédition tripartite si commande internationale (Étape 2 & 4)
   if (isIntlOrder && (resolvedForwarderDoc || isExternalForwarder) && userId) {
