@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   CreditCard, Plus, Edit, Trash2, ToggleLeft, ToggleRight, Star, Users,
   Save, X, Eye, CheckCircle, Calendar, ShieldCheck, RefreshCw
@@ -11,8 +12,11 @@ import { useToast } from '../../context/ToastContext';
 const Subscriptions = () => {
   const { user } = useContext(AuthContext);
   const toast = useToast();
+  const [searchParams] = useSearchParams();
+  const initialRole = (searchParams.get('role') || 'ALL').toUpperCase();
 
   const [activeTab, setActiveTab] = useState('plans'); // 'plans' | 'subscribers'
+  const [roleFilter, setRoleFilter] = useState(['ALL', 'VENDOR', 'FORWARDER', 'DELIVERY_AGENT'].includes(initialRole) ? initialRole : 'ALL');
   const [plans, setPlans] = useState([]);
   const [subscriptions, setSubscriptions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -29,6 +33,7 @@ const Subscriptions = () => {
   const [form, setForm] = useState({
     name: '', description: '', price: 0, currency: 'XAF', duration: 30,
     commission: 10, maxProducts: 20, visibilityLevel: 1,
+    targetRole: 'VENDOR',
     advantages: '', priority: 0,
     chatIncluded: true, chatPriority: false, supportPremium: false,
     isFree: false, isRecommended: false, isActive: true, color: '#6b7280', icon: 'gift'
@@ -80,6 +85,7 @@ const Subscriptions = () => {
     setForm({
       name: '', description: '', price: 0, currency: 'XAF', duration: 30,
       commission: 10, maxProducts: 20, visibilityLevel: 1,
+      targetRole: roleFilter !== 'ALL' ? roleFilter : 'VENDOR',
       advantages: '', priority: 0,
       chatIncluded: true, chatPriority: false, supportPremium: false,
       isFree: false, isRecommended: false, isActive: true, color: '#6b7280', icon: 'gift'
@@ -99,6 +105,7 @@ const Subscriptions = () => {
       commission: plan.commission ?? 10,
       maxProducts: plan.maxProducts ?? 20,
       visibilityLevel: plan.visibilityLevel ?? 1,
+      targetRole: plan.targetRole || 'VENDOR',
       advantages: Array.isArray(plan.advantages) ? plan.advantages.join('\n') : '',
       priority: plan.priority ?? 0,
       chatIncluded: plan.chatIncluded !== false,
@@ -370,6 +377,18 @@ const Subscriptions = () => {
                     className="w-full px-3 py-2 border rounded-lg" required />
                 </div>
                 <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Cible du plan (Rôle) *</label>
+                  <select
+                    value={form.targetRole || 'VENDOR'}
+                    onChange={(e) => setForm({ ...form, targetRole: e.target.value })}
+                    className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
+                  >
+                    <option value="VENDOR">Vendeur / Boutique</option>
+                    <option value="FORWARDER">Transitaire International</option>
+                    <option value="DELIVERY_AGENT">Livreur Local</option>
+                  </select>
+                </div>
+                <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Couleur</label>
                   <div className="flex gap-2">
                     <input type="color" value={form.color} onChange={(e) => setForm({ ...form, color: e.target.value })}
@@ -459,11 +478,30 @@ const Subscriptions = () => {
       {/* TAB 1: PLANS DE SOUSCRIPTION */}
       {activeTab === 'plans' && (
         <>
+          <div className="flex flex-wrap gap-2 bg-white border border-gray-100 rounded-xl p-2 text-xs">
+            {[
+              { id: 'ALL', label: `Tous (${plans.length})` },
+              { id: 'VENDOR', label: `Vendeurs (${plans.filter(p => (p.targetRole || 'VENDOR') === 'VENDOR').length})` },
+              { id: 'FORWARDER', label: `Transitaires (${plans.filter(p => p.targetRole === 'FORWARDER').length})` },
+              { id: 'DELIVERY_AGENT', label: `Livreurs (${plans.filter(p => p.targetRole === 'DELIVERY_AGENT').length})` }
+            ].map((rf) => (
+              <button
+                key={rf.id}
+                type="button"
+                onClick={() => setRoleFilter(rf.id)}
+                className={`px-3 py-1.5 rounded-lg font-bold transition ${
+                  roleFilter === rf.id ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100'
+                }`}
+              >
+                {rf.label}
+              </button>
+            ))}
+          </div>
           {loading ? (
             <div className="flex justify-center py-12">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500"></div>
             </div>
-          ) : plans.length === 0 ? (
+          ) : plans.filter(p => roleFilter === 'ALL' || (p.targetRole || 'VENDOR') === roleFilter).length === 0 ? (
             <div className="bg-white rounded-2xl p-12 text-center border border-gray-100">
               <CreditCard size={44} className="mx-auto text-gray-300 mb-3" />
               <p className="text-gray-500 font-medium mb-4">Aucun plan de souscription configuré.</p>
@@ -474,7 +512,7 @@ const Subscriptions = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-              {plans.map(plan => {
+              {plans.filter(p => roleFilter === 'ALL' || (p.targetRole || 'VENDOR') === roleFilter).map(plan => {
                 const pid = plan._id || plan.id;
                 return (
                   <div key={pid}
@@ -519,7 +557,16 @@ const Subscriptions = () => {
                         </div>
                       </div>
 
-                      <h3 className="font-bold text-gray-800">{plan.name}</h3>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-bold text-gray-800">{plan.name}</h3>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          plan.targetRole === 'FORWARDER' ? 'bg-blue-100 text-blue-700' :
+                          plan.targetRole === 'DELIVERY_AGENT' ? 'bg-emerald-100 text-emerald-700' :
+                          'bg-orange-100 text-orange-700'
+                        }`}>
+                          {plan.targetRole === 'FORWARDER' ? 'Transitaire' : plan.targetRole === 'DELIVERY_AGENT' ? 'Livreur' : 'Vendeur'}
+                        </span>
+                      </div>
                       <p className="text-xs text-gray-500 mt-1 line-clamp-2">{plan.description}</p>
 
                       <div className="mt-3 mb-4">

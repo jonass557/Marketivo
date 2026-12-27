@@ -157,7 +157,7 @@ const getMessages = asyncHandler(async (req, res) => {
 // @route   POST /api/chat/conversations/:id/messages
 // @access  Private
 const sendMessage = asyncHandler(async (req, res) => {
-  const { text, type, attachment, productRef } = req.body;
+  const { text, type, attachment, productRef, audioDuration } = req.body;
 
   const conversation = await Conversation.findById(req.params.id);
   if (!conversation) {
@@ -179,24 +179,36 @@ const sendMessage = asyncHandler(async (req, res) => {
     throw new Error('Cette conversation est bloquée');
   }
 
+  const msgType = type || 'text';
   const message = await Message.create({
     conversation: conversation._id,
     sender: req.user._id,
     text: text || '',
-    type: type || 'text',
+    type: msgType,
+    audioDuration: Number(audioDuration) || 0,
     attachment: attachment || null,
     productRef: productRef || null,
     readBy: [req.user._id]
   });
 
+  const previewText =
+    text ||
+    (msgType === 'audio' ? '🎤 Message vocal' :
+      msgType === 'image' ? '📷 Image' :
+      msgType === 'video' ? '🎥 Vidéo' :
+      msgType === 'call_log' ? '📞 Appel' : '📎 Fichier');
+
   // Mettre à jour la conversation
   conversation.lastMessage = {
-    text: text || (type === 'image' ? '📷 Image' : ''),
+    text: previewText,
     sender: req.user._id,
     createdAt: new Date()
   };
 
   // Incrémenter le compteur de non-lus pour les autres participants
+  if (!conversation.unreadCount || typeof conversation.unreadCount.get !== 'function') {
+    conversation.unreadCount = new Map();
+  }
   conversation.participants.forEach(p => {
     const pid = p.toString();
     if (pid !== req.user._id.toString()) {
@@ -323,11 +335,44 @@ const deleteMessage = asyncHandler(async (req, res) => {
   res.json({ message: 'Message supprimé' });
 });
 
+// @desc    Delete own message (strictly owner only)
+// @route   DELETE /api/chat/messages/:id
+// @access  Private
+const deleteOwnMessage = asyncHandler(async (req, res) => {
+  const message = await Message.findById(req.params.id);
+  if (!message) {
+    res.status(404);
+    throw new Error('Message introuvable');
+  }
+
+  if (message.sender.toString() !== req.user._id.toString()) {
+    res.status(403);
+    throw new Error('Vous ne pouvez supprimer que vos propres messages');
+  }
+
+  message.isDeleted = true;
+  message.deletedBy = req.user._id;
+  message.text = '';
+  message.attachment = null;
+  await message.save();
+
+  const io = req.app.get('io');
+  if (io && message.conversation) {
+    io.to(`chat_${message.conversation}`).emit('messageDeleted', {
+      messageId: message._id,
+      conversationId: message.conversation
+    });
+  }
+
+  res.json({ success: true, messageId: message._id, message: 'Message supprimé' });
+});
+
 module.exports = {
   getOrCreateConversation,
   getMyConversations,
   getMessages,
   sendMessage,
+  deleteOwnMessage,
   getUnreadCount,
   getAllConversationsAdmin,
   toggleBlockConversation,

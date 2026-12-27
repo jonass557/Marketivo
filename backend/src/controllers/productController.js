@@ -204,7 +204,10 @@ const getProducts = asyncHandler(async (req, res) => {
     .limit(parseInt(limit))
     .lean();
 
-  // Calculer la note moyenne pour chaque produit
+  const settingsDoc = await Settings.findById('main').select('exchangeRates').lean();
+  const exchangeRates = settingsDoc?.exchangeRates || {};
+
+  // Calculer la note moyenne pour chaque produit & normaliser le prix XAF si devise étrangère
   let productsWithRating = await Promise.all(products.map(async (product) => {
     const reviews = await Review.find({ product: product._id });
     const reviewCount = reviews.length;
@@ -212,9 +215,19 @@ const getProducts = asyncHandler(async (req, res) => {
       ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviewCount
       : 0;
 
+    const origCurr = String(product.originalCurrency || 'XAF').toUpperCase();
+    const origPrice = Number(product.originalPrice ?? product.price ?? 0);
+    let resolvedPrice = Number(product.price || 0);
+    if (origCurr !== 'XAF' && origPrice > 0 && resolvedPrice === origPrice) {
+      resolvedPrice = convertAmount(origPrice, origCurr, 'XAF', exchangeRates, 0);
+    }
+
     return {
       ...product,
       id: product._id,
+      price: resolvedPrice,
+      originalCurrency: origCurr,
+      originalPrice: origPrice,
       rating: Math.round(rating * 10) / 10,
       reviewCount
     };
@@ -270,6 +283,14 @@ const getProductById = asyncHandler(async (req, res) => {
   const rating = reviewCount > 0
     ? reviews.reduce((sum, r) => sum + r.rating, 0) / reviewCount
     : 0;
+
+  // Normalisation XAF automatique pour fiche produit étrangère
+  const settingsDoc = await Settings.findById('main').select('exchangeRates').lean();
+  const origCurr = String(product.originalCurrency || 'XAF').toUpperCase();
+  const origPrice = Number(product.originalPrice ?? product.price ?? 0);
+  if (origCurr !== 'XAF' && origPrice > 0 && Number(product.price) === origPrice) {
+    product.price = convertAmount(origPrice, origCurr, 'XAF', settingsDoc?.exchangeRates || {}, 0);
+  }
 
   // Produits similaires dans la même catégorie
   const similarProducts = await Product.find({
@@ -331,7 +352,8 @@ const createProduct = asyncHandler(async (req, res) => {
     customsDeclarationMode = 'DAP',
     customsTariffEstimate = 0,
     translations = {},
-    autoTranslate = false
+    autoTranslate = false,
+    shopLocation = null
   } = req.body;
 
   if (!name || !description || !price || !categoryId) {
@@ -398,6 +420,10 @@ const createProduct = asyncHandler(async (req, res) => {
   const priceInXaf = cleanOrigCurr !== 'XAF'
     ? convertAmount(parsedOrigPrice, cleanOrigCurr, 'XAF', settings?.exchangeRates || {}, 0)
     : parseFloat(price);
+  const parsedOldPrice = oldPrice ? parseFloat(oldPrice) : null;
+  const oldPriceInXaf = parsedOldPrice && cleanOrigCurr !== 'XAF'
+    ? convertAmount(parsedOldPrice, cleanOrigCurr, 'XAF', settings?.exchangeRates || {}, 0)
+    : parsedOldPrice;
 
   const computedVolumetric = calculateVolumetricWeight(dimensions || {});
   const resolvedOriginCountry = originCountry || (req.user.role === 'VENDOR' ? (await resolveActiveVendor(req.user))?.originCountry : '') || 'Cameroun';
@@ -430,7 +456,7 @@ const createProduct = asyncHandler(async (req, res) => {
     price: priceInXaf,
     originalCurrency: cleanOrigCurr,
     originalPrice: parsedOrigPrice,
-    oldPrice: oldPrice ? parseFloat(oldPrice) : null,
+    oldPrice: oldPriceInXaf,
     brand: brand || null,
     size: size || null,
     sku: sku || `SKU-${Date.now().toString().slice(-6)}`,
@@ -464,6 +490,16 @@ const createProduct = asyncHandler(async (req, res) => {
     coachingDetails: coachingDetails || {},
     externalProduct: externalProduct || {},
     vendor: vendorId,
+    shopLocation: (shopLocation && typeof shopLocation === 'object' && shopLocation.enabled && shopLocation.lat != null && shopLocation.lng != null)
+      ? {
+          enabled: true,
+          lat: Number(shopLocation.lat),
+          lng: Number(shopLocation.lng),
+          address: String(shopLocation.address || '').trim(),
+          city: String(shopLocation.city || '').trim(),
+          country: String(shopLocation.country || resolvedOriginCountry || '').trim()
+        }
+      : { enabled: false, lat: null, lng: null, address: '', city: '', country: '' },
     visibilityScore,
     moderationStatus: requireModeration ? 'PENDING' : 'APPROVED',
     isApproved: !requireModeration
@@ -494,6 +530,62 @@ const updateProduct = asyncHandler(async (req, res) => {
   }
 
   const updateData = { ...req.body };
+  const settings = await Settings.findById('main').lean();
+
+  if (updateData.categoryId && !updateData.category) {
+    updateData.category = updateData.categoryId;
+  }
+
+  // Toujours recalculer le prix XAF si devise étrangère / prix modifié
+  const effectiveOrigCurr = String(
+    updateData.originalCurrency || existingProduct.originalCurrency || 'XAF'
+  ).toUpperCase().trim();
+
+  if (
+    updateData.originalPrice !== undefined ||
+    updateData.price !== undefined ||
+    updateData.originalCurrency !== undefined
+  ) {
+    const rawOrigPrice =
+      updateData.originalPrice !== undefined && updateData.originalPrice !== null && updateData.originalPrice !== ''
+        ? parseFloat(updateData.originalPrice)
+        : (updateData.price !== undefined
+            ? parseFloat(updateData.price)
+            : (existingProduct.originalPrice ?? existingProduct.price));
+
+    updateData.originalCurrency = effectiveOrigCurr;
+    updateData.originalPrice = rawOrigPrice;
+    updateData.price = effectiveOrigCurr !== 'XAF'
+      ? convertAmount(rawOrigPrice, effectiveOrigCurr, 'XAF', settings?.exchangeRates || {}, 0)
+      : rawOrigPrice;
+  }
+
+  if (updateData.oldPrice !== undefined && updateData.oldPrice !== null && updateData.oldPrice !== '') {
+    const rawOld = parseFloat(updateData.oldPrice);
+    updateData.oldPrice = effectiveOrigCurr !== 'XAF'
+      ? convertAmount(rawOld, effectiveOrigCurr, 'XAF', settings?.exchangeRates || {}, 0)
+      : rawOld;
+  }
+
+  if (updateData.originCountry !== undefined || updateData.productType !== undefined) {
+    const finalType = updateData.productType || existingProduct.productType;
+    const finalOrigin = String(updateData.originCountry ?? existingProduct.originCountry ?? 'Cameroun').trim();
+    updateData.requiresForwarder = finalType !== 'DIGITAL' && finalOrigin.toLowerCase() !== 'cameroun';
+  }
+
+  if (updateData.shopLocation && typeof updateData.shopLocation === 'object') {
+    updateData.shopLocation = updateData.shopLocation.enabled && updateData.shopLocation.lat != null && updateData.shopLocation.lng != null
+      ? {
+          enabled: true,
+          lat: Number(updateData.shopLocation.lat),
+          lng: Number(updateData.shopLocation.lng),
+          address: String(updateData.shopLocation.address || '').trim(),
+          city: String(updateData.shopLocation.city || '').trim(),
+          country: String(updateData.shopLocation.country || updateData.originCountry || existingProduct.originCountry || '').trim()
+        }
+      : { enabled: false, lat: null, lng: null, address: '', city: '', country: '' };
+  }
+
   if (updateData.name && updateData.name !== existingProduct.name) {
     let slug = generateSlug(updateData.name);
     const slugExists = await Product.findOne({ slug, _id: { $ne: id } });

@@ -9,9 +9,11 @@ const Settings = require('../models/Settings');
 const Notification = require('../models/Notification');
 const Dispute = require('../models/Dispute');
 const WalletTransaction = require('../models/WalletTransaction');
+const PlanPayment = require('../models/PlanPayment');
 const generateToken = require('../utils/generateToken');
 const { createNotification } = require('./notificationController');
-const { creditOrderWallets } = require('../services/walletService');
+const { creditOrderWallets, creditAdminWallet, creditDriverDeliveryEarning } = require('../services/walletService');
+const { sendGenericEmailNotification } = require('../services/notificationService');
 const resolveActiveVendor = require('../utils/resolveActiveVendor');
 const {
   formatIkeepayPhone,
@@ -771,7 +773,8 @@ const registerDeliveryDriver = asyncHandler(async (req, res) => {
     vehicleDocsUrl = '',
     vehiclePhotoUrl = '',
     otherDocsUrls = [],
-    payoutAccount = {}
+    payoutAccount = {},
+    planPaymentRef = ''
   } = req.body;
 
   if (!fullName || !phone || !email || !password || !city) {
@@ -845,6 +848,30 @@ const registerDeliveryDriver = asyncHandler(async (req, res) => {
     `${driverUser.fullName} (${driverUser.deliveryProfile.city}${driverUser.deliveryProfile.quarter ? ` - ${driverUser.deliveryProfile.quarter}` : ''}) attend la validation de ses documents.`,
     null
   );
+
+  // Lier paiement d'abonnement préalable si fourni et créditer le portefeuille admin
+  if (planPaymentRef) {
+    const planPayment = await PlanPayment.findOne({ externalReference: planPaymentRef }).populate('plan');
+    if (planPayment && planPayment.status === 'PAID') {
+      planPayment.usedByUser = driverUser._id;
+      planPayment.usedAt = new Date();
+      await planPayment.save();
+
+      const alreadyCredited = await WalletTransaction.findOne({
+        ownerType: 'ADMIN',
+        type: 'SUBSCRIPTION_REVENUE',
+        reference: planPayment.externalReference
+      });
+      if (!alreadyCredited && planPayment.amount > 0) {
+        await creditAdminWallet({
+          type: 'SUBSCRIPTION_REVENUE',
+          amount: planPayment.amount,
+          reference: planPayment.externalReference,
+          description: `Abonnement Livreur "${planPayment.plan?.name || 'Plan'}" - ${driverUser.fullName}`
+        });
+      }
+    }
+  }
 
   const safeObj = driverUser.toObject();
   delete safeObj.password;
@@ -1781,16 +1808,19 @@ const driverCollectAndDeliver = asyncHandler(async (req, res) => {
     await Vendor.findByIdAndUpdate(vId, { $inc: { totalSales: 1, totalRevenue: Math.round(vItemsTotal) } }).catch(() => {});
   }
 
-  // Si paiement électronique vérifié sur plateforme (Option A), créditer automatiquement le portefeuille vendeur & commission admin
+  // Si paiement électronique vérifié sur plateforme (Option A), créditer automatiquement le portefeuille vendeur, livreur & commission admin
   if (autoSettledElectronic && !order.walletCredited) {
     try {
       await creditOrderWallets(order, { digitalOnly: false });
+      await creditDriverDeliveryEarning(order);
       order.localCod.codSettlement.vendorCreditedXaf = netVendorAmountXaf;
       order.localCod.codSettlement.vendorCreditedAt = new Date();
       await order.save();
     } catch (wErr) {
       console.error('Erreur crédit wallet COD vérifié:', wErr);
     }
+  } else if (autoSettledElectronic) {
+    await creditDriverDeliveryEarning(order).catch(() => {});
   }
 
   if (order.user) {
@@ -2293,8 +2323,38 @@ const adminGetLocalCodOverview = asyncHandler(async (req, res) => {
     }
   });
 
+  const driverTransactions = orders
+    .filter((o) => Boolean(o.localDeliveryAgent))
+    .map((o) => {
+      const s = o.localCod?.codSettlement || {};
+      const drv = o.localDeliveryAgent || {};
+      const primaryVendor = o.items?.find((i) => i.vendor)?.vendor || null;
+      return {
+        orderId: o._id,
+        orderNumber: o.orderNumber,
+        buyerId: o.user?._id || null,
+        buyerName: o.user?.fullName || o.guestCheckout?.name || 'Client',
+        buyerEmail: o.user?.email || o.guestCheckout?.email || '',
+        buyerPhone: o.user?.phone || o.phone || '',
+        driverId: drv._id || drv,
+        driverName: drv.fullName || 'Livreur',
+        driverPhone: drv.phone || '',
+        driverCategory: drv.deliveryProfile?.driverCategory || 'INDEPENDENT',
+        vendorName: primaryVendor?.shopName || drv.deliveryProfile?.companyOrShopName || 'Marketivo',
+        totalAmountXaf: Math.round(Number(o.totalAmount || 0)),
+        collectedAmountXaf: Math.round(Number(s.collectedAmountXaf || 0)),
+        driverFeeXaf: Math.round(Number(s.netDriverEarningXaf || s.driverFeeXaf || 0)),
+        commissionAmountXaf: Math.round(Number(s.commissionAmountXaf || o.totalCommission || 0)),
+        paymentChannel: s.paymentChannel || o.paymentMethod || '',
+        remittanceStatus: s.remittanceStatus || 'NOT_COLLECTED',
+        status: o.status,
+        createdAt: o.createdAt
+      };
+    });
+
   res.json({
     orders: orders.map((o) => ({ ...o, id: o._id })),
+    driverTransactions,
     drivers,
     vendors,
     settings,
@@ -2371,13 +2431,31 @@ const adminUpdateLocalDriver = asyncHandler(async (req, res) => {
 
   if (approvalStatus && approvalStatus !== prevStatus) {
     const statusLabels = {
-      APPROVED: 'Votre compte livreur a été validé ! Vous pouvez maintenant recevoir des missions.',
-      REJECTED: `Votre demande d'inscription livreur a été refusée${rejectionReason ? ` (${rejectionReason})` : ''}.`,
+      APPROVED: 'Félicitations ! Votre compte livreur et vos documents KYC ont été validés par l\'administrateur. Vous pouvez maintenant recevoir des missions de livraison.',
+      REJECTED: `Votre dossier KYC livreur a été refusé${rejectionReason ? ` (${rejectionReason})` : ''}.`,
       SUSPENDED: `Votre compte livreur a été suspendu${rejectionReason ? ` (${rejectionReason})` : ''}.`,
       DISABLED: 'Votre compte livreur a été désactivé par l\'administration.'
     };
-    if (statusLabels[approvalStatus]) {
-      await createNotification('SYSTEM', `Statut livreur mis à jour : ${approvalStatus}`, statusLabels[approvalStatus], null, driver._id).catch(() => {});
+    const msg = statusLabels[approvalStatus];
+    if (msg) {
+      const subjectTitle = approvalStatus === 'APPROVED'
+        ? '✅ Compte Livreur & KYC validés - Marketivo'
+        : `Statut compte livreur : ${approvalStatus}`;
+      await createNotification('SYSTEM', subjectTitle, msg, null, driver._id).catch(() => {});
+      if (driver.email) {
+        await sendGenericEmailNotification({
+          to: driver.email,
+          subject: subjectTitle,
+          title: subjectTitle,
+          textBody: msg
+        }).catch(() => {});
+      }
+      const io = req.app.get('io');
+      if (io) {
+        io.to(`user_${driver._id}`).emit('driverStatusUpdated', {
+          approvalStatus: driver.deliveryProfile.approvalStatus
+        });
+      }
     }
   }
 
@@ -2440,10 +2518,11 @@ const adminConfirmCodRemittance = asyncHandler(async (req, res) => {
 
   await order.save();
 
-  // Créditer wallet vendeur + commission admin dans WalletTransaction (idempotent)
+  // Créditer wallet vendeur + livreur + commission admin dans WalletTransaction (idempotent)
   if (!order.walletCredited) {
     await creditOrderWallets(order, { digitalOnly: false });
   }
+  await creditDriverDeliveryEarning(order).catch(() => {});
 
   await notifyOrderVendors(
     order,

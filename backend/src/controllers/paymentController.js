@@ -7,7 +7,10 @@ const Withdrawal = require('../models/Withdrawal');
 const PlanPayment = require('../models/PlanPayment');
 const ShipmentFolder = require('../models/ShipmentFolder');
 const { createNotification } = require('./notificationController');
-const { creditOrderWallets, addPendingEscrowToVendors } = require('../services/walletService');
+const {
+  creditOrderWallets,
+  creditInternationalOrderOnPayment
+} = require('../services/walletService');
 const resolveActiveVendor = require('../utils/resolveActiveVendor');
 const {
   formatIkeepayPhone,
@@ -60,34 +63,23 @@ const finalizePaidOrderSideEffects = async (order, io) => {
   if (!order) return;
 
   if (order.isInternationalOrder) {
-    // Pour l'international : les produits digitaux éventuels sont crédités, mais les marchandises physiques restent en séquestre jusqu'à l'étape 11
+    // Dès confirmation du paiement : le vendeur reçoit immédiatement le montant du produit,
+    // le transitaire reçoit les frais de transit appliqués, et l'admin reçoit ses commissions.
     try {
-      await creditOrderWallets(order, { digitalOnly: true });
-      await addPendingEscrowToVendors(order);
+      await creditInternationalOrderOnPayment(order);
     } catch (wErr) {
-      console.error('Erreur séquestre international paiement:', wErr);
+      console.error('Erreur crédit portefeuilles commande internationale:', wErr);
     }
 
     // Mettre à jour le dossier d'expédition lié et notifier vendeur + transitaire
     try {
       const shipment = await ShipmentFolder.findOne({ order: order._id }).populate('forwarder', 'user companyName');
       if (shipment) {
-        if (shipment.transitPaymentStatus === 'UNPAID') {
-          shipment.transitPaymentStatus = 'ESCROW_HELD';
-          shipment.trackingUpdates.push({
-            status: shipment.status,
-            location: shipment.selectedWarehouse?.city || order.originCountry || 'Origine',
-            note: `Paiement acheteur vérifié et sécurisé en séquestre (${order.totalAmount.toLocaleString('fr-FR')} FCFA). Le vendeur peut préparer le colis.`,
-            actorRole: 'SYSTEM',
-            timestamp: new Date()
-          });
-          await shipment.save();
-        }
         if (shipment.forwarder?.user) {
           await createNotification(
             'SHIPMENT',
             `Paiement validé pour le dossier international ${shipment.folderNumber}`,
-            `Commande #${order.orderNumber} confirmée et séquestrée. Préparation vendeur attendue.`,
+            `Commande #${order.orderNumber} payée et frais de transit crédités dans votre portefeuille. Préparation vendeur attendue.`,
             shipment._id,
             shipment.forwarder.user
           );

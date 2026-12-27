@@ -1,21 +1,24 @@
 import React, { useState, useEffect, useContext } from 'react';
 import {
   Truck, Wallet, Users, Store, Settings as SettingsIcon, CheckCircle,
-  Ban, AlertTriangle, RefreshCw, Download, MapPin, Plus, Trash2
+  Ban, AlertTriangle, RefreshCw, Download, MapPin, Plus, Trash2, MessageCircle, CreditCard, Power
 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import axios from 'axios';
 import API_URL from '../../config/api';
 import AuthContext from '../../context/AuthContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useToast } from '../../context/ToastContext';
+import RichChatWidget from '../../components/RichChatWidget';
 
 const LocalCodAdmin = () => {
   const { user } = useContext(AuthContext);
   const { formatPrice } = useSettings();
   const toast = useToast();
 
-  const [tab, setTab] = useState('orders'); // 'orders' | 'drivers' | 'vendors' | 'rules'
+  const [tab, setTab] = useState('orders'); // 'orders' | 'drivers' | 'transactions' | 'vendors' | 'rules'
   const [driverFilter, setDriverFilter] = useState('ALL'); // 'ALL' | 'PENDING' | 'INDEPENDENT' | 'VENDOR_ATTACHED'
+  const [chatTarget, setChatTarget] = useState(null);
   const [zoneEdits, setZoneEdits] = useState({});
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -186,6 +189,7 @@ const LocalCodAdmin = () => {
 
   const summary = data?.summary || {};
   const orders = data?.orders || [];
+  const driverTransactions = data?.driverTransactions || [];
   const drivers = data?.drivers || [];
   const vendors = data?.vendors || [];
 
@@ -196,7 +200,10 @@ const LocalCodAdmin = () => {
           <h1 className="text-2xl font-black text-gray-900">Pilotage Commandes Locales, COD &amp; Livreurs</h1>
           <p className="text-xs text-gray-500">Rapprochement des encaissements, circuits Option A/B, gestion des livreurs et zones locales.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Link to="/admin/subscriptions?role=DELIVERY_AGENT" className="px-4 py-2 bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 rounded-xl text-xs font-bold flex items-center gap-1.5">
+            <CreditCard size={14} /> Plans Livreurs
+          </Link>
           <button onClick={exportCsv} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5">
             <Download size={14} /> Exporter rapport financier
           </button>
@@ -219,7 +226,8 @@ const LocalCodAdmin = () => {
       <div className="flex flex-wrap gap-2 bg-white border rounded-2xl p-2 text-xs">
         {[
           { id: 'orders', label: `Commandes locales (${orders.length})`, icon: Truck },
-          { id: 'drivers', label: `Livreurs (${drivers.length})`, icon: Users },
+          { id: 'drivers', label: `Livreurs & KYC (${drivers.length})`, icon: Users },
+          { id: 'transactions', label: `Transactions Livreurs (${driverTransactions.length})`, icon: Wallet },
           { id: 'vendors', label: `Circuits Vendeurs (${vendors.length})`, icon: Store },
           { id: 'rules', label: 'Zones, Commissions & Règles COD', icon: SettingsIcon }
         ].map((t) => {
@@ -425,8 +433,20 @@ const LocalCodAdmin = () => {
                           <button type="button" onClick={() => handleUpdateDriver(d._id, { isBanned: !d.isBanned, approvalStatus: d.isBanned ? 'APPROVED' : 'SUSPENDED' })} className="px-2.5 py-1 bg-red-50 text-red-700 rounded-lg font-bold">
                             <Ban size={12} className="inline mr-1" /> {d.isBanned ? 'Réactiver' : 'Suspendre'}
                           </button>
-                          <button type="button" onClick={() => handleUpdateDriver(d._id, { approvalStatus: 'DISABLED' })} className="px-2 py-1 bg-gray-100 text-gray-700 rounded-lg font-bold">
-                            Désactiver
+                          <button type="button" onClick={() => handleUpdateDriver(d._id, { approvalStatus: 'DISABLED' })} className="px-2 py-1 bg-gray-100 text-gray-700 rounded-lg font-bold" title="Désactiver">
+                            <Power size={12} className="inline mr-1" /> Désactiver
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setChatTarget({
+                              recipientId: d._id,
+                              name: d.fullName,
+                              subtitle: dp.ownerVendor ? `Livreur boutique (${dp.ownerVendor.shopName || ''})` : 'Livreur indépendant'
+                            })}
+                            className="px-2.5 py-1 bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-lg font-bold"
+                            title="Discuter par messagerie (texte, vocal, appel)"
+                          >
+                            <MessageCircle size={12} className="inline mr-1" /> Chat
                           </button>
                         </div>
                       </td>
@@ -436,6 +456,53 @@ const LocalCodAdmin = () => {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* TAB 2B : TOUTES LES TRANSACTIONS UTILISATEURS / LIVREURS (Indépendants & Rattachés Boutique) */}
+      {tab === 'transactions' && (
+        <div className="bg-white border rounded-2xl overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead className="bg-gray-50 text-gray-500 border-b">
+              <tr>
+                <th className="p-3 text-left">Commande</th>
+                <th className="p-3 text-left">Acheteur (ID &amp; Contact)</th>
+                <th className="p-3 text-left">Livreur &amp; Type</th>
+                <th className="p-3 text-left">Boutique / Vendeur</th>
+                <th className="p-3 text-right">Montant Commande</th>
+                <th className="p-3 text-right">Gain Livreur</th>
+                <th className="p-3 text-left">Statut</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {driverTransactions.map((tx) => (
+                <tr key={tx.orderId} className="hover:bg-gray-50">
+                  <td className="p-3 font-mono font-bold">#{tx.orderNumber}</td>
+                  <td className="p-3">
+                    <p className="font-bold text-gray-900">{tx.buyerName}</p>
+                    <p className="text-[10px] font-mono text-gray-500">ID: {tx.buyerId || 'Invité'}</p>
+                    <p className="text-[10px] text-gray-500">{tx.buyerEmail || tx.buyerPhone}</p>
+                  </td>
+                  <td className="p-3">
+                    <p className="font-bold text-gray-900">{tx.driverName}</p>
+                    <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${tx.driverCategory === 'VENDOR_ATTACHED' ? 'bg-indigo-100 text-indigo-800' : 'bg-teal-100 text-teal-800'}`}>
+                      {tx.driverCategory === 'VENDOR_ATTACHED' ? 'Livreur Vendeur' : 'Livreur Entreprise'}
+                    </span>
+                  </td>
+                  <td className="p-3 text-gray-700 font-semibold">{tx.vendorName}</td>
+                  <td className="p-3 text-right font-bold">{formatPrice(tx.totalAmountXaf)}</td>
+                  <td className="p-3 text-right font-bold text-emerald-700">{formatPrice(tx.driverFeeXaf)}</td>
+                  <td className="p-3">
+                    <span className="px-2 py-0.5 rounded-full bg-gray-100 font-bold text-[10px]">{tx.status}</span>
+                    <p className="text-[10px] text-gray-400 mt-0.5">{tx.remittanceStatus}</p>
+                  </td>
+                </tr>
+              ))}
+              {driverTransactions.length === 0 && (
+                <tr><td colSpan="7" className="p-8 text-center text-gray-400">Aucune transaction avec livreur enregistrée.</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       )}
 
@@ -563,6 +630,15 @@ const LocalCodAdmin = () => {
           </button>
         </form>
       )}
+
+      {/* CHAT DIRECT ADMIN <-> LIVREUR */}
+      <RichChatWidget
+        isOpen={Boolean(chatTarget)}
+        onClose={() => setChatTarget(null)}
+        recipientId={chatTarget?.recipientId}
+        recipientName={chatTarget?.name || 'Livreur'}
+        recipientSubtitle={chatTarget?.subtitle || ''}
+      />
     </div>
   );
 };

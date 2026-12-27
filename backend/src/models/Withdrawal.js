@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const withdrawalSchema = new mongoose.Schema({
   ownerType: {
     type: String,
-    enum: ['VENDOR', 'ADMIN', 'FORWARDER'],
+    enum: ['VENDOR', 'ADMIN', 'FORWARDER', 'DELIVERY_AGENT'],
     default: 'VENDOR',
     index: true
   },

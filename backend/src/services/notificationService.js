@@ -1,13 +1,66 @@
 const nodemailer = require('nodemailer');
 
-// Configuration email (à personnaliser avec vos identifiants)
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.EMAIL_USER || 'votre-email@gmail.com',
-    pass: process.env.EMAIL_PASS || 'votre-mot-de-passe-app'
+// Configuration email (SMTP générique ou Gmail avec fallback non-bloquant si non configuré)
+const isEmailConfigured = Boolean(process.env.EMAIL_USER && process.env.EMAIL_PASS);
+const transporter = isEmailConfigured
+  ? nodemailer.createTransport(
+      process.env.EMAIL_HOST
+        ? {
+            host: process.env.EMAIL_HOST,
+            port: Number(process.env.EMAIL_PORT) || 587,
+            secure: Number(process.env.EMAIL_PORT) === 465,
+            auth: {
+              user: process.env.EMAIL_USER,
+              pass: process.env.EMAIL_PASS
+            }
+          }
+        : {
+            service: 'gmail',
+            auth: {
+              user: process.env.EMAIL_USER,
+              pass: process.env.EMAIL_PASS
+            }
+          }
+    )
+  : null;
+
+const sendGenericEmailNotification = async ({ to, subject, title, htmlBody, textBody }) => {
+  if (!to || !String(to).includes('@')) {
+    return { success: false, skipped: true, reason: 'Email destinataire manquant' };
   }
-});
+  const safeHtml = htmlBody || `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+      <div style="background: linear-gradient(135deg, #f97316, #ea580c); padding: 20px; color: white;">
+        <h2 style="margin: 0;">${title || subject}</h2>
+      </div>
+      <div style="padding: 20px; color: #1f2937; line-height: 1.6;">
+        ${(textBody || '').replace(/\n/g, '<br/>')}
+      </div>
+      <div style="background: #f9fafb; padding: 12px 20px; color: #6b7280; font-size: 12px;">
+        Marketivo Marketplace Internationale
+      </div>
+    </div>
+  `;
+
+  if (!transporter) {
+    console.log(`[EMAIL LOG - SMTP non configuré] À: ${to} | Sujet: ${subject}`);
+    return { success: true, simulated: true };
+  }
+
+  try {
+    await transporter.sendMail({
+      from: `"Marketivo" <${process.env.EMAIL_USER}>`,
+      to,
+      subject,
+      text: textBody || title || subject,
+      html: safeHtml
+    });
+    return { success: true };
+  } catch (error) {
+    console.error('❌ Erreur envoi email:', error.message);
+    return { success: false, error: error.message };
+  }
+};
 
 // Formater le prix en XAF
 const formatPrice = (price) => {
@@ -110,17 +163,13 @@ TOTAL: ${formatPrice(order.total)}
 const sendEmailNotification = async (adminEmail, order, customer, items) => {
   try {
     const content = generateOrderContent(order, customer, items);
-    
-    await transporter.sendMail({
-      from: `"MyShop" <${process.env.EMAIL_USER}>`,
+    return await sendGenericEmailNotification({
       to: adminEmail,
       subject: content.subject,
-      text: content.text,
-      html: content.html
+      title: content.subject,
+      htmlBody: content.html,
+      textBody: content.text
     });
-    
-    console.log('✅ Email envoyé à:', adminEmail);
-    return { success: true, method: 'email' };
   } catch (error) {
     console.error('❌ Erreur email:', error.message);
     return { success: false, method: 'email', error: error.message };
@@ -181,6 +230,7 @@ const sendOrderNotifications = async (order, customer, items, adminConfig) => {
 
 module.exports = {
   sendEmailNotification,
+  sendGenericEmailNotification,
   generateWhatsAppLink,
   sendOrderNotifications,
   generateOrderContent

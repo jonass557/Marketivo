@@ -41,7 +41,7 @@ const CARRIERS = {
   },
   PARTNER_HUB: {
     code: 'PARTNER_HUB',
-    name: 'Hub Partenaire Douala (Groupage Chine/International → Cameroun)',
+    name: 'Hub Partenaire (Groupage International)',
     baseFeeXaf: 5500,
     perKgXaf: 6500,
     minDays: 8,

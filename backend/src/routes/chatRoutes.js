@@ -5,6 +5,7 @@ const {
   getMyConversations,
   getMessages,
   sendMessage,
+  deleteOwnMessage,
   getUnreadCount,
   getAllConversationsAdmin,
   toggleBlockConversation,
@@ -17,6 +18,7 @@ router.post('/conversations', protect, getOrCreateConversation);
 router.get('/conversations', protect, getMyConversations);
 router.get('/conversations/:id/messages', protect, getMessages);
 router.post('/conversations/:id/messages', protect, sendMessage);
+router.delete('/messages/:id', protect, deleteOwnMessage);
 router.get('/unread', protect, getUnreadCount);
 
 // Routes admin

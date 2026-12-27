@@ -8,10 +8,13 @@ import { INTERNATIONAL_COUNTRIES } from '../../utils/intlFormat';
 import axios from 'axios';
 import API_URL from '../../config/api';
 import AuthContext from '../../context/AuthContext';
+import { useSettings } from '../../context/SettingsContext';
+import ShopMapPicker from '../../components/ShopMapPicker';
 
 const VendorProductForm = () => {
   const { user } = useContext(AuthContext);
   const { vendorData } = useOutletContext();
+  const { settings } = useSettings();
   const navigate = useNavigate();
   const { id } = useParams();
   const isEdit = !!id;
@@ -70,7 +73,8 @@ const VendorProductForm = () => {
       accessType: 'LINK',
       accessUrl: '',
       licenseKeys: []
-    }
+    },
+    shopLocation: { enabled: false, lat: null, lng: null, address: '', city: '', country: '' }
   });
 
   useEffect(() => {
@@ -132,7 +136,8 @@ const VendorProductForm = () => {
           accessType: 'LINK',
           accessUrl: '',
           licenseKeys: []
-        }
+        },
+        shopLocation: data.shopLocation || { enabled: false, lat: null, lng: null, address: '', city: '', country: '' }
       });
     } catch (err) {
       setError('Produit non trouvé');
@@ -654,6 +659,11 @@ const VendorProductForm = () => {
                 className="w-full text-xs px-3.5 py-2.5 border rounded-xl focus:ring-2 focus:ring-orange-500"
                 required
               />
+              {form.originalCurrency && form.originalCurrency !== 'XAF' && Number(form.price) > 0 && (
+                <p className="text-[11px] font-bold text-emerald-700 mt-1">
+                  ≈ {new Intl.NumberFormat('fr-CM').format(Math.round(Number(form.price) * Number(settings?.exchangeRates?.[form.originalCurrency] || 1)))} FCFA (affiché en XAF)
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-bold text-gray-700 mb-1">Prix barré (optionnel)</label>
@@ -1076,6 +1086,13 @@ const VendorProductForm = () => {
             </div>
           </div>
         )}
+
+        {/* LOCALISATION FACULTATIVE SUR CARTE GRATUITE */}
+        <ShopMapPicker
+          value={form.shopLocation}
+          onChange={(loc) => setForm((prev) => ({ ...prev, shopLocation: loc }))}
+          title="Localisation réelle de votre boutique sur la carte"
+        />
 
         <button
           type="submit"

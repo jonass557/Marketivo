@@ -253,12 +253,15 @@ const orderSchema = new mongoose.Schema({
   internationalBreakdown: {
     itemsSubtotal: { type: Number, default: 0 },
     internationalShippingFee: { type: Number, default: 0 },
+    forwarderFeeNet: { type: Number, default: 0 },
+    platformTransitCommission: { type: Number, default: 0 },
     estimatedCustomsFee: { type: Number, default: 0 },
     localDeliveryFee: { type: Number, default: 0 },
     insuranceFee: { type: Number, default: 0 },
     serviceFee: { type: Number, default: 0 },
     customsDueAtArrivalNote: { type: String, default: '' }
   },
+  forwarderWalletCredited: { type: Boolean, default: false },
   forwarder: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Forwarder',
@@ -432,6 +435,7 @@ const orderSchema = new mongoose.Schema({
         default: 'PENDING_VALIDATION'
       },
       driverPaidAt: Date,
+      driverPayoutCredited: { type: Boolean, default: false },
       netVendorAmountXaf: { type: Number, default: 0 },
       collectedAmountXaf: { type: Number, default: 0 },
       paymentChannel: {

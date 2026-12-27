@@ -137,6 +137,57 @@ io.on('connection', (socket) => {
     socket.to(`chat_${conversationId}`).emit('messagesRead', { conversationId, userId });
   });
 
+  // WebRTC Appels Audio & Vidéo temps réel (Signalisation)
+  socket.on('call:offer', ({ toUserId, fromUserId, fromName, conversationId, callType, offer }) => {
+    if (toUserId) {
+      io.to(`user_${toUserId}`).emit('call:offer', {
+        fromUserId: fromUserId || socket.userId,
+        fromName: fromName || 'Utilisateur',
+        conversationId,
+        callType: callType === 'video' ? 'video' : 'audio',
+        offer
+      });
+    }
+  });
+
+  socket.on('call:answer', ({ toUserId, fromUserId, conversationId, answer }) => {
+    if (toUserId) {
+      io.to(`user_${toUserId}`).emit('call:answer', {
+        fromUserId: fromUserId || socket.userId,
+        conversationId,
+        answer
+      });
+    }
+  });
+
+  socket.on('call:ice-candidate', ({ toUserId, candidate }) => {
+    if (toUserId && candidate) {
+      io.to(`user_${toUserId}`).emit('call:ice-candidate', {
+        fromUserId: socket.userId,
+        candidate
+      });
+    }
+  });
+
+  socket.on('call:reject', ({ toUserId, conversationId, reason }) => {
+    if (toUserId) {
+      io.to(`user_${toUserId}`).emit('call:reject', {
+        fromUserId: socket.userId,
+        conversationId,
+        reason: reason || 'Appel refusé'
+      });
+    }
+  });
+
+  socket.on('call:end', ({ toUserId, conversationId }) => {
+    if (toUserId) {
+      io.to(`user_${toUserId}`).emit('call:end', {
+        fromUserId: socket.userId,
+        conversationId
+      });
+    }
+  });
+
   socket.on('disconnect', async () => {
     const userId = socket.userId;
     if (userId) {

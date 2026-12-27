@@ -233,7 +233,7 @@ const ForwardersList = () => {
                   <div className="p-6 flex-grow flex flex-col justify-between">
                     <div>
                       <p className="text-gray-600 text-sm line-clamp-2 mb-4">
-                        {fwd.description || 'Spécialiste du fret aérien et maritime vers le Cameroun avec dédouanement complet inclus.'}
+                        {fwd.description || 'Spécialiste du fret aérien et maritime international avec assistance douanière complète incluse.'}
                       </p>
 
                       {/* Entrepôts en Chine */}

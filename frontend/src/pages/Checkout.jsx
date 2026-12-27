@@ -82,10 +82,15 @@ const Checkout = () => {
   const [intlQuote, setIntlQuote] = useState(null);
   const [gdprConsent, setGdprConsent] = useState(true);
   
-  // Charger les données sauvegardées depuis localStorage
+  const userScopeKey = user?.id || user?._id || 'guest';
+
+  // Charger les données sauvegardées depuis localStorage (isolé par utilisateur)
   const getSavedFormData = () => {
     try {
-      const saved = localStorage.getItem('checkoutFormData');
+      if (localStorage.getItem('checkoutFormData')) {
+        localStorage.removeItem('checkoutFormData');
+      }
+      const saved = localStorage.getItem(`checkoutFormData_${userScopeKey}`);
       if (saved) {
         return JSON.parse(saved);
       }
@@ -94,6 +99,12 @@ const Checkout = () => {
     }
     return null;
   };
+
+  useEffect(() => {
+    if (user?.country || user?.originCountry) {
+      setDestinationCountry(user.country || user.originCountry);
+    }
+  }, [user?.country, user?.originCountry]);
 
   const savedData = getSavedFormData();
   
@@ -260,14 +271,52 @@ const Checkout = () => {
     return () => clearTimeout(timer);
   }, [cartItems, destinationCountry, carrier, customsMode, deliveryMethod, isDigitalOnly]);
 
-  // Calcul frais de livraison locale & internationale (Étape 3)
+  // Calcul frais de livraison locale & transitaire international (Étape 3)
+  const selectedForwarderObj = (!isExternalForwarder && !autoAssignForwarder)
+    ? forwardersList.find((f) => f._id === selectedForwarderId)
+    : (autoAssignForwarder ? forwardersList[0] : null);
+
+  const computeForwarderBreakdown = (fwd) => {
+    if (!fwd) return null;
+    const route = (fwd.routes || []).find(r => r.mode === forwarderTransportMode) || fwd.routes?.[0];
+    const billableKg = Math.max(
+      1,
+      Number(intlQuote?.billableWeightKg || 0),
+      cartItems.reduce((acc, it) => acc + ((Number(it.weight) || 0.5) * (Number(it.quantity) || 1)), 0)
+    );
+    const baseFreight = route
+      ? Math.max(Number(route.minBillingAmount) || 0, Math.round(billableKg * (Number(route.pricePerKg) || 7500)))
+      : (intlQuote?.shippingFeeXaf || 8500);
+    const packagingFee = Number(fwd.extraFeesConfig?.packagingFeeXaf || 0);
+    const customsHandling = Number(fwd.extraFeesConfig?.customsHandlingFeeXaf || 0);
+    const forwarderNet = Math.round(baseFreight + packagingFee + customsHandling);
+    const commPct = Number(fwd.commissionRate ?? settings?.forwarderCommissionPercentage ?? 5);
+    const platformTransitCommission = Math.round((forwarderNet * commPct) / 100);
+    return {
+      route,
+      baseFreight,
+      packagingFee,
+      customsHandling,
+      forwarderNet,
+      platformTransitCommission,
+      totalWithCommission: forwarderNet + platformTransitCommission
+    };
+  };
+
+  const activeForwarderBreakdown = (isIntlCheckout && !isExternalForwarder)
+    ? computeForwarderBreakdown(selectedForwarderObj)
+    : null;
+
   const getLocalDeliveryCost = () => {
-    if (isDigitalOnly || !deliveryMethod) return 0;
+    if (isDigitalOnly || isIntlCheckout || !deliveryMethod) return 0;
     const selectedMode = deliveryModeOptions.find(m => m.key === deliveryMethod);
     return selectedMode ? Number(selectedMode.price || 0) : 0;
   };
   const getCalculatedShipping = () => {
     if (isDigitalOnly) return 0;
+    if (isIntlCheckout && activeForwarderBreakdown) {
+      return activeForwarderBreakdown.totalWithCommission;
+    }
     if (isIntlCheckout && intlQuote?.shippingFeeXaf > 0) {
       return intlQuote.shippingFeeXaf;
     }
@@ -275,20 +324,23 @@ const Checkout = () => {
   };
 
   const enableShipping = !isDigitalOnly && settings?.enableShipping !== false;
-  const localDeliveryFee = enableShipping && isIntlCheckout ? getLocalDeliveryCost() : 0;
+  const localDeliveryFee = 0; // Séparé strictement : pas de livraison locale combinée sur l'écran international
   const shippingCost = enableShipping ? getCalculatedShipping() : 0;
   const subtotal = cartTotal;
   const discountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, subtotal) : 0;
   const intlCustomsCharged = isIntlCheckout ? (intlQuote?.dutyChargedAtCheckoutXaf || 0) : 0;
   const intlCrossBorderFee = isIntlCheckout ? (intlQuote?.crossBorderFeeXaf || 0) : 0;
   const serviceFee = (!isDigitalOnly && isIntlCheckout) ? Number(settings?.intlServiceFeeXaf || 0) : 0;
-  const insuranceFee = (!isDigitalOnly && isIntlCheckout && insuranceSelected) ? Math.round((subtotal * 2.5) / 100) : 0;
+  const insuranceRatePct = selectedForwarderObj?.extraFeesConfig?.insurancePercentage ?? 2.5;
+  const insuranceFee = (!isDigitalOnly && isIntlCheckout && insuranceSelected) ? Math.round((subtotal * insuranceRatePct) / 100) : 0;
   const total = Math.max(0, subtotal - discountAmount) + shippingCost + localDeliveryFee + intlCustomsCharged + intlCrossBorderFee + serviceFee + insuranceFee;
 
-  // Sauvegarder les données du formulaire dans localStorage à chaque modification
+  // Sauvegarder les données du formulaire dans localStorage isolé par utilisateur
   useEffect(() => {
-    localStorage.setItem('checkoutFormData', JSON.stringify(formData));
-  }, [formData]);
+    try {
+      localStorage.setItem(`checkoutFormData_${userScopeKey}`, JSON.stringify(formData));
+    } catch (_) {}
+  }, [formData, userScopeKey]);
 
   // Charger les moyens de paiement et transitaires disponibles
   useEffect(() => {
@@ -297,14 +349,15 @@ const Checkout = () => {
 
     // Vérifier si on revient d'une redirection payment_link iKeepay (Wave / Orange)
     try {
-      const pendingRaw = localStorage.getItem('pendingIkeepayOrder');
+      const pendingRaw = localStorage.getItem(`pendingIkeepayOrder_${userScopeKey}`) || localStorage.getItem('pendingIkeepayOrder');
       if (pendingRaw) {
         const pending = JSON.parse(pendingRaw);
-        if (pending?.reference) {
+        if (pending?.reference && (!pending.userId || String(pending.userId) === String(userScopeKey))) {
           const config = user?.token ? { headers: { Authorization: `Bearer ${user.token}` } } : {};
           axios.get(`${API_URL}/api/payments/ikeepay/verify/${pending.reference}`, config)
             .then(({ data }) => {
               if (data.isPaid === true || data.status === 'completed') {
+                localStorage.removeItem(`pendingIkeepayOrder_${userScopeKey}`);
                 localStorage.removeItem('pendingIkeepayOrder');
                 setCreatedOrderId(data.orderId || pending.orderId);
                 setOrderSuccess({ order: { id: data.orderId || pending.orderId } });
@@ -366,13 +419,13 @@ const Checkout = () => {
     }
   };
 
-  // Si le panier passe à digital pendant la session checkout, exclure immédiatement le paiement à la livraison
+  // Si le panier passe à digital ou international pendant la session checkout, exclure immédiatement le paiement à la livraison
   useEffect(() => {
-    if (hasDigitalItems && formData.paymentMethod === 'cod') {
+    if ((hasDigitalItems || isIntlCheckout) && formData.paymentMethod === 'cod') {
       const firstOnline = paymentMethods.find(m => m.id !== 'cod' && m.type !== 'cash');
       setFormData(prev => ({ ...prev, paymentMethod: firstOnline ? firstOnline.id : '' }));
     }
-  }, [hasDigitalItems, formData.paymentMethod, paymentMethods]);
+  }, [hasDigitalItems, isIntlCheckout, formData.paymentMethod, paymentMethods]);
 
   const handleChange = (e) => {
     const newFormData = { ...formData, [e.target.name]: e.target.value };
@@ -404,7 +457,7 @@ const Checkout = () => {
       setError('Veuillez sélectionner votre ville');
       return;
     }
-    if (!isDigitalOnly && deliveryModeOptions.length > 0 && !deliveryMethod) {
+    if (!isDigitalOnly && !isIntlCheckout && deliveryModeOptions.length > 0 && !deliveryMethod) {
       setError('Veuillez sélectionner un mode de livraison physique');
       return;
     }
@@ -669,7 +722,7 @@ const Checkout = () => {
 
       if (data.payment_link) {
         // Redirection vers le lien de paiement externe (Wave ou Orange web)
-        localStorage.setItem('pendingIkeepayOrder', JSON.stringify({ orderId, reference: data.external_reference }));
+        localStorage.setItem(`pendingIkeepayOrder_${userScopeKey}`, JSON.stringify({ orderId, reference: data.external_reference, userId: userScopeKey }));
         setIkeepayReference(data.external_reference);
         setIkeepayStatus('pending');
         setIkeepayModalOpen(true);
@@ -1370,8 +1423,8 @@ const Checkout = () => {
                 </div>
               </div>
 
-              {/* Mode de livraison physique (Cahier des charges 4.5) */}
-              {!isDigitalOnly && (
+              {/* Mode de livraison physique (uniquement pour commande locale dans le même pays que le vendeur) */}
+              {!isDigitalOnly && !isIntlCheckout && (
                 <div className="bg-white rounded-xl shadow p-6">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <h2 className="text-lg font-bold flex items-center gap-2">
@@ -1462,7 +1515,7 @@ const Checkout = () => {
                         <option value="FEDEX">FedEx International Priority (4-7 jours)</option>
                         <option value="UPS">UPS Worldwide Expedited (4-8 jours)</option>
                         <option value="EMS">EMS / Poste Nationale (10-21 jours)</option>
-                        <option value="PARTNER_HUB">Hub Partenaire Douala (Groupage, 8-15 jours)</option>
+                        <option value="PARTNER_HUB">Hub Partenaire (Groupage International, 8-15 jours)</option>
                       </select>
                       {intlQuote?.billableWeightKg > 0 && (
                         <p className="text-[11px] text-gray-500 mt-1">
@@ -1579,13 +1632,15 @@ const Checkout = () => {
                           <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                             {forwardersList.map(fwd => {
                               const matchingRoute = (fwd.routes || []).find(r => r.mode === forwarderTransportMode) || fwd.routes?.[0];
+                              const bd = computeForwarderBreakdown(fwd);
+                              const wh = fwd.warehouses?.[0];
                               const isSelected = selectedForwarderId === fwd._id;
                               return (
                                 <button
                                   type="button"
                                   key={fwd._id}
                                   onClick={() => setSelectedForwarderId(fwd._id)}
-                                  className={`w-full text-left p-3 rounded-xl border-2 transition text-xs space-y-1 ${
+                                  className={`w-full text-left p-3 rounded-xl border-2 transition text-xs space-y-1.5 ${
                                     isSelected ? 'border-blue-600 bg-blue-50/70' : 'border-gray-200 hover:border-blue-300'
                                   }`}
                                 >
@@ -1596,18 +1651,30 @@ const Checkout = () => {
                                         <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px]">✓ Vérifié</span>
                                       )}
                                     </span>
-                                    <span className="font-bold text-amber-600">
-                                      ★ {Number(fwd.rating || 5).toFixed(1)} ({fwd.totalReviews || 0} avis)
-                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-extrabold text-blue-700">
+                                        Total transit : {formatPrice(bd?.totalWithCommission || 0)}
+                                      </span>
+                                      <span className="font-bold text-amber-600">
+                                        ★ {Number(fwd.rating || 5).toFixed(1)}
+                                      </span>
+                                    </div>
                                   </div>
                                   <p className="text-[11px] text-gray-600">
                                     Trajet : <strong>{matchingRoute?.originCountry || primaryOriginCountry} ➔ {matchingRoute?.destinationCountry || destinationCountry}</strong>
                                     {' • '}Tarif : <strong>{matchingRoute ? `${formatPrice(matchingRoute.pricePerKg)}/kg` : 'Sur devis'}</strong>
                                     {' • '}Délai : <strong>{matchingRoute ? `${matchingRoute.estimatedDaysMin}-${matchingRoute.estimatedDaysMax} j` : `${fwd.avgDeliveryDays || 10} j`}</strong>
                                   </p>
+                                  {bd && (
+                                    <p className="text-[11px] text-indigo-800 bg-indigo-50/80 px-2 py-1 rounded">
+                                      Fret : <strong>{formatPrice(bd.baseFreight)}</strong>
+                                      {bd.packagingFee > 0 ? ` + Emballage : ${formatPrice(bd.packagingFee)}` : ''}
+                                      {bd.customsHandling > 0 ? ` + Douane : ${formatPrice(bd.customsHandling)}` : ''}
+                                      {` + Commission plateforme : ${formatPrice(bd.platformTransitCommission)}`}
+                                    </p>
+                                  )}
                                   <p className="text-[11px] text-gray-500">
-                                    Services : {(fwd.services || []).includes('CUSTOMS_CLEARING') || matchingRoute?.includesCustoms ? 'Dédouanement inclus • ' : ''}
-                                    Domicile &amp; Retrait agence • Entrepôt : {fwd.warehouses?.[0]?.city || 'Guangzhou'}
+                                    📍 Entrepôt réel : <strong>{wh?.name || fwd.companyName}</strong> — {wh?.address || fwd.headquarters?.address || 'Hub logistique'}, {wh?.city || fwd.headquarters?.city || ''}, {wh?.country || primaryOriginCountry} {wh?.contactPhone ? `(${wh.contactPhone})` : ''}
                                   </p>
                                 </button>
                               );
@@ -1691,9 +1758,14 @@ const Checkout = () => {
                     ⚡ <strong>Produits digitaux dans votre panier :</strong> le paiement à la livraison est désactivé. Réglez par Mobile Money ou paiement en ligne pour recevoir vos accès instantanément.
                   </div>
                 )}
+                {isIntlCheckout && (
+                  <div className="mb-4 p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900">
+                    🌍 <strong>Commande internationale ({primaryOriginCountry} ➔ {destinationCountry}) :</strong> la livraison locale et le paiement à la livraison sont désactivés car le vendeur se trouve dans un autre pays. Réglez en ligne par Mobile Money ou carte bancaire internationale.
+                  </div>
+                )}
 
                 {(() => {
-                  const visiblePaymentMethods = hasDigitalItems
+                  const visiblePaymentMethods = (hasDigitalItems || isIntlCheckout)
                     ? paymentMethods.filter(m => m.id !== 'cod' && m.type !== 'cash')
                     : paymentMethods;
                   return visiblePaymentMethods.length === 0 ? (
@@ -1846,7 +1918,7 @@ const Checkout = () => {
               <div className="lg:hidden">
                 <button
                   type="submit"
-                  disabled={loading || paymentLoading || !formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod}
+                  disabled={loading || paymentLoading || !formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && !isIntlCheckout && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod}
                   className="w-full bg-orange-500 hover:bg-orange-600 text-white py-4 rounded-xl font-bold text-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                   {loading || paymentLoading ? (
@@ -2026,7 +2098,7 @@ const Checkout = () => {
               {/* Bouton de validation (desktop) */}
               <button
                 onClick={handleSubmit}
-                disabled={loading || paymentLoading || !formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod}
+                disabled={loading || paymentLoading || !formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && !isIntlCheckout && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod}
                 className="hidden lg:flex w-full mt-6 bg-orange-500 hover:bg-orange-600 text-white py-4 rounded-xl font-bold text-lg disabled:opacity-50 disabled:cursor-not-allowed items-center justify-center gap-2"
               >
                 {loading || paymentLoading ? (
@@ -2039,7 +2111,7 @@ const Checkout = () => {
                 )}
               </button>
 
-              {(!formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod) && (
+              {(!formData.fullName || !formData.email || !formData.phone || (!isDigitalOnly && !formData.address) || (!isDigitalOnly && !isIntlCheckout && deliveryModeOptions.length > 0 && !deliveryMethod) || !formData.paymentMethod) && (
                 <p className="text-xs text-red-500 text-center mt-2">
                   Veuillez remplir tous les champs obligatoires
                 </p>

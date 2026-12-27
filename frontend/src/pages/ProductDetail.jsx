@@ -4,7 +4,7 @@ import {
   Star, Heart, ShoppingCart, Truck, Shield, RotateCcw, Minus, Plus,
   ChevronRight, Share2, MessageCircle, Facebook, Copy, Check, Loader,
   User, ExternalLink, ArrowLeft, Zap, Download, FileText, Play, Video,
-  BookOpen, Calendar, Clock, MapPin, Tag, ChevronDown, ChevronUp, X, Plane, Globe
+  BookOpen, Calendar, Clock, MapPin, Tag, ChevronDown, ChevronUp, X, Plane, Globe, CreditCard
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../config/api';
@@ -13,6 +13,8 @@ import AuthContext from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { useSettings } from '../context/SettingsContext';
 import { FALLBACK_IMAGE_SVG, safeImage } from '../data/defaultData';
+import ShopMapPicker from '../components/ShopMapPicker';
+import RichChatWidget from '../components/RichChatWidget';
 
 const ProductDetail = () => {
   const { id } = useParams();
@@ -47,6 +49,7 @@ const ProductDetail = () => {
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Contrefaçon suspectée');
   const [reportDesc, setReportDesc] = useState('');
+  const [chatModalOpen, setChatModalOpen] = useState(false);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -214,6 +217,15 @@ const ProductDetail = () => {
     toast.success(`${product.name} ajouté au panier !`);
   };
 
+  const handlePayNow = () => {
+    const itemToAdd = {
+      ...product,
+      selectedVariant: selectedVariant || null
+    };
+    addToCart(itemToAdd, quantity);
+    navigate('/checkout');
+  };
+
   const getVideoEmbedUrl = (url) => {
     if (!url) return null;
     if (url.includes('youtube.com/watch?v=')) {
@@ -367,12 +379,20 @@ const ProductDetail = () => {
                         <MessageCircle size={15} />
                       </a>
                     )}
-                    <Link
-                      to={user ? `/messages?vendor=${product.vendor.userId || product.vendor.user}` : '/login'}
-                      className="text-xs bg-orange-50 text-orange-700 hover:bg-orange-100 font-bold px-3 py-1.5 rounded-xl transition-colors"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!user?.token) {
+                          toast.info('Connectez-vous pour discuter avec le vendeur');
+                          navigate(`/login?redirect=/product/${encodeURIComponent(product.slug || product._id || id)}`);
+                          return;
+                        }
+                        setChatModalOpen(true);
+                      }}
+                      className="text-xs bg-orange-50 text-orange-700 hover:bg-orange-100 font-bold px-3 py-1.5 rounded-xl transition-colors flex items-center gap-1"
                     >
-                      Chat
-                    </Link>
+                      <MessageCircle size={13} /> Chat
+                    </button>
                   </div>
                 </div>
               )}
@@ -600,11 +620,11 @@ const ProductDetail = () => {
               )}
 
               {/* BOUTONS D'ACHAT & ACTIONS */}
-              <div className="flex items-center gap-3 pt-3">
+              <div className="flex flex-wrap items-center gap-2.5 pt-3">
                 <button
                   type="button"
                   onClick={handleAddToCart}
-                  className={`flex-1 py-3.5 px-6 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99] text-white ${
+                  className={`flex-1 min-w-[165px] py-3.5 px-5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99] text-white ${
                     isDigital
                       ? 'bg-gradient-to-r from-purple-600 to-indigo-600 shadow-purple-200 hover:from-purple-700 hover:to-indigo-700'
                       : 'bg-orange-500 hover:bg-orange-600 shadow-orange-200'
@@ -612,7 +632,7 @@ const ProductDetail = () => {
                 >
                   {isDigital ? (
                     <>
-                      <Download size={18} /> Acheter & Accéder instantanément
+                      <Download size={18} /> Ajouter au panier
                     </>
                   ) : (
                     <>
@@ -623,8 +643,16 @@ const ProductDetail = () => {
 
                 <button
                   type="button"
+                  onClick={handlePayNow}
+                  className="flex-1 min-w-[165px] py-3.5 px-5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99] text-white bg-emerald-600 hover:bg-emerald-700 shadow-emerald-200"
+                >
+                  <CreditCard size={18} /> Payer maintenant
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setShowShareMenu(!showShareMenu)}
-                  className="p-3 border border-gray-200 text-gray-700 hover:bg-gray-50 rounded-2xl transition-colors relative"
+                  className="p-3.5 border border-gray-200 text-gray-700 hover:bg-gray-50 rounded-2xl transition-colors relative"
                   title="Partager ce produit"
                 >
                   <Share2 size={18} />
@@ -751,6 +779,13 @@ const ProductDetail = () => {
             {product.description}
           </div>
         </div>
+
+        {/* LOCALISATION BOUTIQUE SUR CARTE (uniquement si renseignée par le vendeur) */}
+        {product.shopLocation?.enabled && product.shopLocation?.lat != null && (
+          <div className="mt-8">
+            <ShopMapPicker value={product.shopLocation} readOnly />
+          </div>
+        )}
 
         {/* Section Avis Clients */}
         <div className="mt-8 bg-white rounded-3xl border border-gray-100 p-6 sm:p-8 shadow-sm space-y-6">
@@ -936,6 +971,16 @@ const ProductDetail = () => {
           </div>
         </div>
       )}
+      {/* MODAL CHAT RICHE DIRECT VENDEUR (Texte, Vocaux, Émojis, Appels Audio/Vidéo) */}
+      <RichChatWidget
+        isOpen={chatModalOpen}
+        onClose={() => setChatModalOpen(false)}
+        recipientId={product?.vendor?.userId || product?.vendor?.user?._id || product?.vendor?.user}
+        recipientName={product?.vendor?.shopName || 'Vendeur'}
+        recipientSubtitle={product?.vendor?.country || 'Vendeur vérifié'}
+        productId={product?._id || product?.id}
+        productName={product?.name || ''}
+      />
     </div>
   );
 };

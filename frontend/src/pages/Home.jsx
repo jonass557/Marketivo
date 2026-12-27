@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronLeft, ChevronRight, Truck, Shield, Headphones, CreditCard, Zap, ChevronDown, Calendar, User, ArrowRight, Store, TrendingUp, Users, Package, Star, CheckCircle, Sparkles, Award, MapPin, Box } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Truck, Shield, Headphones, CreditCard, Zap, ChevronDown, Calendar, User, ArrowRight, Store, TrendingUp, Users, Package, Star, CheckCircle, Sparkles, Award, MapPin, Box, Plane } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import ProductCard from '../components/ProductCard';
 import { useSettings } from '../context/SettingsContext';
@@ -258,9 +258,13 @@ const Home = () => {
                   className="inline-flex items-center gap-2 bg-white text-orange-600 font-bold px-6 py-3 rounded-xl hover:bg-orange-50 transition-all shadow-lg hover:scale-105 animate-pulse-glow">
                   <Package size={18} /> Explorer la boutique
                 </Link>
-                <Link to="/pricing"
-                  className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-sm border border-white/40 text-white font-semibold px-6 py-3 rounded-xl hover:bg-white/30 transition-all">
+                <Link to="/pricing?role=VENDOR"
+                  className="inline-flex items-center gap-2 bg-white/20 backdrop-blur-sm border border-white/40 text-white font-semibold px-5 py-3 rounded-xl hover:bg-white/30 transition-all">
                   <Store size={18} /> Devenir Vendeur
+                </Link>
+                <Link to="/pricing?role=FORWARDER"
+                  className="inline-flex items-center gap-2 bg-blue-700/80 backdrop-blur-sm border border-blue-300/40 text-white font-semibold px-5 py-3 rounded-xl hover:bg-blue-700 transition-all shadow-md">
+                  <Plane size={18} /> Devenir Transitaire
                 </Link>
               </div>
             </div>

@@ -208,7 +208,7 @@ const forwarderSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['PENDING', 'APPROVED', 'SUSPENDED', 'REJECTED'],
+    enum: ['PENDING', 'APPROVED', 'SUSPENDED', 'REJECTED', 'DISABLED'],
     default: 'PENDING'
   },
 

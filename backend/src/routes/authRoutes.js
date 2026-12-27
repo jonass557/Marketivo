@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
-const { loginUser, registerUser, loginAdmin, forgotPassword, resetPassword, sendPhoneOtp, verifyPhoneOtp } = require('../controllers/authController');
+const { loginUser, registerUser, detectCountry, loginAdmin, forgotPassword, resetPassword, sendPhoneOtp, verifyPhoneOtp } = require('../controllers/authController');
 
+router.get('/detect-country', detectCountry);
 router.post('/register', registerUser);
 router.post('/login', loginUser);
 router.post('/admin/login', loginAdmin);

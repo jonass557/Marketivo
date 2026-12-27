@@ -30,6 +30,58 @@ const DeliverySecondaryTabs = ({
   const dp = dashboard?.driverProfile || {};
   const cfg = { headers: { Authorization: `Bearer ${token}` } };
 
+  // Portefeuille & Retrait Livreur
+  const [driverWalletData, setDriverWalletData] = useState({ wallet: { balance: 0, totalEarned: 0, totalWithdrawn: 0 }, withdrawals: [], approvalStatus: dp.approvalStatus || 'PENDING' });
+  const [withdrawForm, setWithdrawForm] = useState({ amount: '', operator: 'MTN', phoneNumber: driverUser.phone || dp.payoutAccount?.accountNumber || '', notes: '' });
+  const [withdrawFeePreview, setWithdrawFeePreview] = useState(null);
+  const [withdrawing, setWithdrawing] = useState(false);
+
+  const loadDriverWallet = async () => {
+    if (!token) return;
+    try {
+      const { data } = await axios.get(`${API_URL}/api/wallet/driver`, cfg);
+      setDriverWalletData(data || {});
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    if (section === 'earnings') {
+      loadDriverWallet();
+    }
+  }, [section]);
+
+  useEffect(() => {
+    const amt = Number(withdrawForm.amount || 0);
+    if (!token || amt < 500) {
+      setWithdrawFeePreview(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      axios.post(`${API_URL}/api/wallet/fee-preview`, {
+        amount: amt,
+        operator: withdrawForm.operator,
+        targetRole: 'DELIVERY_AGENT'
+      }, cfg).then(({ data }) => setWithdrawFeePreview(data)).catch(() => {});
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [withdrawForm.amount, withdrawForm.operator, token]);
+
+  const handleRequestDriverWithdrawal = async (e) => {
+    e.preventDefault();
+    try {
+      setWithdrawing(true);
+      await axios.post(`${API_URL}/api/wallet/driver/withdraw`, withdrawForm, cfg);
+      toast.success('Demande de retrait livreur enregistrée !');
+      setWithdrawForm((p) => ({ ...p, amount: '', notes: '' }));
+      await loadDriverWallet();
+      onReload();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur lors de la demande de retrait');
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
   // Reversements state
   const [remitSelectedIds, setRemitSelectedIds] = useState([]);
   const [remitRef, setRemitRef] = useState('');
@@ -407,6 +459,100 @@ const DeliverySecondaryTabs = ({
             </p>
           </div>
           <span className="px-3 py-1 bg-white/15 rounded-full font-bold">Fréquence paiement : {remun.payoutFrequency || 'WEEKLY'}</span>
+        </div>
+
+        {/* PORTEFEUILLE & DEMANDE DE RETRAIT LIVREUR */}
+        <div className="bg-white border border-emerald-200 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+            <div>
+              <h3 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
+                <Wallet size={16} className="text-emerald-600" /> Mon Portefeuille &amp; Retraits Mobile Money
+              </h3>
+              <p className="text-xs text-slate-500">Retirez vos gains de livraison vers MTN MoMo, Orange Money ou virement.</p>
+            </div>
+            <div className="flex gap-3 text-xs">
+              <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200">
+                <span className="text-emerald-800 block text-[10px] font-bold">Solde retirable</span>
+                <strong className="text-base text-emerald-700">{formatPrice(driverWalletData?.wallet?.balance || 0)}</strong>
+              </div>
+              <div className="px-3 py-2 rounded-xl bg-slate-50 border">
+                <span className="text-slate-500 block text-[10px] font-bold">Déjà retiré</span>
+                <strong className="text-base text-slate-800">{formatPrice(driverWalletData?.wallet?.totalWithdrawn || 0)}</strong>
+              </div>
+            </div>
+          </div>
+
+          {dp.approvalStatus !== 'APPROVED' ? (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 font-semibold">
+              ⚠️ Votre compte et vos documents KYC doivent être validés par l&apos;administrateur avant de pouvoir effectuer un retrait.
+            </div>
+          ) : (
+            <form onSubmit={handleRequestDriverWithdrawal} className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Montant (FCFA, min 500)</label>
+                <input
+                  type="number"
+                  min="500"
+                  required
+                  value={withdrawForm.amount}
+                  onChange={(e) => setWithdrawForm((p) => ({ ...p, amount: e.target.value }))}
+                  placeholder="Ex: 5000"
+                  className="w-full px-3 py-2 border rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Opérateur</label>
+                <select
+                  value={withdrawForm.operator}
+                  onChange={(e) => setWithdrawForm((p) => ({ ...p, operator: e.target.value }))}
+                  className="w-full px-3 py-2 border rounded-xl bg-white font-semibold"
+                >
+                  <option value="MTN">MTN Mobile Money</option>
+                  <option value="ORANGE">Orange Money</option>
+                  <option value="WAVE">Wave</option>
+                  <option value="MOOV">Moov Money</option>
+                  <option value="BANK_TRANSFER">Virement bancaire</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Numéro de réception *</label>
+                <input
+                  type="text"
+                  required
+                  value={withdrawForm.phoneNumber}
+                  onChange={(e) => setWithdrawForm((p) => ({ ...p, phoneNumber: e.target.value }))}
+                  placeholder="Ex: 6XXXXXXXX"
+                  className="w-full px-3 py-2 border rounded-xl"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={withdrawing || Number(withdrawForm.amount || 0) < 500}
+                className="py-2 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold disabled:opacity-50"
+              >
+                {withdrawing ? 'Envoi...' : 'Retirer mes gains'}
+              </button>
+              {withdrawFeePreview && (
+                <div className="sm:col-span-4 text-[11px] bg-slate-50 border rounded-lg px-3 py-2 text-slate-700">
+                  Commission plateforme sur retrait ({withdrawFeePreview.feePercentage}%) : <strong>{formatPrice(withdrawFeePreview.feeAmount)}</strong> • Montant net reçu : <strong className="text-emerald-700">{formatPrice(withdrawFeePreview.netAmount)}</strong>
+                </div>
+              )}
+            </form>
+          )}
+
+          {(driverWalletData?.withdrawals || []).length > 0 && (
+            <div className="space-y-1.5 pt-2">
+              <p className="text-[11px] font-bold text-slate-500 uppercase">Demandes de retrait récentes</p>
+              {driverWalletData.withdrawals.slice(0, 6).map((w) => (
+                <div key={w._id || w.id} className="flex items-center justify-between text-xs p-2.5 bg-slate-50 rounded-xl border">
+                  <span><strong>{formatPrice(w.amount)}</strong> via {w.operator} ({w.phoneNumber}) • Commission : {formatPrice(w.feeAmount || 0)}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    w.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-700' : w.status === 'REJECTED' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'
+                  }`}>{w.status}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="bg-white border rounded-2xl overflow-x-auto">

@@ -42,13 +42,21 @@ export const AuthProvider = ({ children }) => {
     setUser(userData);
   };
 
+  const updateUser = (partialOrFull) => {
+    setUser((prev) => {
+      const next = { ...(prev || {}), ...partialOrFull };
+      localStorage.setItem('userInfo', JSON.stringify(next));
+      return next;
+    });
+  };
+
   const logout = () => {
     localStorage.removeItem('userInfo');
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading, refreshUser }}>
+    <AuthContext.Provider value={{ user, login, logout, loading, refreshUser, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

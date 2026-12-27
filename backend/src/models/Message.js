@@ -18,13 +18,20 @@ const messageSchema = new mongoose.Schema({
   // Type de message
   type: {
     type: String,
-    enum: ['text', 'image', 'product_link', 'system'],
+    enum: ['text', 'image', 'audio', 'video', 'file', 'product_link', 'call_log', 'system'],
     default: 'text'
   },
-  // Pièce jointe (image, etc.)
+  audioDuration: {
+    type: Number,
+    default: 0
+  },
+  // Pièce jointe (image, vocal, vidéo, document)
   attachment: {
-    url: String,
-    type: String
+    type: new mongoose.Schema({
+      url: { type: String, default: '' },
+      type: { type: String, default: '' }
+    }, { _id: false }),
+    default: null
   },
   // Référence produit (pour partager un produit dans le chat)
   productRef: {

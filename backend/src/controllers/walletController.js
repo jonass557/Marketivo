@@ -2,6 +2,8 @@ const asyncHandler = require('express-async-handler');
 const axios = require('axios');
 const Vendor = require('../models/Vendor');
 const Forwarder = require('../models/Forwarder');
+const User = require('../models/User');
+const Order = require('../models/Order');
 const Settings = require('../models/Settings');
 const Withdrawal = require('../models/Withdrawal');
 const WithdrawalFeeRule = require('../models/WithdrawalFeeRule');
@@ -523,7 +525,7 @@ const adminProcessWithdrawal = asyncHandler(async (req, res) => {
     if (withdrawal.status === 'REJECTED') {
       return res.json(withdrawal);
     }
-    // Rembourser le solde du vendeur
+    // Rembourser le solde selon le type de propriétaire
     if (withdrawal.ownerType === 'VENDOR' && withdrawal.vendor) {
       const vendor = await Vendor.findById(withdrawal.vendor);
       if (vendor) {
@@ -531,7 +533,24 @@ const adminProcessWithdrawal = asyncHandler(async (req, res) => {
         vendor.wallet.totalWithdrawn = Math.max(0, (vendor.wallet.totalWithdrawn || 0) - withdrawal.amount);
         await vendor.save();
       }
-      // Annuler la commission de retrait correspondante dans le portefeuille admin
+    } else if (withdrawal.ownerType === 'FORWARDER' && withdrawal.user) {
+      const forwarder = await Forwarder.findOne({ user: withdrawal.user });
+      if (forwarder) {
+        forwarder.walletBalance = (forwarder.walletBalance || 0) + withdrawal.amount;
+        forwarder.totalWithdrawn = Math.max(0, (forwarder.totalWithdrawn || 0) - withdrawal.amount);
+        await forwarder.save();
+      }
+    } else if (withdrawal.ownerType === 'DELIVERY_AGENT' && withdrawal.user) {
+      const drv = await User.findById(withdrawal.user);
+      if (drv && drv.deliveryProfile) {
+        drv.deliveryProfile.walletBalance = (drv.deliveryProfile.walletBalance || 0) + withdrawal.amount;
+        drv.deliveryProfile.totalWithdrawn = Math.max(0, (drv.deliveryProfile.totalWithdrawn || 0) - withdrawal.amount);
+        await drv.save();
+      }
+    }
+
+    // Annuler la commission de retrait correspondante dans le portefeuille admin
+    if (withdrawal.ownerType !== 'ADMIN') {
       const feeToRevert = (withdrawal.feeAmount || 0) + (withdrawal.crossBorderFee || 0);
       if (feeToRevert > 0) {
         const adminW = await ensureAdminWallet();
@@ -652,7 +671,7 @@ const requestForwarderWithdrawal = asyncHandler(async (req, res) => {
     throw new Error('Numéro ou coordonnée bancaire requis');
   }
 
-  const feeCalc = await computeWithdrawalFee(reqAmount, 'VENDOR', operator);
+  const feeCalc = await computeWithdrawalFee(reqAmount, 'FORWARDER', operator);
   forwarder.walletBalance = (forwarder.walletBalance || 0) - reqAmount;
   forwarder.totalWithdrawn = (forwarder.totalWithdrawn || 0) + reqAmount;
   await forwarder.save();
@@ -697,6 +716,149 @@ const requestForwarderWithdrawal = asyncHandler(async (req, res) => {
   });
 });
 
+// ===== PORTEFEUILLE LIVREUR LOCAL =====
+
+// @desc    Get delivery agent wallet & withdrawals
+// @route   GET /api/wallet/driver
+// @access  Private/DeliveryAgent
+const getDriverWallet = asyncHandler(async (req, res) => {
+  const driver = await User.findById(req.user._id);
+  if (!driver) {
+    res.status(404);
+    throw new Error('Compte livreur introuvable');
+  }
+  if (!driver.deliveryProfile) driver.deliveryProfile = {};
+
+  // Synchroniser les gains livrés/réglés non encore crédités dans deliveryProfile.walletBalance
+  const completedOrders = await Order.find({
+    localDeliveryAgent: req.user._id,
+    status: { $in: ['DELIVERED_PAID', 'DELIVERED', 'COMPLETED'] },
+    paymentStatus: 'PAID',
+    'localCod.codSettlement.driverPayoutCredited': { $ne: true }
+  });
+
+  let syncedDelta = 0;
+  for (const ord of completedOrders) {
+    const s = ord.localCod?.codSettlement || {};
+    const settled = s.remittanceStatus === 'SETTLED' || s.ikeepayVerified || String(ord.paymentMethod || '').toLowerCase() !== 'cod';
+    const netEarning = Math.round(Number(s.netDriverEarningXaf || s.driverFeeXaf || 0));
+    if (settled && netEarning > 0) {
+      syncedDelta += netEarning;
+      ord.localCod.codSettlement.driverPayoutCredited = true;
+      await ord.save();
+    }
+  }
+  if (syncedDelta > 0) {
+    driver.deliveryProfile.walletBalance = (driver.deliveryProfile.walletBalance || 0) + syncedDelta;
+    driver.deliveryProfile.totalEarned = (driver.deliveryProfile.totalEarned || 0) + syncedDelta;
+    await driver.save();
+  }
+
+  const [withdrawals, transactions] = await Promise.all([
+    Withdrawal.find({ ownerType: 'DELIVERY_AGENT', user: req.user._id }).sort({ createdAt: -1 }).limit(30).lean(),
+    WalletTransaction.find({ ownerType: 'DELIVERY_AGENT', user: req.user._id }).sort({ createdAt: -1 }).limit(40).lean()
+  ]);
+
+  res.json({
+    wallet: {
+      balance: driver.deliveryProfile.walletBalance || 0,
+      totalEarned: driver.deliveryProfile.totalEarned || 0,
+      totalWithdrawn: driver.deliveryProfile.totalWithdrawn || 0
+    },
+    approvalStatus: driver.deliveryProfile.approvalStatus || 'PENDING',
+    withdrawals: withdrawals.map((w) => ({ ...w, id: w._id })),
+    transactions: transactions.map((t) => ({ ...t, id: t._id }))
+  });
+});
+
+// @desc    Request delivery agent withdrawal (admin withdrawal commission credited to AdminWallet)
+// @route   POST /api/wallet/driver/withdraw
+// @access  Private/DeliveryAgent
+const requestDriverWithdrawal = asyncHandler(async (req, res) => {
+  const { amount, operator = 'MTN', country = 'CM', settlementCurrency = 'XAF', phoneNumber, notes = '' } = req.body;
+  const driver = await User.findById(req.user._id);
+  if (!driver) {
+    res.status(404);
+    throw new Error('Compte livreur introuvable');
+  }
+  if (driver.deliveryProfile?.approvalStatus !== 'APPROVED') {
+    res.status(403);
+    throw new Error('Votre compte livreur et vos documents KYC doivent être validés par l\'administrateur avant tout retrait.');
+  }
+  const reqAmount = Math.round(Number(amount) || 0);
+  if (reqAmount < 500) {
+    res.status(400);
+    throw new Error('Montant minimum de retrait : 500 FCFA');
+  }
+  if (reqAmount > (driver.deliveryProfile?.walletBalance || 0)) {
+    res.status(400);
+    throw new Error('Solde livreur insuffisant');
+  }
+  if (!phoneNumber || String(phoneNumber).trim().length < 6) {
+    res.status(400);
+    throw new Error('Numéro Mobile Money ou compte de réception requis');
+  }
+
+  const feeCalc = await computeWithdrawalFee(reqAmount, 'DELIVERY_AGENT', operator);
+  driver.deliveryProfile.walletBalance = (driver.deliveryProfile.walletBalance || 0) - reqAmount;
+  driver.deliveryProfile.totalWithdrawn = (driver.deliveryProfile.totalWithdrawn || 0) + reqAmount;
+  await driver.save();
+
+  const externalReference = `PAYOUT_DRV_${Date.now()}_${driver._id.toString().slice(-4)}`;
+  const withdrawal = await Withdrawal.create({
+    ownerType: 'DELIVERY_AGENT',
+    user: req.user._id,
+    amount: reqAmount,
+    feePercentage: feeCalc.feePercentage,
+    feeAmount: feeCalc.feeAmount,
+    netAmount: feeCalc.netAmount,
+    currency: 'XAF',
+    settlementCurrency: String(settlementCurrency || 'XAF').toUpperCase(),
+    convertedNetAmount: feeCalc.netAmount,
+    country: String(country || 'CM').toUpperCase(),
+    operator: String(operator).toUpperCase(),
+    phoneNumber: String(phoneNumber).trim(),
+    status: 'PENDING',
+    externalReference,
+    notes
+  });
+
+  await WalletTransaction.create({
+    ownerType: 'DELIVERY_AGENT',
+    user: driver._id,
+    type: 'WITHDRAWAL',
+    direction: 'DEBIT',
+    amount: reqAmount,
+    feeAmount: feeCalc.feeAmount,
+    netAmount: feeCalc.netAmount,
+    balanceAfter: driver.deliveryProfile.walletBalance,
+    reference: externalReference,
+    withdrawal: withdrawal._id,
+    description: `Retrait Livreur via ${operator} (${phoneNumber})`
+  });
+
+  if (feeCalc.feeAmount > 0) {
+    await creditAdminWallet({
+      type: 'WITHDRAWAL_FEE',
+      amount: feeCalc.feeAmount,
+      reference: externalReference,
+      withdrawalId: withdrawal._id,
+      description: `Commission retrait Livreur (${driver.fullName})`
+    });
+  }
+
+  res.status(201).json({
+    success: true,
+    message: 'Demande de retrait livreur enregistrée !',
+    withdrawal,
+    wallet: {
+      balance: driver.deliveryProfile.walletBalance,
+      totalEarned: driver.deliveryProfile.totalEarned,
+      totalWithdrawn: driver.deliveryProfile.totalWithdrawn
+    }
+  });
+});
+
 module.exports = {
   getActiveFeeRules,
   previewWithdrawalFee,
@@ -708,6 +870,8 @@ module.exports = {
   requestVendorWithdrawal,
   getForwarderWallet,
   requestForwarderWithdrawal,
+  getDriverWallet,
+  requestDriverWithdrawal,
   getAdminWallet,
   adminWithdraw,
   adminProcessWithdrawal

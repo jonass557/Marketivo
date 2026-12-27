@@ -496,14 +496,23 @@ const ForwarderDashboard = () => {
 
         <main className="p-4 sm:p-6 space-y-6 flex-1">
           {!isApproved && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex items-start gap-3 text-xs text-amber-900">
-              <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={18} />
-              <div>
-                <p className="font-extrabold">Compte en attente de validation administrative ({profile?.status})</p>
-                <p className="mt-0.5">
-                  Conformément aux règles de sécurité (Section 20), vous ne pourrez accepter des demandes d&apos;expédition, émettre des devis ou enregistrer des colis qu&apos;une fois votre compte approuvé par l&apos;administrateur. Vous pouvez toutefois compléter vos paramètres, entrepôts et livreurs.
-                </p>
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="text-amber-600 shrink-0 mt-0.5" size={18} />
+                <div>
+                  <p className="font-extrabold">Compte &amp; KYC en attente de validation administrative ({profile?.status} • KYC : {profile?.kycStatus || 'PENDING'})</p>
+                  <p className="mt-0.5">
+                    Fournissez vos documents KYC (RCCM, licence de transport/douane, pièce d&apos;identité du gérant) dans vos Paramètres. Vous recevrez un e-mail dès que l&apos;administrateur activera votre compte pour recevoir les commandes.
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl font-bold shrink-0"
+              >
+                Compléter mes documents KYC →
+              </button>
             </div>
           )}
 

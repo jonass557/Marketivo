@@ -222,6 +222,15 @@ const productSchema = new mongoose.Schema({
     ref: 'Vendor',
     default: null
   },
+  // Localisation facultative de la boutique sur carte gratuite (OpenStreetMap / Leaflet)
+  shopLocation: {
+    enabled: { type: Boolean, default: false },
+    lat: { type: Number, default: null },
+    lng: { type: Number, default: null },
+    address: { type: String, default: '' },
+    city: { type: String, default: '' },
+    country: { type: String, default: '' }
+  },
   isPopular: {
     type: Boolean,
     default: false

@@ -166,7 +166,7 @@ const ForwarderDetail = () => {
           </div>
 
           <p className="text-gray-600 text-sm mt-6 border-t border-gray-100 pt-6 leading-relaxed">
-            {forwarder.description || 'Transitaire international spécialisé dans le groupage, le dédouanement et la livraison de marchandises achetées en Chine vers le Cameroun.'}
+            {forwarder.description || 'Transitaire international spécialisé dans le groupage, le dédouanement et la livraison de marchandises multi-destinations.'}
           </p>
         </div>
 

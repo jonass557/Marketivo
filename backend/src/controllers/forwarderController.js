@@ -1,7 +1,13 @@
 const asyncHandler = require('express-async-handler');
 const Forwarder = require('../models/Forwarder');
 const ShipmentFolder = require('../models/ShipmentFolder');
+const Order = require('../models/Order');
+const PlanPayment = require('../models/PlanPayment');
+const WalletTransaction = require('../models/WalletTransaction');
 const User = require('../models/User');
+const { createNotification } = require('./notificationController');
+const { sendGenericEmailNotification } = require('../services/notificationService');
+const { creditAdminWallet } = require('../services/walletService');
 
 // @desc    Get all approved forwarders with filters & sort (Public)
 // @route   GET /api/forwarders
@@ -113,7 +119,8 @@ const registerForwarder = asyncHandler(async (req, res) => {
     services,
     businessRegistrationNumber,
     transportLicenseDoc,
-    managerIdDoc
+    managerIdDoc,
+    planPaymentRef
   } = req.body;
 
   // Vérifier si l'utilisateur a déjà un profil transitaire
@@ -204,6 +211,38 @@ const registerForwarder = asyncHandler(async (req, res) => {
     }
   });
 
+  // Lier paiement de plan préalable si fourni et créditer le portefeuille administrateur (idempotent)
+  if (planPaymentRef) {
+    const planPayment = await PlanPayment.findOne({ externalReference: planPaymentRef }).populate('plan');
+    if (planPayment && planPayment.status === 'PAID') {
+      planPayment.usedByForwarder = forwarder._id;
+      planPayment.usedByUser = req.user._id;
+      planPayment.usedAt = new Date();
+      await planPayment.save();
+
+      const alreadyCredited = await WalletTransaction.findOne({
+        ownerType: 'ADMIN',
+        type: 'SUBSCRIPTION_REVENUE',
+        reference: planPayment.externalReference
+      });
+      if (!alreadyCredited && planPayment.amount > 0) {
+        await creditAdminWallet({
+          type: 'SUBSCRIPTION_REVENUE',
+          amount: planPayment.amount,
+          reference: planPayment.externalReference,
+          description: `Abonnement Transitaire "${planPayment.plan?.name || 'Plan'}" - ${forwarder.companyName}`
+        });
+      }
+    }
+  }
+
+  await createNotification(
+    'SYSTEM',
+    `Nouvelle inscription transitaire : ${forwarder.companyName}`,
+    `Un nouveau transitaire attend la validation de ses documents KYC (${forwarder.email}).`,
+    forwarder._id
+  ).catch(() => {});
+
   res.status(201).json({
     success: true,
     message: 'Dossier transitaire enregistré ! En attente de validation KYC par l\'administrateur avant publication publique.',
@@ -238,7 +277,8 @@ const updateForwarderProfile = asyncHandler(async (req, res) => {
     avgDeliveryDays,
     businessRegistrationNumber,
     transportLicenseDoc,
-    managerIdDoc
+    managerIdDoc,
+    planPaymentRef
   } = req.body;
 
   if (companyName) forwarder.companyName = companyName;
@@ -257,9 +297,16 @@ const updateForwarderProfile = asyncHandler(async (req, res) => {
   }
   if (liabilityTerms !== undefined) forwarder.liabilityTerms = liabilityTerms;
   if (avgDeliveryDays !== undefined) forwarder.avgDeliveryDays = Number(avgDeliveryDays) || 10;
-  if (businessRegistrationNumber) forwarder.businessRegistrationNumber = businessRegistrationNumber;
-  if (transportLicenseDoc) forwarder.transportLicenseDoc = transportLicenseDoc;
-  if (managerIdDoc) forwarder.managerIdDoc = managerIdDoc;
+  if (businessRegistrationNumber !== undefined) forwarder.businessRegistrationNumber = businessRegistrationNumber;
+  if (transportLicenseDoc !== undefined) forwarder.transportLicenseDoc = transportLicenseDoc;
+  if (managerIdDoc !== undefined) forwarder.managerIdDoc = managerIdDoc;
+
+  if (
+    (businessRegistrationNumber || transportLicenseDoc || managerIdDoc) &&
+    ['NOT_SUBMITTED', 'REJECTED'].includes(forwarder.kycStatus)
+  ) {
+    forwarder.kycStatus = 'PENDING';
+  }
 
   await forwarder.save();
 
@@ -276,7 +323,12 @@ const updateForwarderProfile = asyncHandler(async (req, res) => {
 const adminGetForwarders = asyncHandler(async (req, res) => {
   const [forwarders, allShipments] = await Promise.all([
     Forwarder.find().populate('user', 'fullName email phone').sort({ createdAt: -1 }).lean(),
-    ShipmentFolder.find().select('forwarder status estimatedArrivalDate deliveredAt dispute').lean()
+    ShipmentFolder.find()
+      .populate('buyer', 'fullName email phone country')
+      .populate('order', 'orderNumber totalAmount shippingCost paymentStatus status internationalBreakdown createdAt')
+      .select('forwarder buyer order folderNumber transportMode quote transitPaymentStatus status estimatedArrivalDate deliveredAt dispute createdAt')
+      .sort({ createdAt: -1 })
+      .lean()
   ]);
 
   const enriched = forwarders.map((f) => {
@@ -285,11 +337,42 @@ const adminGetForwarders = asyncHandler(async (req, res) => {
     const completed = mine.filter(s => ['DELIVERED', 'COMPLETED'].includes(s.status)).length;
     const delayed = mine.filter(s => s.estimatedArrivalDate && s.deliveredAt && new Date(s.deliveredAt) > new Date(s.estimatedArrivalDate)).length;
     const disputed = mine.filter(s => s.status === 'DISPUTED' || s.dispute?.isOpen).length;
+
+    const clientOrders = mine.map((s) => {
+      const ord = s.order || {};
+      const feePaid = Number(
+        s.quote?.finalAmount ||
+        s.quote?.initialEstimate ||
+        ord.internationalBreakdown?.internationalShippingFee ||
+        ord.shippingCost ||
+        0
+      );
+      return {
+        shipmentId: s._id,
+        folderNumber: s.folderNumber || s._id.toString().slice(-6).toUpperCase(),
+        orderId: ord._id || null,
+        orderNumber: ord.orderNumber || '-',
+        buyerId: s.buyer?._id || null,
+        buyerName: s.buyer?.fullName || 'Client',
+        buyerEmail: s.buyer?.email || '',
+        buyerPhone: s.buyer?.phone || '',
+        buyerCountry: s.buyer?.country || '',
+        transportMode: s.transportMode || 'AIR_FREIGHT',
+        transitFeesPaid: Math.round(feePaid),
+        platformCommission: Math.round(Number(s.quote?.platformCommission || ord.internationalBreakdown?.platformTransitCommission || 0)),
+        transitPaymentStatus: s.transitPaymentStatus || ord.paymentStatus || 'UNPAID',
+        status: s.status,
+        createdAt: s.createdAt || ord.createdAt
+      };
+    });
+
     return {
       ...f,
+      clientOrders,
       metrics: {
         totalFolders: mine.length,
         completedCount: completed,
+        totalTransitFeesPaid: clientOrders.reduce((acc, c) => acc + c.transitFeesPaid, 0),
         deliverySuccessRate: nonCancelled > 0 ? Math.round((completed / nonCancelled) * 100) : 100,
         delayRate: completed > 0 ? Math.round((delayed / completed) * 100) : 0,
         claimRate: mine.length > 0 ? Math.round((disputed / mine.length) * 100) : 0
@@ -331,27 +414,72 @@ const addForwarderReview = asyncHandler(async (req, res) => {
 // @route   PUT /api/forwarders/admin/:id/status
 // @access  Private/Admin
 const adminUpdateForwarderStatus = asyncHandler(async (req, res) => {
-  const { status, isVerified, kycStatus, commissionRate } = req.body;
-  const forwarder = await Forwarder.findById(req.params.id);
+  const { status, isVerified, kycStatus, commissionRate, rejectionReason = '' } = req.body;
+  const forwarder = await Forwarder.findById(req.params.id).populate('user', 'email fullName');
 
   if (!forwarder) {
     res.status(404);
     throw new Error('Transitaire introuvable');
   }
 
+  const prevStatus = forwarder.status;
+  const prevKyc = forwarder.kycStatus;
+
   if (status) forwarder.status = status;
   if (isVerified !== undefined) forwarder.isVerified = isVerified;
   if (kycStatus) {
     forwarder.kycStatus = kycStatus;
     if (kycStatus === 'VERIFIED') forwarder.isVerified = true;
+    if (kycStatus === 'REJECTED') forwarder.isVerified = false;
   }
-  if (status === 'APPROVED' && forwarder.kycStatus === 'PENDING') {
+  if (status === 'APPROVED' && ['PENDING', 'NOT_SUBMITTED'].includes(forwarder.kycStatus)) {
     forwarder.kycStatus = 'VERIFIED';
     forwarder.isVerified = true;
   }
   if (commissionRate !== undefined) forwarder.commissionRate = Number(commissionRate);
 
   await forwarder.save();
+
+  // Notification in-app & e-mail au transitaire lors de la validation KYC ou changement d'état
+  const recipientEmail = forwarder.email || forwarder.user?.email || '';
+  const ownerUserId = forwarder.user?._id || forwarder.user;
+
+  if (status !== prevStatus || kycStatus !== prevKyc) {
+    let notifTitle = `Statut Transitaire mis à jour : ${forwarder.status}`;
+    let notifBody = `Le statut de votre compte transitaire (${forwarder.companyName}) est désormais : ${forwarder.status}.`;
+    if (forwarder.status === 'APPROVED' && (kycStatus === 'VERIFIED' || prevStatus !== 'APPROVED')) {
+      notifTitle = `✅ Compte Transitaire & KYC validés - ${forwarder.companyName}`;
+      notifBody = `Félicitations ! Vos documents KYC ont été vérifiés et votre compte transitaire "${forwarder.companyName}" est maintenant actif. Vous apparaissez désormais auprès des acheteurs internationaux et pouvez recevoir des commandes.`;
+    } else if (forwarder.status === 'REJECTED' || forwarder.kycStatus === 'REJECTED') {
+      notifTitle = `❌ Dossier KYC Transitaire refusé - ${forwarder.companyName}`;
+      notifBody = `Votre dossier KYC transitaire n'a pas été approuvé${rejectionReason ? ` : ${rejectionReason}` : ''}. Veuillez mettre à jour vos documents depuis votre dashboard.`;
+    } else if (forwarder.status === 'SUSPENDED' || forwarder.status === 'DISABLED') {
+      notifTitle = `⚠️ Compte Transitaire désactivé - ${forwarder.companyName}`;
+      notifBody = `Votre compte transitaire "${forwarder.companyName}" a été temporairement désactivé par l'administrateur.`;
+    }
+
+    if (ownerUserId) {
+      await createNotification('SYSTEM', notifTitle, notifBody, forwarder._id, ownerUserId).catch(() => {});
+      const io = req.app.get('io');
+      if (io) {
+        io.to(`user_${ownerUserId}`).emit('forwarderStatusUpdated', {
+          forwarderId: forwarder._id,
+          status: forwarder.status,
+          kycStatus: forwarder.kycStatus,
+          isVerified: forwarder.isVerified
+        });
+      }
+    }
+
+    if (recipientEmail) {
+      await sendGenericEmailNotification({
+        to: recipientEmail,
+        subject: notifTitle,
+        title: notifTitle,
+        textBody: notifBody
+      }).catch(() => {});
+    }
+  }
 
   res.json({
     success: true,

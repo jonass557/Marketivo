@@ -1,10 +1,11 @@
 ﻿import React, { useState, useContext } from 'react';
 import { Link } from 'react-router-dom';
-import { Settings, ChevronRight, User, Lock, Bell, Shield, Eye, EyeOff, Save } from 'lucide-react';
+import { Settings, ChevronRight, User, Lock, Bell, Shield, Eye, EyeOff, Save, Globe, RefreshCw, ShieldCheck } from 'lucide-react';
 import AuthContext from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import axios from 'axios';
 import API_URL from '../config/api';
+import { INTERNATIONAL_COUNTRIES } from '../utils/intlFormat';
 
 const UserSettings = () => {
   const { user, updateUser } = useContext(AuthContext);
@@ -17,8 +18,10 @@ const UserSettings = () => {
   const [profileData, setProfileData] = useState({
     fullName: user?.fullName || '',
     email: user?.email || '',
-    phone: user?.phone || ''
+    phone: user?.phone || '',
+    country: user?.country || user?.originCountry || 'Cameroun'
   });
+  const [verifyingCountry, setVerifyingCountry] = useState(false);
   
   const [passwordData, setPasswordData] = useState({
     currentPassword: '',
@@ -43,11 +46,22 @@ const UserSettings = () => {
       const config = {
         headers: { Authorization: `Bearer ${user.token}` }
       };
-      await axios.put(`${API_URL}/api/users/profile`, profileData, config);
+      const { data } = await axios.put(`${API_URL}/api/users/profile`, {
+        fullName: profileData.fullName,
+        phone: profileData.phone,
+        country: profileData.country,
+        originCountry: profileData.country
+      }, config);
       
       // Mettre à jour le contexte
       if (updateUser) {
-        updateUser({ ...user, ...profileData });
+        updateUser({
+          ...user,
+          fullName: data.fullName || profileData.fullName,
+          phone: data.phone || profileData.phone,
+          country: data.country || profileData.country,
+          originCountry: data.originCountry || profileData.country
+        });
       }
       
       toast.success('Profil mis à jour avec succès !');
@@ -201,6 +215,58 @@ const UserSettings = () => {
                       className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500"
                       placeholder="6XXXXXXXX"
                     />
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
+                        <Globe size={16} className="text-blue-600" /> Pays de résidence / localisation
+                      </label>
+                      {user?.isDemoAccount && (
+                        <span className="text-[11px] bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded-full">
+                          Compte Démo (Libre)
+                        </span>
+                      )}
+                    </div>
+                    <select
+                      value={profileData.country}
+                      onChange={(e) => setProfileData({ ...profileData, country: e.target.value })}
+                      className="w-full px-4 py-2 border rounded-lg bg-white text-sm"
+                    >
+                      {INTERNATIONAL_COUNTRIES.map((c) => (
+                        <option key={c.code} value={c.name}>{c.name}</option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-gray-600">
+                      {user?.isDemoAccount
+                        ? 'En tant que compte de démonstration, vous pouvez simuler n\'importe quel pays.'
+                        : 'Le changement de pays n\'est accepté que si votre nouvelle adresse IP confirme réellement votre présence dans ce pays.'}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={verifyingCountry}
+                      onClick={async () => {
+                        try {
+                          setVerifyingCountry(true);
+                          const { data } = await axios.post(
+                            `${API_URL}/api/users/verify-country-change`,
+                            { country: profileData.country },
+                            { headers: { Authorization: `Bearer ${user.token}` } }
+                          );
+                          setProfileData((prev) => ({ ...prev, country: data.country }));
+                          if (updateUser) updateUser({ country: data.country, originCountry: data.country });
+                          toast.success(data.message);
+                        } catch (err) {
+                          toast.error(err.response?.data?.message || 'Changement de pays refusé');
+                        } finally {
+                          setVerifyingCountry(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                    >
+                      <RefreshCw size={13} className={verifyingCountry ? 'animate-spin' : ''} />
+                      {verifyingCountry ? 'Vérification...' : 'Vérifier ma position actuelle'}
+                    </button>
                   </div>
 
                   <button

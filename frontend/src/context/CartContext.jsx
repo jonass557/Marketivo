@@ -1,32 +1,51 @@
-import { createContext, useState, useEffect } from 'react';
+import { createContext, useState, useEffect, useContext } from 'react';
+import AuthContext from './AuthContext';
 
 const CartContext = createContext();
 
+const getScopedCartKey = (user) => {
+  const uid = user?.id || user?._id;
+  return uid ? `marketivo_cart_${uid}` : 'marketivo_cart_guest';
+};
+
 export const CartProvider = ({ children }) => {
+  const { user } = useContext(AuthContext);
+  const storageKey = getScopedCartKey(user);
+
   const [cartItems, setCartItems] = useState([]);
   const [cartCount, setCartCount] = useState(0);
   const [cartTotal, setCartTotal] = useState(0);
+  const [hydratedKey, setHydratedKey] = useState(null);
 
-  // Charger le panier depuis localStorage au démarrage
+  // Charger strictement le panier isolé de l'utilisateur courant à chaque changement d'utilisateur
   useEffect(() => {
-    const storedCart = localStorage.getItem('cart');
-    if (storedCart) {
-      setCartItems(JSON.parse(storedCart));
+    try {
+      // Nettoyer l'ancienne clé globale non isolée pour empêcher toute fuite inter-utilisateurs
+      if (localStorage.getItem('cart')) {
+        localStorage.removeItem('cart');
+      }
+      const storedCart = localStorage.getItem(storageKey);
+      const parsed = storedCart ? JSON.parse(storedCart) : [];
+      setCartItems(Array.isArray(parsed) ? parsed : []);
+    } catch (_) {
+      setCartItems([]);
     }
-  }, []);
+    setHydratedKey(storageKey);
+  }, [storageKey]);
 
-  // Sauvegarder le panier dans localStorage à chaque modification
+  // Sauvegarder le panier dans localStorage sous la clé isolée de l'utilisateur
   useEffect(() => {
-    localStorage.setItem('cart', JSON.stringify(cartItems));
-    
-    // Calculer le nombre total d'articles
-    const count = cartItems.reduce((total, item) => total + item.quantity, 0);
+    if (hydratedKey !== storageKey) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(cartItems));
+    } catch (_) {}
+
+    const count = cartItems.reduce((total, item) => total + (item.quantity || 0), 0);
     setCartCount(count);
-    
-    // Calculer le total
-    const total = cartItems.reduce((sum, item) => sum + (item.price * item.quantity), 0);
+
+    const total = cartItems.reduce((sum, item) => sum + ((item.price || 0) * (item.quantity || 0)), 0);
     setCartTotal(total);
-  }, [cartItems]);
+  }, [cartItems, storageKey, hydratedKey]);
 
   // Ajouter un produit au panier
   const addToCart = (product, quantity = 1) => {

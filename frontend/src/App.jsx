@@ -200,6 +200,7 @@ function App() {
                       <Route path="categories" element={<Categories />} />
                       <Route path="orders" element={<Orders />} />
                       <Route path="local-cod" element={<LocalCodAdmin />} />
+                      <Route path="drivers" element={<LocalCodAdmin />} />
                       <Route path="disputes" element={<Disputes />} />
                       <Route path="users" element={<Users />} />
                       <Route path="chat" element={<ChatModeration />} />

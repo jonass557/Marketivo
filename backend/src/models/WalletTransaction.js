@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const walletTransactionSchema = new mongoose.Schema({
   ownerType: {
     type: String,
-    enum: ['VENDOR', 'ADMIN', 'FORWARDER'],
+    enum: ['VENDOR', 'ADMIN', 'FORWARDER', 'DELIVERY_AGENT'],
     required: true,
     index: true
   },
@@ -23,6 +23,8 @@ const walletTransactionSchema = new mongoose.Schema({
     enum: [
       'SALE_DIGITAL',
       'SALE_PHYSICAL',
+      'TRANSIT_EARNING',
+      'DELIVERY_EARNING',
       'SUBSCRIPTION_REVENUE',
       'WITHDRAWAL_FEE',
       'COMMISSION_REVENUE',

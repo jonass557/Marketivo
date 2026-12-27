@@ -6,6 +6,11 @@ const planPaymentSchema = new mongoose.Schema({
     ref: 'SubscriptionPlan',
     required: true
   },
+  targetRole: {
+    type: String,
+    enum: ['VENDOR', 'FORWARDER', 'DELIVERY_AGENT'],
+    default: 'VENDOR'
+  },
   duration: {
     type: String,
     enum: ['monthly', 'quarterly'],
@@ -61,6 +66,16 @@ const planPaymentSchema = new mongoose.Schema({
   usedByVendor: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Vendor',
+    default: null
+  },
+  usedByForwarder: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Forwarder',
+    default: null
+  },
+  usedByUser: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
     default: null
   },
   usedAt: Date

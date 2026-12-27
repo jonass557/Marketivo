@@ -5,6 +5,12 @@ const Order = require('../models/Order');
 const Review = require('../models/Review');
 const AdminRequest = require('../models/AdminRequest');
 const Vendor = require('../models/Vendor');
+const {
+  detectCountryFromRequest,
+  normalizeCountryName,
+  areSameCountries,
+  isDemoAccountUser
+} = require('../utils/geoCountry');
 
 // @desc    Get all users
 // @route   GET /api/users
@@ -255,6 +261,11 @@ const getProfile = asyncHandler(async (req, res) => {
     fullName: user.fullName,
     phone: user.phone || '',
     address: user.address || '',
+    country: user.country || user.originCountry || 'Cameroun',
+    originCountry: user.originCountry || user.country || 'Cameroun',
+    detectedIpCountry: user.detectedIpCountry || '',
+    countryVerifiedAt: user.countryVerifiedAt || null,
+    isDemoAccount: isDemoAccountUser(user),
     role: user.role
   };
 
@@ -278,13 +289,39 @@ const getProfile = asyncHandler(async (req, res) => {
 // @route   PUT /api/users/profile
 // @access  Private
 const updateProfile = asyncHandler(async (req, res) => {
-  const { fullName, phone, address } = req.body;
+  const { fullName, phone, address, country, originCountry } = req.body;
 
   const user = await User.findById(req.user.id);
 
   if (!user) {
     res.status(404);
     throw new Error('Utilisateur non trouvé');
+  }
+
+  const requestedCountryRaw = originCountry !== undefined ? originCountry : country;
+  if (requestedCountryRaw !== undefined && String(requestedCountryRaw).trim()) {
+    const requestedCountry = normalizeCountryName(requestedCountryRaw);
+    const currentCountry = user.country || user.originCountry || 'Cameroun';
+    if (!areSameCountries(currentCountry, requestedCountry)) {
+      if (isDemoAccountUser(user)) {
+        user.country = requestedCountry;
+        user.originCountry = requestedCountry;
+      } else {
+        const geo = await detectCountryFromRequest(req);
+        if (!geo.detected) {
+          res.status(403);
+          throw new Error('Changement de pays bloqué : impossible de confirmer un déplacement réel vers ce pays depuis votre adresse IP actuelle.');
+        }
+        if (!areSameCountries(geo.countryName, requestedCountry)) {
+          res.status(403);
+          throw new Error(`Changement refusé : le système détecte actuellement votre position en/au ${geo.countryName}, pas en/au ${requestedCountry}.`);
+        }
+        user.country = geo.countryName;
+        user.originCountry = geo.countryName;
+        user.detectedIpCountry = geo.countryName;
+        user.countryVerifiedAt = new Date();
+      }
+    }
   }
 
   if (fullName !== undefined) user.fullName = fullName;
@@ -299,8 +336,78 @@ const updateProfile = asyncHandler(async (req, res) => {
     fullName: user.fullName,
     phone: user.phone,
     address: user.address,
+    country: user.country,
+    originCountry: user.originCountry,
+    detectedIpCountry: user.detectedIpCountry || '',
+    isDemoAccount: isDemoAccountUser(user),
     role: user.role,
     message: 'Profil mis à jour avec succès'
+  });
+});
+
+// @desc    Verify real country change from current IP geolocation
+// @route   POST /api/users/verify-country-change
+// @access  Private
+const verifyCountryChange = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user.id);
+  if (!user) {
+    res.status(404);
+    throw new Error('Utilisateur non trouvé');
+  }
+
+  const requestedCountry = req.body?.country ? normalizeCountryName(req.body.country) : '';
+  const geo = await detectCountryFromRequest(req);
+
+  if (isDemoAccountUser(user)) {
+    const nextCountry = requestedCountry || (geo.detected ? geo.countryName : user.country || 'Cameroun');
+    user.country = nextCountry;
+    user.originCountry = nextCountry;
+    user.countryVerifiedAt = new Date();
+    await user.save();
+    return res.json({
+      verified: true,
+      changed: true,
+      country: nextCountry,
+      isDemoAccount: true,
+      message: `Pays mis à jour pour ce compte démo : ${nextCountry}`
+    });
+  }
+
+  if (!geo.detected) {
+    return res.status(400).json({
+      verified: false,
+      changed: false,
+      country: user.country || 'Cameroun',
+      message: 'Impossible de déterminer votre nouveau pays depuis votre adresse IP actuelle.'
+    });
+  }
+
+  if (requestedCountry && !areSameCountries(geo.countryName, requestedCountry)) {
+    return res.status(403).json({
+      verified: false,
+      changed: false,
+      detectedCountry: geo.countryName,
+      country: user.country || 'Cameroun',
+      message: `Vérification refusée : votre IP actuelle est localisée en/au ${geo.countryName}, pas en/au ${requestedCountry}.`
+    });
+  }
+
+  const previous = user.country || user.originCountry || 'Cameroun';
+  const changed = !areSameCountries(previous, geo.countryName);
+  user.country = geo.countryName;
+  user.originCountry = geo.countryName;
+  user.detectedIpCountry = geo.countryName;
+  user.countryVerifiedAt = new Date();
+  await user.save();
+
+  res.json({
+    verified: true,
+    changed,
+    detectedCountry: geo.countryName,
+    country: user.country,
+    message: changed
+      ? `Changement de pays confirmé ! Votre compte est maintenant localisé en/au ${user.country}.`
+      : `Votre position confirmée reste : ${user.country}.`
   });
 });
 
@@ -350,5 +457,6 @@ module.exports = {
   getUserStats,
   getProfile,
   updateProfile,
+  verifyCountryChange,
   updatePassword
 };

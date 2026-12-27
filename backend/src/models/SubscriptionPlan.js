@@ -76,6 +76,12 @@ const subscriptionPlanSchema = new mongoose.Schema({
     type: Boolean,
     default: true
   },
+  targetRole: {
+    type: String,
+    enum: ['VENDOR', 'FORWARDER', 'DELIVERY_AGENT'],
+    default: 'VENDOR',
+    index: true
+  },
   // Est-ce le plan gratuit par défaut ?
   isFree: {
     type: Boolean,

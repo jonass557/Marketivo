@@ -38,7 +38,18 @@ const PlanCheckout = () => {
 
   const planId = searchParams.get('planId');
   const duration = searchParams.get('duration') === 'quarterly' ? 'quarterly' : 'monthly';
+  const roleParam = (searchParams.get('role') || 'VENDOR').toUpperCase();
   const refFromUrl = searchParams.get('ref');
+
+  const getPostPayRoute = (resolvedPlan, paymentReference = '') => {
+    const pId = resolvedPlan?._id || resolvedPlan?.id || planId;
+    const pName = resolvedPlan?.name || 'Plan';
+    const effRole = (resolvedPlan?.targetRole || roleParam || 'VENDOR').toUpperCase();
+    const qs = `planId=${pId}&planName=${encodeURIComponent(pName)}&duration=${duration}${paymentReference ? `&paymentRef=${encodeURIComponent(paymentReference)}` : ''}`;
+    if (effRole === 'FORWARDER') return `/forwarder/register?${qs}`;
+    if (effRole === 'DELIVERY_AGENT') return `/delivery/register?${qs}`;
+    return `/vendor/register?${qs}`;
+  };
 
   const [plan, setPlan] = useState(null);
   const [loadingPlan, setLoadingPlan] = useState(true);
@@ -84,7 +95,7 @@ const PlanCheckout = () => {
 
         // Si plan gratuit, passer directement à l'inscription
         if (found && (found.isFree || Number(found.price) <= 0)) {
-          navigate(`/vendor/register?planId=${found._id || found.id}&planName=${encodeURIComponent(found.name)}&duration=${duration}`, { replace: true });
+          navigate(getPostPayRoute(found), { replace: true });
           return;
         }
       } finally {
@@ -134,11 +145,10 @@ const PlanCheckout = () => {
       if (data.isPaid) {
         if (pollRef.current) clearInterval(pollRef.current);
         try { localStorage.removeItem('pending_plan_payment'); } catch (e) {}
-        toast.success('Paiement confirmé ! Vous pouvez maintenant créer votre compte et votre boutique.');
-        const pId = plan?._id || plan?.id || planId;
-        const pName = plan?.name || data.plan?.name || 'Plan';
+        toast.success('Paiement confirmé ! Vous pouvez maintenant finaliser votre inscription et fournir vos documents KYC.');
+        const destRoute = getPostPayRoute(plan || data.plan, data.externalReference || reference);
         setTimeout(() => {
-          navigate(`/vendor/register?planId=${pId}&planName=${encodeURIComponent(pName)}&duration=${duration}&paymentRef=${encodeURIComponent(data.externalReference || reference)}`);
+          navigate(destRoute);
         }, 1200);
       } else if (data.status === 'FAILED') {
         if (pollRef.current) clearInterval(pollRef.current);
@@ -184,9 +194,8 @@ const PlanCheckout = () => {
       });
 
       if (data.free || data.isPaid === true) {
-        const refParam = data.external_reference ? `&paymentRef=${encodeURIComponent(data.external_reference)}` : '';
         toast.success('Paiement validé ! Poursuivez avec votre inscription.');
-        navigate(`/vendor/register?planId=${plan._id || plan.id}&planName=${encodeURIComponent(plan.name)}&duration=${duration}${refParam}`);
+        navigate(getPostPayRoute(plan, data.external_reference || ''));
         return;
       }
 

@@ -20,15 +20,116 @@ const IKEEPAY_BASE_URL = 'https://api.ikeepay.com';
 
 // ===== PUBLIC ENDPOINTS =====
 
+const ensureDefaultRolePlans = async () => {
+  // Initialiser des plans par défaut pour Transitaire et Livreur s'il n'en existe aucun pour ces rôles
+  const fwdCount = await SubscriptionPlan.countDocuments({ targetRole: 'FORWARDER' });
+  if (fwdCount === 0) {
+    await SubscriptionPlan.insertMany([
+      {
+        name: 'Transitaire Standard',
+        slug: 'transitaire-standard',
+        targetRole: 'FORWARDER',
+        description: 'Accès complet au Hub Transitaire, publication de tarifs aériens/maritimes et réception de dossiers internationaux.',
+        price: 15000,
+        currency: 'XAF',
+        duration: 30,
+        commission: 5,
+        maxProducts: 0,
+        visibilityLevel: 2,
+        advantages: ['Badge Transitaire Partenaire', 'Gestion des entrepôts & devis PDF', 'Portefeuille & retraits directs', 'Chat acheteur/vendeur'],
+        priority: 10,
+        isFree: false,
+        isRecommended: true,
+        isActive: true,
+        color: '#2563eb',
+        icon: 'rocket'
+      },
+      {
+        name: 'Transitaire Entreprise Pro',
+        slug: 'transitaire-entreprise-pro',
+        targetRole: 'FORWARDER',
+        description: 'Priorité dans le sélecteur Checkout international, commission réduite et gestion d\'équipe d\'agents.',
+        price: 35000,
+        currency: 'XAF',
+        duration: 30,
+        commission: 3,
+        maxProducts: 0,
+        visibilityLevel: 4,
+        advantages: ['Priorité Checkout Acheteur', 'Multi-entrepôts & Équipe d\'agents', 'Commission plateforme réduite (3%)', 'Support prioritaire'],
+        priority: 11,
+        isFree: false,
+        isRecommended: false,
+        isActive: true,
+        color: '#4f46e5',
+        icon: 'trophy'
+      }
+    ]).catch(() => {});
+  }
+
+  const drvCount = await SubscriptionPlan.countDocuments({ targetRole: 'DELIVERY_AGENT' });
+  if (drvCount === 0) {
+    await SubscriptionPlan.insertMany([
+      {
+        name: 'Livreur Partenaire Standard',
+        slug: 'livreur-partenaire-standard',
+        targetRole: 'DELIVERY_AGENT',
+        description: 'Recevez les missions locales de livraison dans votre ville et encaissez vos commissions.',
+        price: 2000,
+        currency: 'XAF',
+        duration: 30,
+        commission: 5,
+        maxProducts: 0,
+        visibilityLevel: 2,
+        advantages: ['Réception missions COD locales', 'Portefeuille & retraits Mobile Money', 'Chat direct Administrateur & Client'],
+        priority: 20,
+        isFree: false,
+        isRecommended: true,
+        isActive: true,
+        color: '#10b981',
+        icon: 'flame'
+      },
+      {
+        name: 'Livreur Express VIP',
+        slug: 'livreur-express-vip',
+        targetRole: 'DELIVERY_AGENT',
+        description: 'Priorité sur les courses express et frais de retrait réduits.',
+        price: 5000,
+        currency: 'XAF',
+        duration: 30,
+        commission: 2,
+        maxProducts: 0,
+        visibilityLevel: 4,
+        advantages: ['Priorité missions Express', 'Commission réduite', 'Badge Livreur Vérifié VIP'],
+        priority: 21,
+        isFree: false,
+        isRecommended: false,
+        isActive: true,
+        color: '#059669',
+        icon: 'trophy'
+      }
+    ]).catch(() => {});
+  }
+};
+
 // @desc    Get all active subscription plans
 // @route   GET /api/subscriptions/plans
 // @access  Public
 const getActivePlans = asyncHandler(async (req, res) => {
-  const plans = await SubscriptionPlan.find({ isActive: true })
-    .sort({ priority: 1 })
+  await ensureDefaultRolePlans();
+  const query = { isActive: true };
+  if (req.query.role) {
+    const cleanRole = String(req.query.role).toUpperCase();
+    if (cleanRole === 'VENDOR') {
+      query.$or = [{ targetRole: 'VENDOR' }, { targetRole: { $exists: false } }, { targetRole: null }];
+    } else if (['FORWARDER', 'DELIVERY_AGENT'].includes(cleanRole)) {
+      query.targetRole = cleanRole;
+    }
+  }
+  const plans = await SubscriptionPlan.find(query)
+    .sort({ priority: 1, price: 1 })
     .lean();
 
-  res.json(plans.map(p => ({ ...p, id: p._id })));
+  res.json(plans.map(p => ({ ...p, targetRole: p.targetRole || 'VENDOR', id: p._id })));
 });
 
 // ===== VENDOR ENDPOINTS =====
@@ -159,8 +260,18 @@ const subscribeToPlan = asyncHandler(async (req, res) => {
 // @route   GET /api/subscriptions/admin/plans
 // @access  Private/Admin
 const getAllPlansAdmin = asyncHandler(async (req, res) => {
-  const plans = await SubscriptionPlan.find()
-    .sort({ priority: 1 })
+  await ensureDefaultRolePlans();
+  const query = {};
+  if (req.query.role && req.query.role !== 'ALL') {
+    const cleanRole = String(req.query.role).toUpperCase();
+    if (cleanRole === 'VENDOR') {
+      query.$or = [{ targetRole: 'VENDOR' }, { targetRole: { $exists: false } }, { targetRole: null }];
+    } else if (['FORWARDER', 'DELIVERY_AGENT'].includes(cleanRole)) {
+      query.targetRole = cleanRole;
+    }
+  }
+  const plans = await SubscriptionPlan.find(query)
+    .sort({ priority: 1, createdAt: 1 })
     .lean();
 
   // Pour chaque plan, compter les abonnés actifs
@@ -169,7 +280,7 @@ const getAllPlansAdmin = asyncHandler(async (req, res) => {
       plan: plan._id,
       status: 'ACTIVE'
     });
-    return { ...plan, id: plan._id, activeSubscribers };
+    return { ...plan, targetRole: plan.targetRole || 'VENDOR', id: plan._id, activeSubscribers };
   }));
 
   res.json(plansWithStats);
@@ -183,8 +294,12 @@ const createPlan = asyncHandler(async (req, res) => {
     name, description, price, currency, duration, commission,
     maxProducts, visibilityLevel, advantages, priority,
     chatIncluded, chatPriority, supportPremium,
-    isFree, isRecommended, color, icon
+    isFree, isRecommended, color, icon, targetRole = 'VENDOR'
   } = req.body;
+
+  const normalizedRole = ['VENDOR', 'FORWARDER', 'DELIVERY_AGENT'].includes(String(targetRole).toUpperCase())
+    ? String(targetRole).toUpperCase()
+    : 'VENDOR';
 
   if (!name || price === undefined || commission === undefined) {
     res.status(400);
@@ -203,12 +318,13 @@ const createPlan = asyncHandler(async (req, res) => {
   }
 
   if (isRecommended) {
-    await SubscriptionPlan.updateMany({}, { isRecommended: false });
+    await SubscriptionPlan.updateMany({ targetRole: normalizedRole }, { isRecommended: false });
   }
 
   const plan = await SubscriptionPlan.create({
     name,
     slug,
+    targetRole: normalizedRole,
     description: description || '',
     price: parseFloat(price),
     currency: currency || 'XAF',
@@ -244,7 +360,7 @@ const updatePlan = asyncHandler(async (req, res) => {
     'name', 'description', 'price', 'currency', 'duration', 'commission',
     'maxProducts', 'visibilityLevel', 'advantages', 'priority',
     'chatIncluded', 'chatPriority', 'supportPremium',
-    'isActive', 'isFree', 'isRecommended', 'color', 'icon'
+    'isActive', 'isFree', 'isRecommended', 'color', 'icon', 'targetRole'
   ];
 
   // Si on change le nom, vérifier l'unicité et mettre à jour le slug
@@ -546,6 +662,7 @@ const initiatePlanPayment = asyncHandler(async (req, res) => {
 
       await PlanPayment.create({
         plan: plan._id,
+        targetRole: plan.targetRole || 'VENDOR',
         duration: duration === 'quarterly' ? 'quarterly' : 'monthly',
         amount,
         currency: payCurrency,
@@ -640,7 +757,8 @@ const verifyPlanPayment = asyncHandler(async (req, res) => {
     providerReference: planPayment.providerReference,
     status: planPayment.status,
     isPaid: planPayment.status === 'PAID',
-    used: Boolean(planPayment.usedByVendor),
+    used: Boolean(planPayment.usedByVendor || planPayment.usedByForwarder || planPayment.usedByUser),
+    targetRole: planPayment.targetRole || planPayment.plan?.targetRole || 'VENDOR',
     amount: planPayment.amount,
     currency: planPayment.currency,
     duration: planPayment.duration,

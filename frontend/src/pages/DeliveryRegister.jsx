@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Truck, User, Phone, Mail, MapPin, ShieldCheck, Upload, CheckCircle,
   Lock, Bike, Building2, FileText, Camera, Loader, AlertCircle
@@ -12,6 +12,8 @@ import { INTERNATIONAL_COUNTRIES } from '../utils/intlFormat';
 
 const DeliveryRegister = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const planPaymentRef = searchParams.get('paymentRef') || '';
   const toast = useToast();
   const { login } = useContext(AuthContext);
 
@@ -129,7 +131,8 @@ const DeliveryRegister = () => {
           channel: form.payoutChannel,
           accountNumber: form.payoutNumber || form.phone,
           accountName: form.payoutName || form.fullName
-        }
+        },
+        planPaymentRef: planPaymentRef || undefined
       };
 
       const { data } = await axios.post(`${API_URL}/api/local-cod/drivers/register`, payload);

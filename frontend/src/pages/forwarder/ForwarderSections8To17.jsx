@@ -1550,6 +1550,12 @@ export const SettingsSection = ({ profile, token, toast, onRefresh }) => {
     businessRegistrationNumber: profile?.businessRegistrationNumber || '',
     transportLicenseDoc: profile?.transportLicenseDoc || '',
     managerIdDoc: profile?.managerIdDoc || '',
+    extraFeesConfig: profile?.extraFeesConfig || {
+      packagingFeeXaf: 0,
+      storagePerDayXaf: 500,
+      customsHandlingFeeXaf: 0,
+      insurancePercentage: 2.5
+    },
     currentPassword: '',
     newPassword: ''
   });
@@ -1636,6 +1642,60 @@ export const SettingsSection = ({ profile, token, toast, onRefresh }) => {
             {form.transportLicenseDoc ? '✓ Agrément douane' : 'Document agrément'}
             <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadFile(e.target.files?.[0], (u) => setForm((p) => ({ ...p, transportLicenseDoc: u })))} />
           </label>
+          <label className="px-3 py-2 border border-dashed rounded-xl cursor-pointer font-semibold">
+            {form.managerIdDoc ? '✓ CNI / Passeport Gérant' : 'Joindre CNI / Passeport'}
+            <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadFile(e.target.files?.[0], (u) => setForm((p) => ({ ...p, managerIdDoc: u })))} />
+          </label>
+        </div>
+
+        {/* Frais annexes configurables uniquement par le Transitaire */}
+        <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2">
+          <label className="font-bold text-slate-900 block">Frais appliqués par votre agence sur chaque livraison (FCFA)</label>
+          <p className="text-[11px] text-slate-600">Seul votre compte transitaire peut modifier ces tarifs. Les acheteurs les voient en lecture seule avant sélection.</p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+            <div>
+              <span className="text-[11px] font-semibold text-slate-700 block mb-1">Emballage (FCFA)</span>
+              <input
+                type="number"
+                min="0"
+                value={form.extraFeesConfig?.packagingFeeXaf ?? 0}
+                onChange={(e) => setForm((p) => ({ ...p, extraFeesConfig: { ...(p.extraFeesConfig || {}), packagingFeeXaf: Number(e.target.value) || 0 } }))}
+                className="w-full px-3 py-2 border rounded-xl bg-white"
+              />
+            </div>
+            <div>
+              <span className="text-[11px] font-semibold text-slate-700 block mb-1">Stockage / jour (FCFA)</span>
+              <input
+                type="number"
+                min="0"
+                value={form.extraFeesConfig?.storagePerDayXaf ?? 500}
+                onChange={(e) => setForm((p) => ({ ...p, extraFeesConfig: { ...(p.extraFeesConfig || {}), storagePerDayXaf: Number(e.target.value) || 0 } }))}
+                className="w-full px-3 py-2 border rounded-xl bg-white"
+              />
+            </div>
+            <div>
+              <span className="text-[11px] font-semibold text-slate-700 block mb-1">Frais douane / dossier (FCFA)</span>
+              <input
+                type="number"
+                min="0"
+                value={form.extraFeesConfig?.customsHandlingFeeXaf ?? 0}
+                onChange={(e) => setForm((p) => ({ ...p, extraFeesConfig: { ...(p.extraFeesConfig || {}), customsHandlingFeeXaf: Number(e.target.value) || 0 } }))}
+                className="w-full px-3 py-2 border rounded-xl bg-white"
+              />
+            </div>
+            <div>
+              <span className="text-[11px] font-semibold text-slate-700 block mb-1">Assurance (%)</span>
+              <input
+                type="number"
+                min="0"
+                max="25"
+                step="0.5"
+                value={form.extraFeesConfig?.insurancePercentage ?? 2.5}
+                onChange={(e) => setForm((p) => ({ ...p, extraFeesConfig: { ...(p.extraFeesConfig || {}), insurancePercentage: Number(e.target.value) || 0 } }))}
+                className="w-full px-3 py-2 border rounded-xl bg-white"
+              />
+            </div>
+          </div>
         </div>
 
         {/* Services */}

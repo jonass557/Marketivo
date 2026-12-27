@@ -290,6 +290,11 @@ const createOrder = asyncHandler(async (req, res) => {
     throw new Error('Le paiement à la livraison n\'est pas autorisé pour les produits digitaux. Veuillez choisir Mobile Money ou un paiement en ligne.');
   }
 
+  if (!isDigitalOnly && hasInternationalPhysical && normalizedMethod === 'cod') {
+    res.status(400);
+    throw new Error('Le paiement à la livraison est réservé aux commandes locales dans le même pays. Veuillez choisir Mobile Money ou un paiement en ligne.');
+  }
+
   // Application éventuelle du code promo (ciblé produit ou boutique ou global, avec expiration automatique si quota atteint)
   let discountAmount = 0;
   let appliedCoupon = null;
@@ -354,7 +359,29 @@ const createOrder = asyncHandler(async (req, res) => {
       originCountry: doc?.originCountry || 'Cameroun'
     };
   });
-  const intlQuote = (!isDigitalOnly && (hasInternationalPhysical || shippingMode !== 'LOCAL'))
+  // Paramètres séquestre & attribution transitaire AVANT calcul final du total (le client ne peut pas modifier les frais du transitaire)
+  const isIntlOrder = Boolean(!isDigitalOnly && (hasInternationalPhysical || shippingMode !== 'LOCAL'));
+  const resolvedOrderScope = isDigitalOnly ? 'DIGITAL' : (isIntlOrder ? 'INTERNATIONAL' : 'LOCAL');
+
+  let resolvedForwarderDoc = null;
+  if (isIntlOrder && !isExternalForwarder) {
+    if (selectedForwarderId && mongoose.Types.ObjectId.isValid(String(selectedForwarderId))) {
+      resolvedForwarderDoc = await Forwarder.findOne({ _id: selectedForwarderId, status: 'APPROVED' });
+    }
+    if (!resolvedForwarderDoc && (autoAssignForwarder || !selectedForwarderId)) {
+      resolvedForwarderDoc = await Forwarder.findOne({
+        status: 'APPROVED',
+        isVerified: true,
+        'routes.originCountry': new RegExp(primaryOriginCountry || 'Chine', 'i'),
+        'routes.destinationCountry': new RegExp(destCountry || 'Cameroun', 'i')
+      }).sort({ rating: -1, totalShipments: -1 });
+      if (!resolvedForwarderDoc) {
+        resolvedForwarderDoc = await Forwarder.findOne({ status: 'APPROVED' }).sort({ isVerified: -1, rating: -1 });
+      }
+    }
+  }
+
+  const intlQuote = isIntlOrder
     ? estimateCrossBorderQuote({
         items: quoteItems,
         destinationCountry: destCountry,
@@ -373,15 +400,40 @@ const createOrder = asyncHandler(async (req, res) => {
         carrierCode: ''
       };
 
+  // Calcul des frais exacts du transitaire choisi + commission transit administrateur
+  let forwarderFeeNet = 0;
+  let platformTransitCommission = 0;
+  if (isIntlOrder && resolvedForwarderDoc) {
+    const reqMode = ['AIR_FREIGHT', 'SEA_FREIGHT', 'EXPRESS', 'LAND_FREIGHT'].includes(forwarderTransportMode)
+      ? forwarderTransportMode
+      : 'AIR_FREIGHT';
+    const route = (resolvedForwarderDoc.routes || []).find(r => r.mode === reqMode) || resolvedForwarderDoc.routes?.[0];
+    const billableKg = quoteItems.reduce(
+      (acc, q) => acc + (Math.max(Number(q.weight) || 0.5, Number(q.volumetricWeight) || 0) * (Number(q.quantity) || 1)),
+      0
+    ) || 1;
+    const freightFee = route
+      ? Math.max(Number(route.minBillingAmount) || 0, Math.round(billableKg * (Number(route.pricePerKg) || 7500)))
+      : (intlQuote.shippingFeeXaf || 8500);
+    const pkgFee = Number(resolvedForwarderDoc.extraFeesConfig?.packagingFeeXaf || 0);
+    const customsHandling = Number(resolvedForwarderDoc.extraFeesConfig?.customsHandlingFeeXaf || 0);
+    forwarderFeeNet = Math.round(freightFee + pkgFee + customsHandling);
+    const transitCommRate = Number(resolvedForwarderDoc.commissionRate ?? settings?.forwarderCommissionPercentage ?? 5);
+    platformTransitCommission = Math.round((forwarderFeeNet * transitCommRate) / 100);
+  }
+
   const actualShippingCost = isDigitalOnly
     ? 0
-    : (parseFloat(shippingCost) > 0 ? parseFloat(shippingCost) : intlQuote.shippingFeeXaf);
+    : (isIntlOrder && resolvedForwarderDoc
+        ? (forwarderFeeNet + platformTransitCommission)
+        : (parseFloat(shippingCost) > 0 ? parseFloat(shippingCost) : intlQuote.shippingFeeXaf));
   const actualLocalDeliveryFee = isDigitalOnly ? 0 : (parseFloat(localDeliveryFee) || 0);
   const actualServiceFee = parseFloat(serviceFee) || 0;
   const actualOtherFees = parseFloat(otherFees) || 0;
   const customsCharged = isDigitalOnly ? 0 : (intlQuote.dutyChargedAtCheckoutXaf || 0);
   const crossBorderFee = isDigitalOnly ? 0 : (intlQuote.crossBorderFeeXaf || 0);
-  const insuranceFeeAmt = (!isDigitalOnly && insuranceSelected) ? Math.round((subtotal * 2.5) / 100) : 0;
+  const insuranceRatePct = resolvedForwarderDoc?.extraFeesConfig?.insurancePercentage ?? 2.5;
+  const insuranceFeeAmt = (!isDigitalOnly && insuranceSelected) ? Math.round((subtotal * insuranceRatePct) / 100) : 0;
   const total = Math.max(0, subtotal + actualShippingCost + actualLocalDeliveryFee + actualServiceFee + actualOtherFees + customsCharged + crossBorderFee + insuranceFeeAmt - discountAmount);
 
   const cleanBuyerCurrency = String(buyerCurrency || 'XAF').toUpperCase().trim();
@@ -430,28 +482,6 @@ const createOrder = asyncHandler(async (req, res) => {
       deliveryCode
     };
   }));
-
-  // Paramètres séquestre & attribution transitaire (Commandes Locales vs Internationales)
-  const isIntlOrder = Boolean(!isDigitalOnly && (intlQuote.isInternational || hasInternationalPhysical));
-  const resolvedOrderScope = isDigitalOnly ? 'DIGITAL' : (isIntlOrder ? 'INTERNATIONAL' : 'LOCAL');
-
-  let resolvedForwarderDoc = null;
-  if (isIntlOrder && !isExternalForwarder) {
-    if (selectedForwarderId && mongoose.Types.ObjectId.isValid(String(selectedForwarderId))) {
-      resolvedForwarderDoc = await Forwarder.findOne({ _id: selectedForwarderId, status: 'APPROVED' });
-    }
-    if (!resolvedForwarderDoc && (autoAssignForwarder || !selectedForwarderId)) {
-      resolvedForwarderDoc = await Forwarder.findOne({
-        status: 'APPROVED',
-        isVerified: true,
-        'routes.originCountry': new RegExp(primaryOriginCountry || 'Chine', 'i'),
-        'routes.destinationCountry': new RegExp(destCountry || 'Cameroun', 'i')
-      }).sort({ rating: -1, totalShipments: -1 });
-      if (!resolvedForwarderDoc) {
-        resolvedForwarderDoc = await Forwarder.findOne({ status: 'APPROVED' }).sort({ isVerified: -1, rating: -1 });
-      }
-    }
-  }
 
   const escrowDays = isIntlOrder
     ? (settings?.internationalEscrowHoldDays || 14)
@@ -539,6 +569,8 @@ const createOrder = asyncHandler(async (req, res) => {
     internationalBreakdown: isIntlOrder ? {
       itemsSubtotal: subtotal,
       internationalShippingFee: actualShippingCost,
+      forwarderFeeNet: forwarderFeeNet || actualShippingCost,
+      platformTransitCommission: platformTransitCommission || 0,
       estimatedCustomsFee: (intlQuote.customsDutyXaf || 0) + (intlQuote.taxXaf || 0),
       localDeliveryFee: actualLocalDeliveryFee,
       insuranceFee: insuranceFeeAmt,
@@ -659,7 +691,9 @@ const createOrder = asyncHandler(async (req, res) => {
           initialEstimate: intlShippingAmt + insuranceFeeAmt,
           finalAmount: intlShippingAmt + insuranceFeeAmt,
           currency: 'XAF',
-          platformCommission: Math.round(((intlShippingAmt + insuranceFeeAmt) * commRate) / 100),
+          platformCommission: platformTransitCommission > 0
+            ? platformTransitCommission
+            : Math.round(((intlShippingAmt + insuranceFeeAmt) * commRate) / 100),
           isAcceptedByBuyer: true,
           acceptedAt: new Date()
         },

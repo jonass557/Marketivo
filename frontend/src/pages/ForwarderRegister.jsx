@@ -1,5 +1,5 @@
 import React, { useState, useContext } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { 
   Building2, Plane, Ship, ShieldCheck, MapPin, Phone, 
   Mail, MessageCircle, FileText, CheckCircle2, AlertCircle, ArrowLeft, Loader
@@ -11,6 +11,8 @@ import { useToast } from '../context/ToastContext';
 
 const ForwarderRegister = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const planPaymentRef = searchParams.get('paymentRef') || '';
   const { user } = useContext(AuthContext);
   const toast = useToast();
 
@@ -115,7 +117,8 @@ const ForwarderRegister = () => {
         ],
         services: ['AIR_FREIGHT', 'SEA_FREIGHT', 'CUSTOMS_CLEARING', 'GROUPAGE'],
         businessRegistrationNumber: formData.businessRegistrationNumber,
-        transportLicenseDoc: formData.transportLicenseDoc
+        transportLicenseDoc: formData.transportLicenseDoc,
+        planPaymentRef: planPaymentRef || undefined
       };
 
       const config = {

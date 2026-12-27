@@ -5,6 +5,12 @@ const User = require('../models/User');
 const Vendor = require('../models/Vendor');
 const generateToken = require('../utils/generateToken');
 const nodemailer = require('nodemailer');
+const {
+  detectCountryFromRequest,
+  normalizeCountryName,
+  areSameCountries,
+  isDemoAccountUser
+} = require('../utils/geoCountry');
 
 // @desc    Auth user & get token
 // @route   POST /api/auth/login
@@ -39,6 +45,8 @@ const loginUser = asyncHandler(async (req, res) => {
       role: user.role,
       country: user.country || user.originCountry || 'Cameroun',
       originCountry: user.originCountry || user.country || 'Cameroun',
+      detectedIpCountry: user.detectedIpCountry || '',
+      isDemoAccount: isDemoAccountUser(user),
       phone: user.phone || '',
       token: generateToken(user._id),
     };
@@ -63,18 +71,46 @@ const loginUser = asyncHandler(async (req, res) => {
   }
 });
 
+// @desc    Detect country automatically from IP / Proxy headers
+// @route   GET /api/auth/detect-country
+// @access  Public
+const detectCountry = asyncHandler(async (req, res) => {
+  const geo = await detectCountryFromRequest(req);
+  res.json({
+    detected: geo.detected,
+    country: geo.detected ? geo.countryName : 'Cameroun',
+    countryCode: geo.countryCode || (geo.detected ? '' : 'CM'),
+    source: geo.source
+  });
+});
+
 // @desc    Register a new user
 // @route   POST /api/auth/register
 // @access  Public
 const registerUser = asyncHandler(async (req, res) => {
   const { fullName, email, password, phone, country, originCountry } = req.body;
-  const resolvedCountry = String(originCountry || country || '').trim();
+  const geo = await detectCountryFromRequest(req);
+  const demoFlag = isDemoAccountUser(email);
+
+  let resolvedCountry = normalizeCountryName(originCountry || country || '');
+  if (!resolvedCountry && geo.detected) {
+    resolvedCountry = geo.countryName;
+  }
   if (!resolvedCountry) {
     res.status(400);
     throw new Error('Veuillez sélectionner votre pays d\'origine');
   }
 
-  console.log('Tentative d\'inscription:', { fullName, email });
+  // Blocage anti-spoofing pays : si IP réelle détectée hors compte démo, empêcher de choisir un autre pays
+  if (geo.detected && !demoFlag && !areSameCountries(geo.countryName, resolvedCountry)) {
+    res.status(403);
+    throw new Error(`Votre localisation détectée est ${geo.countryName}. Vous ne pouvez pas vous inscrire sous un autre pays (${resolvedCountry}).`);
+  }
+  if (geo.detected && !demoFlag) {
+    resolvedCountry = geo.countryName;
+  }
+
+  console.log('Tentative d\'inscription:', { fullName, email, resolvedCountry, geoSource: geo.source });
 
   try {
     const userExists = await User.findOne({ email });
@@ -110,6 +146,9 @@ const registerUser = asyncHandler(async (req, res) => {
       phone: phone || undefined,
       country: resolvedCountry,
       originCountry: resolvedCountry,
+      detectedIpCountry: geo.detected ? geo.countryName : '',
+      countryVerifiedAt: geo.detected ? new Date() : undefined,
+      isDemoAccount: demoFlag,
       duplicateAccountWarning,
       riskFlags
     });
@@ -123,6 +162,8 @@ const registerUser = asyncHandler(async (req, res) => {
         role: user.role,
         country: user.country,
         originCountry: user.originCountry,
+        detectedIpCountry: user.detectedIpCountry || '',
+        isDemoAccount: Boolean(user.isDemoAccount),
         token: generateToken(user._id),
       });
     } else {
@@ -426,4 +467,4 @@ const verifyPhoneOtp = asyncHandler(async (req, res) => {
   res.json(response);
 });
 
-module.exports = { loginUser, registerUser, loginAdmin, forgotPassword, resetPassword, sendPhoneOtp, verifyPhoneOtp };
+module.exports = { loginUser, registerUser, detectCountry, loginAdmin, forgotPassword, resetPassword, sendPhoneOtp, verifyPhoneOtp };

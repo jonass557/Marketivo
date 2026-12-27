@@ -1,16 +1,22 @@
-import React, { useState, useEffect, useContext, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useContext, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { MessageCircle, Send, ArrowLeft, Search, Image, Store, Clock, Check, CheckCheck, Smile } from 'lucide-react';
+import { MessageCircle, Send, ArrowLeft, Search, Store, Check, CheckCheck, Smile, Mic, Square, Trash2, Phone, Video, Volume2 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../config/api';
 import AuthContext from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
+import { useToast } from '../context/ToastContext';
+import RichChatWidget from '../components/RichChatWidget';
+
+const MSG_EMOJIS = ['😀', '😂', '😍', '🙏', '👍', '🔥', '✅', '💯', '📦', '🚚', '✈️', '💰', '📞', '📍', '🎉', '❤️'];
 
 const Messages = () => {
   const { user } = useContext(AuthContext);
   const { socket, connected } = useSocket();
+  const toast = useToast();
   const [searchParams] = useSearchParams();
   const vendorParam = searchParams.get('vendor');
+  const recipientParam = searchParams.get('recipient');
 
   const [conversations, setConversations] = useState([]);
   const [activeConv, setActiveConv] = useState(null);
@@ -20,20 +26,30 @@ const Messages = () => {
   const [sending, setSending] = useState(false);
   const [typing, setTyping] = useState(null);
   const [showSidebar, setShowSidebar] = useState(true);
+  const [showEmojis, setShowEmojis] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [callModalOpen, setCallModalOpen] = useState(false);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recordTimerRef = useRef(null);
   const messagesEndRef = useRef(null);
   const typingTimeoutRef = useRef(null);
+
+  const myUserId = String(user?.id || user?._id || '');
 
   // Fetch conversations on mount
   useEffect(() => {
     if (user) fetchConversations();
   }, [user]);
 
-  // Auto-open conversation with vendor from URL param
+  // Auto-open conversation with vendor or direct recipient from URL param
   useEffect(() => {
-    if (vendorParam && user) {
-      openConversationWithVendor(vendorParam);
+    const target = recipientParam || vendorParam;
+    if (target && user) {
+      openConversationWithVendor(target);
     }
-  }, [vendorParam, user]);
+  }, [vendorParam, recipientParam, user]);
 
   // Socket.io listeners
   useEffect(() => {
@@ -56,12 +72,20 @@ const Messages = () => {
       }
     };
 
+    const onMessageDeleted = ({ messageId, conversationId }) => {
+      if (activeConv && (conversationId === activeConv._id || conversationId === activeConv.id)) {
+        setMessages(prev => prev.filter(m => (m._id || m.id) !== messageId));
+      }
+    };
+
     socket.on('newMessage', handleNewMessage);
     socket.on('userTyping', handleTyping);
+    socket.on('messageDeleted', onMessageDeleted);
 
     return () => {
       socket.off('newMessage', handleNewMessage);
       socket.off('userTyping', handleTyping);
+      socket.off('messageDeleted', onMessageDeleted);
     };
   }, [socket, connected, activeConv, user]);
 
@@ -139,12 +163,88 @@ const Messages = () => {
       });
       setMessages(prev => [...prev, data]);
       setNewMessage('');
+      setShowEmojis(false);
       scrollToBottom();
       fetchConversations();
     } catch (err) {
       console.error('Erreur envoi:', err);
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleDeleteOwnMessage = async (msgId) => {
+    try {
+      await axios.delete(`${API_URL}/api/chat/messages/${msgId}`, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      setMessages(prev => prev.filter(m => (m._id || m.id) !== msgId));
+      toast.success('Message supprimé');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Vous ne pouvez supprimer que vos propres messages');
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (!activeConv) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        clearInterval(recordTimerRef.current);
+        const dur = recordSeconds;
+        setRecordSeconds(0);
+        setRecording(false);
+        const blob = new Blob(audioChunksRef.current, { type: mimeType || 'audio/webm' });
+        if (blob.size < 400) return;
+
+        try {
+          setSending(true);
+          const fd = new FormData();
+          fd.append('file', blob, `voice_${Date.now()}.webm`);
+          const { data: up } = await axios.post(`${API_URL}/api/upload/file`, fd, {
+            headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'multipart/form-data' }
+          });
+          const audioUrl = up?.fileUrl || up?.url || up?.secure_url;
+          const convId = activeConv._id || activeConv.id;
+          if (audioUrl && convId) {
+            const { data } = await axios.post(`${API_URL}/api/chat/conversations/${convId}/messages`, {
+              text: '',
+              type: 'audio',
+              audioDuration: dur,
+              attachment: { url: audioUrl, type: 'audio' }
+            }, {
+              headers: { Authorization: `Bearer ${user.token}` }
+            });
+            setMessages(prev => [...prev, data]);
+            scrollToBottom();
+            fetchConversations();
+          }
+        } catch (_) {
+          toast.error('Impossible d\'envoyer le message vocal');
+        } finally {
+          setSending(false);
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = setInterval(() => setRecordSeconds(s => s + 1), 1000);
+    } catch (_) {
+      toast.error('Microphone indisponible ou refusé');
+    }
+  };
+
+  const stopVoiceRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
     }
   };
 
@@ -309,16 +409,35 @@ const Messages = () => {
                       Voir boutique
                     </Link>
                   )}
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setCallModalOpen(true)}
+                      className="p-2 rounded-xl bg-blue-50 text-blue-600 hover:bg-blue-100"
+                      title="Appel audio ou vidéo"
+                    >
+                      <Phone size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCallModalOpen(true)}
+                      className="p-2 rounded-xl bg-emerald-50 text-emerald-600 hover:bg-emerald-100"
+                      title="Appel vidéo"
+                    >
+                      <Video size={16} />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Messages */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50">
                   {messages.map((msg, idx) => {
-                    const isMine = (msg.sender?._id || msg.sender?.id || msg.sender) === user.id;
+                    const isMine = String(msg.sender?._id || msg.sender?.id || msg.sender || '') === myUserId;
                     const showDate = idx === 0 || formatDate(msg.createdAt) !== formatDate(messages[idx - 1]?.createdAt);
+                    const msgId = msg._id || msg.id;
 
                     return (
-                      <React.Fragment key={msg._id || msg.id || idx}>
+                      <React.Fragment key={msgId || idx}>
                         {showDate && (
                           <div className="text-center my-3">
                             <span className="text-xs bg-gray-200 text-gray-500 px-3 py-1 rounded-full">
@@ -344,13 +463,33 @@ const Messages = () => {
                                 </div>
                               </Link>
                             )}
-                            <p className="text-sm whitespace-pre-wrap break-words">{msg.text}</p>
-                            <div className={`flex items-center justify-end gap-1 mt-1 ${isMine ? 'text-blue-200' : 'text-gray-400'}`}>
+                            {msg.type === 'audio' && msg.attachment?.url ? (
+                              <div className="space-y-1">
+                                <span className="text-[11px] font-semibold flex items-center gap-1">
+                                  <Volume2 size={12} /> Message vocal {msg.audioDuration ? `(${msg.audioDuration}s)` : ''}
+                                </span>
+                                <audio controls src={msg.attachment.url} className="w-52 h-8" />
+                              </div>
+                            ) : (
+                              <p className="text-sm whitespace-pre-wrap break-words">{msg.text}</p>
+                            )}
+                            <div className={`flex items-center justify-end gap-1.5 mt-1 ${isMine ? 'text-blue-200' : 'text-gray-400'}`}>
                               <span className="text-[10px]">{formatTime(msg.createdAt)}</span>
                               {isMine && (
-                                msg.readBy?.length > 1
-                                  ? <CheckCheck size={12} />
-                                  : <Check size={12} />
+                                <>
+                                  {msg.readBy?.length > 1
+                                    ? <CheckCheck size={12} />
+                                    : <Check size={12} />
+                                  }
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteOwnMessage(msgId)}
+                                    className="hover:text-red-200 ml-1"
+                                    title="Supprimer mon message"
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>
@@ -373,19 +512,76 @@ const Messages = () => {
                   <div ref={messagesEndRef} />
                 </div>
 
+                {/* Palette Emojis */}
+                {showEmojis && (
+                  <div className="px-3 py-2 bg-white border-t flex flex-wrap gap-1.5">
+                    {MSG_EMOJIS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => setNewMessage(prev => prev + em)}
+                        className="text-lg hover:scale-125 transition-transform p-1"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {/* Input */}
                 <form onSubmit={sendMessageHandler} className="p-3 border-t bg-white">
                   <div className="flex items-center gap-2">
-                    <input type="text" value={newMessage} onChange={handleTypingInput}
-                      placeholder="Écrivez un message..." disabled={sending}
-                      className="flex-1 px-4 py-2.5 bg-gray-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      autoFocus />
-                    <button type="submit" disabled={!newMessage.trim() || sending}
+                    <button
+                      type="button"
+                      onClick={() => setShowEmojis(!showEmojis)}
+                      className="p-2 text-gray-500 hover:text-blue-600 rounded-xl hover:bg-blue-50"
+                      title="Émojis"
+                    >
+                      <Smile size={18} />
+                    </button>
+                    {recording ? (
+                      <button
+                        type="button"
+                        onClick={stopVoiceRecording}
+                        className="flex-1 py-2 px-3 bg-red-50 border border-red-300 text-red-700 rounded-xl text-xs font-bold flex items-center justify-center gap-2 animate-pulse"
+                      >
+                        <Square size={14} className="fill-red-600" /> Arrêter vocal ({recordSeconds}s)
+                      </button>
+                    ) : (
+                      <input type="text" value={newMessage} onChange={handleTypingInput}
+                        placeholder="Écrivez un message..." disabled={sending}
+                        className="flex-1 px-4 py-2.5 bg-gray-100 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        autoFocus />
+                    )}
+                    {!recording && (
+                      <button
+                        type="button"
+                        onClick={startVoiceRecording}
+                        disabled={sending}
+                        className="p-2 text-gray-600 hover:text-blue-600 rounded-xl hover:bg-blue-50"
+                        title="Enregistrer un vocal"
+                      >
+                        <Mic size={18} />
+                      </button>
+                    )}
+                    <button type="submit" disabled={!newMessage.trim() || sending || recording}
                       className="w-10 h-10 bg-blue-600 text-white rounded-xl flex items-center justify-center hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0">
                       <Send size={18} />
                     </button>
                   </div>
                 </form>
+
+                {callModalOpen && activeConv && (
+                  <RichChatWidget
+                    isOpen={callModalOpen}
+                    onClose={() => { setCallModalOpen(false); fetchMessages(activeConv._id || activeConv.id); }}
+                    recipientId={
+                      (activeConv.otherParticipant || activeConv.participants?.find(p => String(p._id || p.id) !== myUserId))?._id ||
+                      (activeConv.otherParticipant || activeConv.participants?.find(p => String(p._id || p.id) !== myUserId))?.id
+                    }
+                    recipientName={activeConv.vendor?.shopName || activeConv.otherParticipant?.fullName || 'Contact'}
+                  />
+                )}
               </>
             ) : (
               <div className="flex-1 flex items-center justify-center bg-gray-50">

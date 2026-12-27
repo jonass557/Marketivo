@@ -1,55 +1,90 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { Check, Gift, Zap, Star, Crown, ArrowRight } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Check, Gift, Zap, Star, Crown, ArrowRight, Store, Plane, Truck } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../config/api';
 import { DEFAULT_PLANS } from '../data/defaultData';
 
+const ROLE_TABS = [
+  { id: 'VENDOR', label: 'Vendeur / Boutique', icon: Store, title: 'Choisissez votre plan vendeur', desc: 'Ouvrez votre boutique multi-produits (physiques & digitaux) en quelques clics.' },
+  { id: 'FORWARDER', label: 'Transitaire International', icon: Plane, title: 'Choisissez votre plan transitaire', desc: 'Recevez des dossiers internationaux, gérez vos entrepôts et facturez vos frais de fret.' },
+  { id: 'DELIVERY_AGENT', label: 'Livreur Local', icon: Truck, title: 'Choisissez votre plan livreur', desc: 'Effectuez des livraisons locales dans votre ville et percevez vos commissions.' }
+];
+
 const Pricing = () => {
-  // Chargement instantané (Cache local ou plans par défaut intégrés : 0ms de latence)
-  const [plans, setPlans] = useState(() => {
-    try {
-      const cached = localStorage.getItem('marketivo_subscription_plans');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {}
-    return DEFAULT_PLANS;
-  });
-  const [loading, setLoading] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const roleParam = (searchParams.get('role') || 'VENDOR').toUpperCase();
+  const selectedRole = ['VENDOR', 'FORWARDER', 'DELIVERY_AGENT'].includes(roleParam) ? roleParam : 'VENDOR';
+  const roleMeta = ROLE_TABS.find(r => r.id === selectedRole) || ROLE_TABS[0];
+
+  const [plans, setPlans] = useState(() => (selectedRole === 'VENDOR' ? DEFAULT_PLANS : []));
+  const [loading, setLoading] = useState(selectedRole !== 'VENDOR');
   const [duration, setDuration] = useState('monthly');
 
   useEffect(() => {
     const fetchPlans = async () => {
       try {
-        const { data } = await axios.get(`${API_URL}/api/subscriptions/plans`, { timeout: 12000 });
+        setLoading(true);
+        const { data } = await axios.get(`${API_URL}/api/subscriptions/plans`, {
+          params: { role: selectedRole },
+          timeout: 12000
+        });
         if (Array.isArray(data) && data.length > 0) {
           setPlans(data);
-          try {
-            localStorage.setItem('marketivo_subscription_plans', JSON.stringify(data));
-          } catch (e) {}
+        } else if (selectedRole === 'VENDOR') {
+          setPlans(DEFAULT_PLANS);
+        } else {
+          setPlans([]);
         }
       } catch (err) {
-        console.warn('API lente ou hors-ligne, plans par défaut actifs:', err.message);
+        if (selectedRole === 'VENDOR') setPlans(DEFAULT_PLANS);
+      } finally {
+        setLoading(false);
       }
     };
     fetchPlans();
-  }, []);
+  }, [selectedRole]);
 
   const formatPrice = (p) => new Intl.NumberFormat('fr-CM').format(p);
   const iconMap = { gift: Gift, flame: Zap, rocket: Star, trophy: Crown };
 
+  const getFreeRegisterRoute = (plan) => {
+    const qs = `planId=${plan._id || plan.id}&planName=${encodeURIComponent(plan.name)}&duration=${duration}&role=${selectedRole}`;
+    if (selectedRole === 'FORWARDER') return `/forwarder/register?${qs}`;
+    if (selectedRole === 'DELIVERY_AGENT') return `/delivery/register?${qs}`;
+    return `/vendor/register?${qs}`;
+  };
+
   return (
     <div className="py-8 sm:py-12 px-3 sm:px-4">
       <div className="max-w-5xl mx-auto">
+        {/* Sélecteur de rôle */}
+        <div className="flex flex-wrap justify-center gap-2 mb-6">
+          {ROLE_TABS.map((r) => {
+            const RIcon = r.icon;
+            const active = selectedRole === r.id;
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => setSearchParams({ role: r.id })}
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold border transition-all ${
+                  active ? 'bg-orange-500 text-white border-orange-500 shadow' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <RIcon size={16} /> {r.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Header */}
         <div className="text-center mb-8 sm:mb-10">
           <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold text-gray-800">
-            Choisissez votre plan vendeur
+            {roleMeta.title}
           </h1>
           <p className="text-sm sm:text-base text-gray-500 mt-3 max-w-xl mx-auto">
-            Commencez gratuitement et évoluez selon vos besoins. Des tarifs adaptés au marché africain.
+            {roleMeta.desc}
           </p>
         </div>
 
@@ -152,8 +187,8 @@ const Pricing = () => {
                   </ul>
 
                   <Link to={plan.isFree || price <= 0
-                    ? `/vendor/register?planId=${plan._id || plan.id}&planName=${encodeURIComponent(plan.name)}&duration=${duration}`
-                    : `/vendor/plan-checkout?planId=${plan._id || plan.id}&duration=${duration}`
+                    ? getFreeRegisterRoute(plan)
+                    : `/vendor/plan-checkout?planId=${plan._id || plan.id}&duration=${duration}&role=${selectedRole}`
                   }
                     className={`w-full py-3 rounded-xl text-sm font-bold text-center flex items-center justify-center gap-2 transition-all ${
                       plan.isRecommended

@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { User, Mail, Lock, Eye, EyeOff, CheckCircle, Globe, Phone } from 'lucide-react';
+import { User, Mail, Lock, Eye, EyeOff, CheckCircle, Globe, Phone, ShieldCheck } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import axios from 'axios';
 import API_URL from '../config/api';
@@ -15,12 +15,24 @@ const Register = () => {
     password: '',
     confirmPassword: ''
   });
+  const [detectedCountryInfo, setDetectedCountryInfo] = useState({ detected: false, country: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const toast = useToast();
+
+  useEffect(() => {
+    axios.get(`${API_URL}/api/auth/detect-country`)
+      .then(({ data }) => {
+        if (data?.country) {
+          setDetectedCountryInfo({ detected: Boolean(data.detected), country: data.country });
+          setFormData((prev) => ({ ...prev, originCountry: data.country }));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -155,8 +167,9 @@ const Register = () => {
                   name="originCountry"
                   value={formData.originCountry}
                   onChange={handleChange}
+                  disabled={detectedCountryInfo.detected}
                   required
-                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-orange-500 focus:border-orange-500 transition-colors"
+                  className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg bg-white disabled:bg-gray-100 disabled:cursor-not-allowed focus:ring-2 focus:ring-orange-500 focus:border-orange-500 transition-colors"
                 >
                   {INTERNATIONAL_COUNTRIES.map((c) => (
                     <option key={c.code} value={c.name}>
@@ -166,6 +179,11 @@ const Register = () => {
                   <option value="Autre">Autre pays</option>
                 </select>
               </div>
+              {detectedCountryInfo.detected && (
+                <p className="mt-1.5 text-xs text-emerald-700 flex items-center gap-1 font-medium">
+                  <ShieldCheck size={14} /> Pays détecté automatiquement par votre localisation : {detectedCountryInfo.country}
+                </p>
+              )}
             </div>
 
             {/* Téléphone (optionnel) */}

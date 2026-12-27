@@ -10,12 +10,14 @@ const {
   getUserStats,
   getProfile,
   updateProfile,
+  verifyCountryChange,
   updatePassword
 } = require('../controllers/userController');
 
 // Routes utilisateur connecté
 router.get('/profile', protect, getProfile);
 router.put('/profile', protect, updateProfile);
+router.post('/verify-country-change', protect, verifyCountryChange);
 router.put('/password', protect, updatePassword);
 
 // Routes admin

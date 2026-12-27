@@ -33,6 +33,15 @@ const userSchema = new mongoose.Schema({
     type: String,
     default: 'Cameroun'
   },
+  detectedIpCountry: {
+    type: String,
+    default: ''
+  },
+  countryVerifiedAt: Date,
+  isDemoAccount: {
+    type: Boolean,
+    default: false
+  },
   preferredLanguage: {
     type: String,
     default: 'fr'
@@ -127,6 +136,9 @@ const userSchema = new mongoose.Schema({
       accountNumber: { type: String, default: '' },
       accountName: { type: String, default: '' }
     },
+    walletBalance: { type: Number, default: 0 },
+    totalEarned: { type: Number, default: 0 },
+    totalWithdrawn: { type: Number, default: 0 },
     notificationPrefs: {
       dashboard: { type: Boolean, default: true },
       email: { type: Boolean, default: true },

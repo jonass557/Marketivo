@@ -8,7 +8,7 @@ const withdrawalFeeRuleSchema = new mongoose.Schema({
   },
   targetRole: {
     type: String,
-    enum: ['ALL', 'VENDOR', 'ADMIN', 'FORWARDER'],
+    enum: ['ALL', 'VENDOR', 'ADMIN', 'FORWARDER', 'DELIVERY_AGENT'],
     default: 'VENDOR'
   },
   method: {

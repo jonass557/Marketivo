@@ -1,9 +1,12 @@
 const AdminWallet = require('../models/AdminWallet');
 const Vendor = require('../models/Vendor');
+const Forwarder = require('../models/Forwarder');
+const User = require('../models/User');
 const WalletTransaction = require('../models/WalletTransaction');
 const WithdrawalFeeRule = require('../models/WithdrawalFeeRule');
 const Settings = require('../models/Settings');
 const Order = require('../models/Order');
+const ShipmentFolder = require('../models/ShipmentFolder');
 
 /**
  * Récupère ou initialise le portefeuille administrateur singleton.
@@ -268,10 +271,153 @@ const creditOrderWallets = async (orderOrId, { digitalOnly = false } = {}) => {
   await order.save();
 };
 
+/**
+ * Crédite immédiatement au paiement d'une commande internationale :
+ * - le vendeur (montant net produit)
+ * - le transitaire (frais de transit appliqués, hors commission plateforme)
+ * - le portefeuille administrateur (commissions produit + commission transit)
+ * Tout en conservant le dossier d'expédition pour le suivi de la marchandise jusqu'à réception.
+ */
+const creditInternationalOrderOnPayment = async (orderOrId) => {
+  const order = typeof orderOrId === 'string' || !orderOrId.items
+    ? await Order.findById(orderOrId)
+    : orderOrId;
+  if (!order) return null;
+
+  // 1. Créditer immédiatement le(s) vendeur(s) + commission produit Admin (idempotent via walletCredited)
+  if (!order.walletCredited) {
+    await creditOrderWallets(order, { digitalOnly: false });
+    order.escrowStatus = 'RELEASED';
+    (order.subOrders || []).forEach((s) => { s.escrowStatus = 'RELEASED'; });
+    await order.save();
+  }
+
+  // 2. Créditer immédiatement le transitaire + commission transit Admin (idempotent via forwarderWalletCredited)
+  if (order.forwarder && !order.forwarderWalletCredited) {
+    const forwarder = await Forwarder.findById(order.forwarder);
+    const settings = await Settings.findById('main').lean();
+    if (forwarder) {
+      const shipment = await ShipmentFolder.findOne({ order: order._id });
+      const grossTransit = Number(
+        order.internationalBreakdown?.internationalShippingFee ||
+        order.shippingCost ||
+        shipment?.quote?.finalAmount ||
+        shipment?.quote?.initialEstimate ||
+        0
+      ) + Number(order.internationalBreakdown?.insuranceFee || 0);
+
+      const transitCommPct = Number(
+        forwarder.commissionRate ??
+        settings?.forwarderCommissionPercentage ??
+        5
+      );
+      const explicitComm = Number(order.internationalBreakdown?.platformTransitCommission || shipment?.quote?.platformCommission || 0);
+      const platformTransitComm = explicitComm > 0
+        ? Math.round(explicitComm)
+        : Math.round((grossTransit * transitCommPct) / 100);
+      const netForwarderAmt = Number(order.internationalBreakdown?.forwarderFeeNet) > 0
+        ? Math.round(order.internationalBreakdown.forwarderFeeNet)
+        : Math.max(0, Math.round(grossTransit - platformTransitComm));
+
+      if (netForwarderAmt > 0) {
+        forwarder.walletBalance = (forwarder.walletBalance || 0) + netForwarderAmt;
+        forwarder.totalEarned = (forwarder.totalEarned || 0) + netForwarderAmt;
+        await forwarder.save();
+
+        await WalletTransaction.create({
+          ownerType: 'FORWARDER',
+          user: forwarder.user,
+          type: 'TRANSIT_EARNING',
+          direction: 'CREDIT',
+          amount: netForwarderAmt,
+          feeAmount: platformTransitComm,
+          netAmount: netForwarderAmt,
+          balanceAfter: forwarder.walletBalance,
+          reference: order.orderNumber || order._id.toString(),
+          order: order._id,
+          description: `Frais de transit reçus - Commande #${order.orderNumber || order._id.toString().slice(-6)}`
+        });
+      }
+
+      if (platformTransitComm > 0) {
+        await creditAdminWallet({
+          type: 'COMMISSION_REVENUE',
+          amount: platformTransitComm,
+          reference: order.orderNumber || order._id.toString(),
+          orderId: order._id,
+          description: `Commission transit (${forwarder.companyName}) - Commande #${order.orderNumber || order._id.toString().slice(-6)}`
+        });
+      }
+
+      if (shipment && shipment.transitPaymentStatus !== 'RELEASED_TO_FORWARDER') {
+        shipment.transitPaymentStatus = 'RELEASED_TO_FORWARDER';
+        shipment.trackingUpdates.push({
+          status: shipment.status,
+          location: shipment.selectedWarehouse?.city || order.originCountry || 'Origine',
+          note: `Paiement confirmé : vendeur crédité et frais de transit (${netForwarderAmt.toLocaleString('fr-FR')} FCFA) crédités au transitaire. Suivi logistique actif jusqu'à réception.`,
+          actorRole: 'SYSTEM',
+          timestamp: new Date()
+        });
+        await shipment.save();
+      }
+
+      order.forwarderWalletCredited = true;
+      await order.save();
+    }
+  }
+
+  return order;
+};
+
+/**
+ * Crédite le portefeuille d'un livreur (idempotent) lors d'une livraison terminée & réglée.
+ */
+const creditDriverDeliveryEarning = async (orderOrId) => {
+  const order = typeof orderOrId === 'string' || !orderOrId.localCod
+    ? await Order.findById(orderOrId)
+    : orderOrId;
+  if (!order || !order.localDeliveryAgent) return null;
+
+  const s = order.localCod?.codSettlement || {};
+  if (s.driverPayoutCredited) return null;
+
+  const netDriver = Math.round(Number(s.netDriverEarningXaf || s.driverFeeXaf || 0));
+  if (netDriver <= 0) return null;
+
+  const driver = await User.findById(order.localDeliveryAgent);
+  if (!driver) return null;
+  if (!driver.deliveryProfile) driver.deliveryProfile = {};
+
+  driver.deliveryProfile.walletBalance = (driver.deliveryProfile.walletBalance || 0) + netDriver;
+  driver.deliveryProfile.totalEarned = (driver.deliveryProfile.totalEarned || 0) + netDriver;
+  await driver.save();
+
+  order.localCod.codSettlement.driverPayoutCredited = true;
+  await order.save();
+
+  await WalletTransaction.create({
+    ownerType: 'DELIVERY_AGENT',
+    user: driver._id,
+    type: 'DELIVERY_EARNING',
+    direction: 'CREDIT',
+    amount: netDriver,
+    feeAmount: Math.round(Number(s.driverCommissionXaf || 0)),
+    netAmount: netDriver,
+    balanceAfter: driver.deliveryProfile.walletBalance,
+    reference: order.orderNumber || order._id.toString(),
+    order: order._id,
+    description: `Rémunération livraison locale - Commande #${order.orderNumber || order._id.toString().slice(-6)}`
+  });
+
+  return driver;
+};
+
 module.exports = {
   ensureAdminWallet,
   creditAdminWallet,
   computeWithdrawalFee,
   addPendingEscrowToVendors,
-  creditOrderWallets
+  creditOrderWallets,
+  creditInternationalOrderOnPayment,
+  creditDriverDeliveryEarning
 };

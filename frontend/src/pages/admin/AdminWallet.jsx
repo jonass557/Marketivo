@@ -518,6 +518,7 @@ const AdminWallet = () => {
                   >
                     <option value="VENDOR">Vendeurs</option>
                     <option value="FORWARDER">Transitaires</option>
+                    <option value="DELIVERY_AGENT">Livreurs</option>
                     <option value="ALL">Tous</option>
                   </select>
                 </div>
