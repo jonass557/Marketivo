@@ -8,6 +8,8 @@ const {
   updateForwarderProfile,
   addForwarderReview,
   adminGetForwarders,
+  adminCreateForwarder,
+  adminUpdateForwarder,
   adminUpdateForwarderStatus,
   adminDeleteForwarder
 } = require('../controllers/forwarderController');
@@ -20,7 +22,9 @@ router.put('/my-profile', protect, forwarder, updateForwarderProfile);
 
 // Admin (AVANT /:id)
 router.get('/admin/all', protect, admin, adminGetForwarders);
+router.post('/admin/create', protect, admin, adminCreateForwarder);
 router.put('/admin/:id/status', protect, admin, adminUpdateForwarderStatus);
+router.put('/admin/:id', protect, admin, adminUpdateForwarder);
 router.delete('/admin/:id', protect, admin, adminDeleteForwarder);
 
 // Public & Avis

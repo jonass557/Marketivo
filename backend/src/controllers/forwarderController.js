@@ -1,4 +1,5 @@
 const asyncHandler = require('express-async-handler');
+const bcrypt = require('bcryptjs');
 const Forwarder = require('../models/Forwarder');
 const ShipmentFolder = require('../models/ShipmentFolder');
 const Order = require('../models/Order');
@@ -273,6 +274,9 @@ const updateForwarderProfile = asyncHandler(async (req, res) => {
     services,
     teamAgents,
     extraFeesConfig,
+    customsPricingConfig,
+    internationalCarriers,
+    goodsTypePricing,
     liabilityTerms,
     avgDeliveryDays,
     businessRegistrationNumber,
@@ -294,6 +298,33 @@ const updateForwarderProfile = asyncHandler(async (req, res) => {
   if (Array.isArray(teamAgents)) forwarder.teamAgents = teamAgents;
   if (extraFeesConfig && typeof extraFeesConfig === 'object') {
     forwarder.extraFeesConfig = { ...(forwarder.extraFeesConfig?.toObject?.() || forwarder.extraFeesConfig || {}), ...extraFeesConfig };
+  }
+  if (customsPricingConfig && typeof customsPricingConfig === 'object') {
+    forwarder.customsPricingConfig = { ...(forwarder.customsPricingConfig?.toObject?.() || forwarder.customsPricingConfig || {}), ...customsPricingConfig };
+  }
+  if (Array.isArray(internationalCarriers)) {
+    forwarder.internationalCarriers = internationalCarriers
+      .filter((c) => c && String(c.name || '').trim())
+      .map((c) => ({
+        code: String(c.code || c.name).trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_'),
+        name: String(c.name).trim(),
+        mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(c.mode) ? c.mode : 'AIR_FREIGHT',
+        feeXaf: Math.max(0, Number(c.feeXaf) || 0),
+        estimatedDays: String(c.estimatedDays || '').trim(),
+        enabled: c.enabled !== false,
+        notes: String(c.notes || '').trim()
+      }));
+  }
+  if (Array.isArray(goodsTypePricing)) {
+    forwarder.goodsTypePricing = goodsTypePricing
+      .filter((g) => g && String(g.goodsType || '').trim())
+      .map((g) => ({
+        goodsType: String(g.goodsType).trim(),
+        mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(g.mode) ? g.mode : 'AIR_FREIGHT',
+        pricePerKgXaf: Math.max(0, Number(g.pricePerKgXaf) || 0),
+        minWeightKg: Math.max(0, Number(g.minWeightKg) || 1),
+        notes: String(g.notes || '').trim()
+      }));
   }
   if (liabilityTerms !== undefined) forwarder.liabilityTerms = liabilityTerms;
   if (avgDeliveryDays !== undefined) forwarder.avgDeliveryDays = Number(avgDeliveryDays) || 10;
@@ -488,6 +519,279 @@ const adminUpdateForwarderStatus = asyncHandler(async (req, res) => {
   });
 });
 
+// @desc    Admin: Create a new forwarder directly with login credentials & goods-type per-kg pricing
+// @route   POST /api/forwarders/admin/create
+// @access  Private/Admin
+const adminCreateForwarder = asyncHandler(async (req, res) => {
+  const {
+    fullName,
+    email,
+    password,
+    phone,
+    country = 'Cameroun',
+    companyName,
+    description = '',
+    whatsapp = '',
+    headquarters,
+    warehouses = [],
+    routes = [],
+    services = ['AIR_FREIGHT', 'SEA_FREIGHT', 'CUSTOMS_CLEARING', 'GROUPAGE'],
+    goodsTypePricing = [],
+    customsPricingConfig = {},
+    internationalCarriers = [],
+    extraFeesConfig = {},
+    commissionRate = 5,
+    autoApprove = true
+  } = req.body;
+
+  if (!email || !companyName || !phone) {
+    res.status(400);
+    throw new Error('Nom de l\'entreprise, email et téléphone sont requis.');
+  }
+
+  const cleanEmail = String(email).trim().toLowerCase();
+  const plainPassword = (password && String(password).trim().length >= 6)
+    ? String(password).trim()
+    : `Fwd@${Math.floor(100000 + Math.random() * 900000)}`;
+
+  let userDoc = await User.findOne({ email: cleanEmail });
+  if (userDoc) {
+    const existingFwd = await Forwarder.findOne({ user: userDoc._id });
+    if (existingFwd) {
+      res.status(400);
+      throw new Error(`Un transitaire existe déjà pour l'adresse email ${cleanEmail}.`);
+    }
+    if (password && String(password).trim().length >= 6) {
+      const salt = await bcrypt.genSalt(10);
+      userDoc.password = await bcrypt.hash(plainPassword, salt);
+    }
+    if (userDoc.role !== 'ADMIN' && userDoc.role !== 'SUPER_ADMIN') {
+      userDoc.role = 'FORWARDER';
+    }
+    userDoc.fullName = fullName || userDoc.fullName || companyName;
+    userDoc.phone = phone || userDoc.phone;
+    userDoc.country = country || userDoc.country || 'Cameroun';
+    userDoc.originCountry = country || userDoc.originCountry || 'Cameroun';
+    await userDoc.save();
+  } else {
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(plainPassword, salt);
+    userDoc = await User.create({
+      fullName: fullName || companyName,
+      email: cleanEmail,
+      password: hashedPassword,
+      phone,
+      country,
+      originCountry: country,
+      role: 'FORWARDER',
+      isVerified: true
+    });
+  }
+
+  let baseSlug = String(companyName)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '') || 'transitaire';
+  let slug = baseSlug;
+  let counter = 1;
+  while (await Forwarder.findOne({ slug })) {
+    slug = `${baseSlug}-${counter}`;
+    counter++;
+  }
+
+  const cleanGoodsPricing = Array.isArray(goodsTypePricing)
+    ? goodsTypePricing
+        .filter((g) => g && String(g.goodsType || '').trim())
+        .map((g) => ({
+          goodsType: String(g.goodsType).trim(),
+          mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(g.mode) ? g.mode : 'AIR_FREIGHT',
+          pricePerKgXaf: Math.max(0, Number(g.pricePerKgXaf) || 0),
+          minWeightKg: Math.max(0, Number(g.minWeightKg) || 1),
+          notes: String(g.notes || '').trim()
+        }))
+    : [];
+
+  const cleanCarriers = Array.isArray(internationalCarriers)
+    ? internationalCarriers
+        .filter((c) => c && String(c.name || '').trim())
+        .map((c) => ({
+          code: String(c.code || c.name).trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_'),
+          name: String(c.name).trim(),
+          mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(c.mode) ? c.mode : 'AIR_FREIGHT',
+          feeXaf: Math.max(0, Number(c.feeXaf) || 0),
+          estimatedDays: String(c.estimatedDays || '').trim(),
+          enabled: c.enabled !== false,
+          notes: String(c.notes || '').trim()
+        }))
+    : [];
+
+  const cleanWarehouses = Array.isArray(warehouses) && warehouses.length > 0
+    ? warehouses.filter((w) => w && w.name && w.address).map((w) => ({
+        ...w,
+        country: w.country || 'Chine',
+        city: w.city || 'Guangzhou',
+        contactPhone: w.contactPhone || phone
+      }))
+    : [{
+        name: `Entrepôt Principal - ${companyName}`,
+        country: 'Chine',
+        city: 'Guangzhou',
+        address: 'Baiyun International Cargo Hub',
+        contactPerson: fullName || companyName,
+        contactPhone: phone,
+        markingCodePrefix: companyName.slice(0, 3).toUpperCase()
+      }];
+
+  const cleanRoutes = Array.isArray(routes) && routes.length > 0
+    ? routes.filter((r) => r && r.originCountry && r.destinationCountry).map((r) => ({
+        originCountry: r.originCountry,
+        destinationCountry: r.destinationCountry,
+        destinationCity: r.destinationCity || 'Douala',
+        mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(r.mode) ? r.mode : 'AIR_FREIGHT',
+        pricePerKg: Math.max(0, Number(r.pricePerKg) || 0),
+        pricePerCbm: Math.max(0, Number(r.pricePerCbm) || 0),
+        minBillingAmount: Math.max(0, Number(r.minBillingAmount) || 0),
+        estimatedDaysMin: Number(r.estimatedDaysMin) || 7,
+        estimatedDaysMax: Number(r.estimatedDaysMax) || 14,
+        includesCustoms: r.includesCustoms === true
+      }))
+    : [{
+        originCountry: 'Chine',
+        destinationCountry: country || 'Cameroun',
+        destinationCity: headquarters?.city || 'Douala',
+        mode: 'AIR_FREIGHT',
+        pricePerKg: cleanGoodsPricing[0]?.pricePerKgXaf || 8500,
+        minBillingAmount: 10000,
+        estimatedDaysMin: 7,
+        estimatedDaysMax: 12,
+        includesCustoms: Boolean(customsPricingConfig?.ddpEnabled)
+      }];
+
+  const forwarder = await Forwarder.create({
+    user: userDoc._id,
+    companyName: String(companyName).trim(),
+    slug,
+    description: description || `Transitaire partenaire agréé ${companyName}`,
+    phone,
+    whatsapp: whatsapp || phone,
+    email: cleanEmail,
+    headquarters: (headquarters && typeof headquarters === 'object')
+      ? headquarters
+      : { country: country || 'Cameroun', city: 'Douala', address: typeof headquarters === 'string' ? headquarters : '' },
+    warehouses: cleanWarehouses,
+    routes: cleanRoutes,
+    services: Array.isArray(services) ? services : ['AIR_FREIGHT', 'SEA_FREIGHT', 'CUSTOMS_CLEARING'],
+    goodsTypePricing: cleanGoodsPricing,
+    customsPricingConfig: {
+      ddpEnabled: Boolean(customsPricingConfig?.ddpEnabled),
+      ddpFixedFeeXaf: Math.max(0, Number(customsPricingConfig?.ddpFixedFeeXaf) || 0),
+      ddpPercentage: Math.max(0, Number(customsPricingConfig?.ddpPercentage) || 0),
+      ddpNote: String(customsPricingConfig?.ddpNote || ''),
+      dapEnabled: Boolean(customsPricingConfig?.dapEnabled),
+      dapFixedFeeXaf: Math.max(0, Number(customsPricingConfig?.dapFixedFeeXaf) || 0),
+      dapPercentage: Math.max(0, Number(customsPricingConfig?.dapPercentage) || 0),
+      dapNote: String(customsPricingConfig?.dapNote || '')
+    },
+    internationalCarriers: cleanCarriers,
+    extraFeesConfig: {
+      packagingFeeXaf: Math.max(0, Number(extraFeesConfig?.packagingFeeXaf) || 0),
+      storagePerDayXaf: Math.max(0, Number(extraFeesConfig?.storagePerDayXaf) || 0),
+      customsHandlingFeeXaf: Math.max(0, Number(extraFeesConfig?.customsHandlingFeeXaf) || 0),
+      insurancePercentage: Math.max(0, Number(extraFeesConfig?.insurancePercentage) || 0)
+    },
+    commissionRate: Number(commissionRate) >= 0 ? Number(commissionRate) : 5,
+    kycStatus: autoApprove ? 'VERIFIED' : 'PENDING',
+    status: autoApprove ? 'APPROVED' : 'PENDING',
+    isVerified: Boolean(autoApprove)
+  });
+
+  userDoc.forwarder = forwarder._id;
+  await userDoc.save();
+
+  res.status(201).json({
+    success: true,
+    message: 'Transitaire créé avec succès par l\'administrateur !',
+    forwarder,
+    credentials: {
+      email: cleanEmail,
+      password: plainPassword,
+      fullName: userDoc.fullName
+    }
+  });
+});
+
+// @desc    Admin: Update forwarder tariffs, goodsTypePricing, DDP/DAP, carriers, warehouses
+// @route   PUT /api/forwarders/admin/:id
+// @access  Private/Admin
+const adminUpdateForwarder = asyncHandler(async (req, res) => {
+  const forwarder = await Forwarder.findById(req.params.id);
+  if (!forwarder) {
+    res.status(404);
+    throw new Error('Transitaire introuvable');
+  }
+
+  const {
+    companyName,
+    description,
+    phone,
+    whatsapp,
+    email,
+    headquarters,
+    warehouses,
+    routes,
+    services,
+    goodsTypePricing,
+    customsPricingConfig,
+    internationalCarriers,
+    extraFeesConfig,
+    commissionRate
+  } = req.body;
+
+  if (companyName) forwarder.companyName = companyName;
+  if (description !== undefined) forwarder.description = description;
+  if (phone) forwarder.phone = phone;
+  if (whatsapp !== undefined) forwarder.whatsapp = whatsapp;
+  if (email) forwarder.email = email;
+  if (headquarters) forwarder.headquarters = headquarters;
+  if (Array.isArray(warehouses)) forwarder.warehouses = warehouses;
+  if (Array.isArray(routes)) forwarder.routes = routes;
+  if (Array.isArray(services)) forwarder.services = services;
+  if (Array.isArray(goodsTypePricing)) {
+    forwarder.goodsTypePricing = goodsTypePricing
+      .filter((g) => g && String(g.goodsType || '').trim())
+      .map((g) => ({
+        goodsType: String(g.goodsType).trim(),
+        mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(g.mode) ? g.mode : 'AIR_FREIGHT',
+        pricePerKgXaf: Math.max(0, Number(g.pricePerKgXaf) || 0),
+        minWeightKg: Math.max(0, Number(g.minWeightKg) || 1),
+        notes: String(g.notes || '').trim()
+      }));
+  }
+  if (customsPricingConfig && typeof customsPricingConfig === 'object') {
+    forwarder.customsPricingConfig = { ...(forwarder.customsPricingConfig?.toObject?.() || {}), ...customsPricingConfig };
+  }
+  if (Array.isArray(internationalCarriers)) {
+    forwarder.internationalCarriers = internationalCarriers
+      .filter((c) => c && String(c.name || '').trim())
+      .map((c) => ({
+        code: String(c.code || c.name).trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_'),
+        name: String(c.name).trim(),
+        mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(c.mode) ? c.mode : 'AIR_FREIGHT',
+        feeXaf: Math.max(0, Number(c.feeXaf) || 0),
+        estimatedDays: String(c.estimatedDays || '').trim(),
+        enabled: c.enabled !== false,
+        notes: String(c.notes || '').trim()
+      }));
+  }
+  if (extraFeesConfig && typeof extraFeesConfig === 'object') {
+    forwarder.extraFeesConfig = { ...(forwarder.extraFeesConfig?.toObject?.() || {}), ...extraFeesConfig };
+  }
+  if (commissionRate !== undefined) forwarder.commissionRate = Number(commissionRate);
+
+  await forwarder.save();
+  res.json({ success: true, message: 'Transitaire mis à jour', forwarder });
+});
+
 // @desc    Admin: Delete forwarder
 // @route   DELETE /api/forwarders/admin/:id
 // @access  Private/Admin
@@ -508,6 +812,8 @@ module.exports = {
   updateForwarderProfile,
   addForwarderReview,
   adminGetForwarders,
+  adminCreateForwarder,
+  adminUpdateForwarder,
   adminUpdateForwarderStatus,
   adminDeleteForwarder
 };

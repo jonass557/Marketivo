@@ -8,6 +8,7 @@ const {
   getShipmentQuotes,
   createOrSendQuote,
   updateQuote,
+  deleteQuote,
   respondToQuote,
   getParcels,
   createParcel,
@@ -43,6 +44,7 @@ router.put('/requests/:id/respond', forwarder, respondToShippingRequest);
 router.get('/quotes', forwarder, getForwarderQuotes);
 router.post('/quotes', forwarder, createOrSendQuote);
 router.put('/quotes/:quoteId', forwarder, updateQuote);
+router.delete('/quotes/:quoteId', forwarder, deleteQuote);
 
 router.get('/parcels', forwarder, getParcels);
 router.post('/parcels', forwarder, createParcel);

@@ -47,7 +47,7 @@ const withdrawalSchema = new mongoose.Schema({
   },
   operator: {
     type: String,
-    enum: ['ORANGE', 'MTN', 'WAVE', 'MOOV', 'AIRTEL', 'MOBICASH', 'VODACOM', 'BANK_TRANSFER', 'WISE', 'PAYONEER'],
+    enum: ['ORANGE', 'MTN', 'WAVE', 'MOOV', 'AIRTEL', 'MOBICASH', 'VODACOM', 'BANK_TRANSFER', 'WISE', 'PAYONEER', 'IKEECARD'],
     required: true
   },
   settlementCurrency: {

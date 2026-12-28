@@ -45,6 +45,14 @@ const VendorWallet = () => {
   });
   const [feePreview, setFeePreview] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [myCards, setMyCards] = useState([]);
+
+  useEffect(() => {
+    if (!user?.token) return;
+    axios.get(`${API_URL}/api/ikeecard/my-cards`, { headers: { Authorization: `Bearer ${user.token}` } })
+      .then(({ data }) => setMyCards((data?.cards || []).filter((c) => c.status !== 'frozen' && c.status !== 'failed')))
+      .catch(() => {});
+  }, [user?.token]);
 
   const fetchWallet = async () => {
     if (!user?.token) return;
@@ -263,6 +271,7 @@ const VendorWallet = () => {
                   <option value="BANK_TRANSFER">Virement Bancaire International (IBAN / SWIFT)</option>
                   <option value="WISE">Wise International</option>
                   <option value="PAYONEER">Payoneer</option>
+                  <option value="IKEECARD">💳 Carte Virtuelle Visa/MasterCard (iKeeCard)</option>
                 </select>
               </div>
 
@@ -302,26 +311,51 @@ const VendorWallet = () => {
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  {form.operator === 'BANK_TRANSFER'
+                  {form.operator === 'IKEECARD'
+                    ? 'Sélectionnez votre Carte Virtuelle Visa/MasterCard (iKeeCard) *'
+                    : form.operator === 'BANK_TRANSFER'
                     ? 'IBAN / Numéro de compte bancaire *'
                     : form.operator === 'WISE' || form.operator === 'PAYONEER'
                     ? `Email du compte ${form.operator} *`
                     : 'Numéro Mobile Money (format international) *'}
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={form.phoneNumber}
-                  onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })}
-                  placeholder={
-                    form.operator === 'BANK_TRANSFER'
-                      ? 'Ex: FR76 3000 6000 0112...'
-                      : form.operator === 'WISE' || form.operator === 'PAYONEER'
-                      ? 'votre-email@exemple.com'
-                      : 'Ex: +237670000000'
-                  }
-                  className="w-full px-3.5 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
-                />
+                {form.operator === 'IKEECARD' ? (
+                  myCards.length > 0 ? (
+                    <select
+                      required
+                      value={form.phoneNumber}
+                      onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })}
+                      className="w-full px-3.5 py-2.5 border rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    >
+                      <option value="">Choisir une carte virtuelle...</option>
+                      {myCards.map((c) => (
+                        <option key={c._id} value={c._id}>
+                          {c.brand} •••• {c.last4 || '****'} — Solde : ${Number(c.balance || 0).toFixed(2)}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs flex items-center justify-between">
+                      <span>Aucune carte virtuelle active sur votre compte.</span>
+                      <Link to="/virtual-cards" className="px-3 py-1 bg-indigo-600 text-white rounded-lg font-bold">+ Créer une carte</Link>
+                    </div>
+                  )
+                ) : (
+                  <input
+                    type="text"
+                    required
+                    value={form.phoneNumber}
+                    onChange={(e) => setForm({ ...form, phoneNumber: e.target.value })}
+                    placeholder={
+                      form.operator === 'BANK_TRANSFER'
+                        ? 'Ex: FR76 3000 6000 0112...'
+                        : form.operator === 'WISE' || form.operator === 'PAYONEER'
+                        ? 'votre-email@exemple.com'
+                        : 'Ex: +237670000000'
+                    }
+                    className="w-full px-3.5 py-2.5 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                )}
               </div>
 
               {form.operator === 'BANK_TRANSFER' && (

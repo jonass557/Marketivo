@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useContext } from 'react';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import {
   CreditCard, Smartphone, CheckCircle, ShieldCheck, Loader, ArrowRight,
@@ -8,6 +8,7 @@ import axios from 'axios';
 import API_URL from '../config/api';
 import { DEFAULT_PLANS } from '../data/defaultData';
 import { useToast } from '../context/ToastContext';
+import AuthContext from '../context/AuthContext';
 
 const COUNTRIES = [
   { code: 'CM', name: 'Cameroun', dial: '237' },
@@ -35,6 +36,24 @@ const PlanCheckout = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const toast = useToast();
+  const { user } = useContext(AuthContext);
+
+  const [payChannel, setPayChannel] = useState('ikeepay'); // 'ikeepay' | 'ikeecard'
+  const [myCards, setMyCards] = useState([]);
+  const [selectedCardId, setSelectedCardId] = useState('');
+  const [ikeecardUsdRate, setIkeecardUsdRate] = useState(618);
+
+  useEffect(() => {
+    if (!user?.token) return;
+    axios.get(`${API_URL}/api/ikeecard/my-cards`, { headers: { Authorization: `Bearer ${user.token}` } })
+      .then(({ data }) => {
+        const list = (data?.cards || []).filter((c) => c.status !== 'frozen' && c.status !== 'failed');
+        setMyCards(list);
+        if (data?.config?.usdToXafRate) setIkeecardUsdRate(Number(data.config.usdToXafRate));
+        if (list.length > 0) setSelectedCardId(list[0]._id);
+      })
+      .catch(() => {});
+  }, [user?.token]);
 
   const planId = searchParams.get('planId');
   const duration = searchParams.get('duration') === 'quarterly' ? 'quarterly' : 'monthly';
@@ -162,6 +181,41 @@ const PlanCheckout = () => {
       }
     } finally {
       if (!silent) setVerifying(false);
+    }
+  };
+
+  const handlePayPlanWithIkeecard = async () => {
+    if (!plan) return;
+    setError('');
+    if (!user?.token) {
+      setError('Veuillez vous connecter pour payer avec votre carte virtuelle iKeeCard.');
+      return;
+    }
+    if (!selectedCardId) {
+      setError('Veuillez sélectionner une carte virtuelle active.');
+      return;
+    }
+    try {
+      setInitiating(true);
+      const { data } = await axios.post(`${API_URL}/api/ikeecard/pay-plan`, {
+        planId: plan._id || plan.id,
+        duration,
+        cardId: selectedCardId,
+        customerEmail: form.customerEmail.trim() || user.email
+      }, { headers: { Authorization: `Bearer ${user.token}` } });
+      setPaymentState({
+        external_reference: data.external_reference,
+        status: 'PAID',
+        isPaid: true
+      });
+      toast.success(data.message || 'Abonnement payé par Carte Virtuelle iKeeCard !');
+      setTimeout(() => {
+        navigate(getPostPayRoute(plan, data.external_reference));
+      }, 1000);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Erreur paiement carte virtuelle');
+    } finally {
+      setInitiating(false);
     }
   };
 
@@ -428,7 +482,73 @@ const PlanCheckout = () => {
                 </div>
               </div>
             ) : (
-              <form onSubmit={handlePaySubmit} className="space-y-4">
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => { setPayChannel('ikeepay'); setError(''); }}
+                    className={`py-2 rounded-lg transition ${payChannel === 'ikeepay' ? 'bg-white text-orange-600 shadow' : 'text-gray-600'}`}
+                  >
+                    📱 Mobile Money (iKeepay)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setPayChannel('ikeecard'); setError(''); }}
+                    className={`py-2 rounded-lg transition ${payChannel === 'ikeecard' ? 'bg-white text-indigo-700 shadow' : 'text-gray-600'}`}
+                  >
+                    💳 Carte Virtuelle (iKeeCard)
+                  </button>
+                </div>
+
+                {payChannel === 'ikeecard' ? (
+                  <div className="space-y-4 text-xs">
+                    <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl flex items-center justify-between">
+                      <span className="font-bold text-indigo-900">Montant à débiter de votre carte :</span>
+                      <span className="font-extrabold text-indigo-700 text-sm">
+                        ${(finalAmount / (ikeecardUsdRate || 618)).toFixed(2)} USD ({formatPrice(finalAmount)} FCFA)
+                      </span>
+                    </div>
+
+                    {!user?.token ? (
+                      <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl space-y-2 text-amber-900">
+                        <p className="font-bold">Connexion requise pour utiliser votre carte virtuelle iKeeCard.</p>
+                        <Link to="/login" className="inline-block px-4 py-2 bg-indigo-600 text-white rounded-lg font-bold">
+                          Se connecter
+                        </Link>
+                      </div>
+                    ) : myCards.length === 0 ? (
+                      <div className="p-4 bg-gray-50 border rounded-xl flex items-center justify-between gap-2">
+                        <p className="text-gray-600">Aucune carte virtuelle active sur votre compte.</p>
+                        <Link to="/virtual-cards" className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg font-bold">
+                          + Créer une carte virtuelle
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {myCards.map((c) => (
+                          <label key={c._id} className={`flex items-center justify-between p-3 border rounded-xl cursor-pointer ${selectedCardId === c._id ? 'border-indigo-600 bg-indigo-50/50' : 'border-gray-200'}`}>
+                            <div className="flex items-center gap-2">
+                              <input type="radio" name="planCard" checked={selectedCardId === c._id} onChange={() => setSelectedCardId(c._id)} />
+                              <span className="font-bold">{c.brand} •••• {c.last4 || '****'} ({c.cardHolderName})</span>
+                            </div>
+                            <span className="font-extrabold text-emerald-700">${Number(c.balance || 0).toFixed(2)} USD</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={initiating || !user?.token || !selectedCardId}
+                      onClick={handlePayPlanWithIkeecard}
+                      className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-sm shadow flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      <CreditCard size={18} />
+                      {initiating ? 'Paiement en cours...' : `Payer ${formatPrice(finalAmount)} FCFA par Carte Virtuelle`}
+                    </button>
+                  </div>
+                ) : (
+                <form onSubmit={handlePaySubmit} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-gray-700 mb-1">Pays *</label>
@@ -508,6 +628,8 @@ const PlanCheckout = () => {
                   {initiating ? 'Initialisation du paiement...' : `Payer ${formatPrice(finalAmount)} ${plan.currency || 'XAF'} maintenant`}
                 </button>
               </form>
+                )}
+              </div>
             )}
           </div>
         </div>

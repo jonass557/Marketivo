@@ -1130,6 +1130,14 @@ export const FinancesSection = ({ finances, token, toast, formatPrice, onRefresh
     amount: '', operator: 'MTN', country: 'CM', settlementCurrency: 'XAF', phoneNumber: finances?.payoutDetails?.accountNumber || ''
   });
   const [withdrawing, setWithdrawing] = useState(false);
+  const [myCards, setMyCards] = useState([]);
+
+  useEffect(() => {
+    if (!token) return;
+    axios.get(`${API_URL}/api/ikeecard/my-cards`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(({ data }) => setMyCards((data?.cards || []).filter((c) => c.status !== 'frozen' && c.status !== 'failed')))
+      .catch(() => {});
+  }, [token]);
 
   const summary = finances?.summary || {};
   const available = summary.availableBalance || 0;
@@ -1207,7 +1215,8 @@ export const FinancesSection = ({ finances, token, toast, formatPrice, onRefresh
               <option value="MTN">MTN MoMo</option>
               <option value="ORANGE">Orange Money</option>
               <option value="WAVE">Wave</option>
-              <option value="BANK">Virement bancaire / Wise</option>
+              <option value="BANK_TRANSFER">Virement bancaire / Wise</option>
+              <option value="IKEECARD">💳 Carte Virtuelle (iKeeCard)</option>
             </select>
             <select value={withdrawForm.settlementCurrency} onChange={(e) => setWithdrawForm((p) => ({ ...p, settlementCurrency: e.target.value }))} className="px-3 py-2 border rounded-xl bg-white">
               <option value="XAF">XAF</option>
@@ -1216,7 +1225,29 @@ export const FinancesSection = ({ finances, token, toast, formatPrice, onRefresh
               <option value="USD">USD</option>
             </select>
           </div>
-          <input type="text" required placeholder="Numéro MoMo ou IBAN" value={withdrawForm.phoneNumber} onChange={(e) => setWithdrawForm((p) => ({ ...p, phoneNumber: e.target.value }))} className="w-full px-3 py-2 border rounded-xl" />
+          {withdrawForm.operator === 'IKEECARD' ? (
+            myCards.length > 0 ? (
+              <select
+                required
+                value={withdrawForm.phoneNumber}
+                onChange={(e) => setWithdrawForm((p) => ({ ...p, phoneNumber: e.target.value, virtualCardId: e.target.value }))}
+                className="w-full px-3 py-2 border rounded-xl bg-white"
+              >
+                <option value="">Sélectionner votre carte virtuelle iKeeCard...</option>
+                {myCards.map((c) => (
+                  <option key={c._id} value={c._id}>
+                    {c.brand} •••• {c.last4 || '****'} (${Number(c.balance || 0).toFixed(2)})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Link to="/virtual-cards" className="block text-center py-2 bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl font-bold">
+                + Créer une Carte Virtuelle iKeeCard
+              </Link>
+            )
+          ) : (
+            <input type="text" required placeholder="Numéro MoMo ou IBAN" value={withdrawForm.phoneNumber} onChange={(e) => setWithdrawForm((p) => ({ ...p, phoneNumber: e.target.value }))} className="w-full px-3 py-2 border rounded-xl" />
+          )}
           <button type="submit" disabled={withdrawing || available <= 0} className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold disabled:opacity-50">
             {withdrawing ? 'Traitement...' : 'Confirmer le retrait'}
           </button>
@@ -1552,10 +1583,22 @@ export const SettingsSection = ({ profile, token, toast, onRefresh }) => {
     managerIdDoc: profile?.managerIdDoc || '',
     extraFeesConfig: profile?.extraFeesConfig || {
       packagingFeeXaf: 0,
-      storagePerDayXaf: 500,
+      storagePerDayXaf: 0,
       customsHandlingFeeXaf: 0,
-      insurancePercentage: 2.5
+      insurancePercentage: 0
     },
+    customsPricingConfig: profile?.customsPricingConfig || {
+      ddpEnabled: false,
+      ddpFixedFeeXaf: 0,
+      ddpPercentage: 0,
+      ddpNote: '',
+      dapEnabled: false,
+      dapFixedFeeXaf: 0,
+      dapPercentage: 0,
+      dapNote: ''
+    },
+    internationalCarriers: profile?.internationalCarriers || [],
+    goodsTypePricing: profile?.goodsTypePricing || [],
     currentPassword: '',
     newPassword: ''
   });
@@ -1648,10 +1691,10 @@ export const SettingsSection = ({ profile, token, toast, onRefresh }) => {
           </label>
         </div>
 
-        {/* Frais annexes configurables uniquement par le Transitaire */}
+        {/* Frais annexes configurables uniquement par le Transitaire (optionnels) */}
         <div className="p-4 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2">
-          <label className="font-bold text-slate-900 block">Frais appliqués par votre agence sur chaque livraison (FCFA)</label>
-          <p className="text-[11px] text-slate-600">Seul votre compte transitaire peut modifier ces tarifs. Les acheteurs les voient en lecture seule avant sélection.</p>
+          <label className="font-bold text-slate-900 block">Frais appliqués par votre agence sur chaque livraison (Optionnels — laissez à 0 si non appliqués)</label>
+          <p className="text-[11px] text-slate-600">Aucun de ces frais n'est obligatoire. Tous les frais que vous configurez ici s'affichent automatiquement à l'acheteur avant qu'il ne vous choisisse.</p>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
             <div>
               <span className="text-[11px] font-semibold text-slate-700 block mb-1">Emballage (FCFA)</span>
@@ -1668,13 +1711,13 @@ export const SettingsSection = ({ profile, token, toast, onRefresh }) => {
               <input
                 type="number"
                 min="0"
-                value={form.extraFeesConfig?.storagePerDayXaf ?? 500}
+                value={form.extraFeesConfig?.storagePerDayXaf ?? 0}
                 onChange={(e) => setForm((p) => ({ ...p, extraFeesConfig: { ...(p.extraFeesConfig || {}), storagePerDayXaf: Number(e.target.value) || 0 } }))}
                 className="w-full px-3 py-2 border rounded-xl bg-white"
               />
             </div>
             <div>
-              <span className="text-[11px] font-semibold text-slate-700 block mb-1">Frais douane / dossier (FCFA)</span>
+              <span className="text-[11px] font-semibold text-slate-700 block mb-1">Frais dossier / douane (FCFA)</span>
               <input
                 type="number"
                 min="0"
@@ -1690,12 +1733,305 @@ export const SettingsSection = ({ profile, token, toast, onRefresh }) => {
                 min="0"
                 max="25"
                 step="0.5"
-                value={form.extraFeesConfig?.insurancePercentage ?? 2.5}
+                value={form.extraFeesConfig?.insurancePercentage ?? 0}
                 onChange={(e) => setForm((p) => ({ ...p, extraFeesConfig: { ...(p.extraFeesConfig || {}), insurancePercentage: Number(e.target.value) || 0 } }))}
                 className="w-full px-3 py-2 border rounded-xl bg-white"
               />
             </div>
           </div>
+        </div>
+
+        {/* Frais DDP & DAP configurables et optionnels */}
+        <div className="p-4 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-3">
+          <div>
+            <label className="font-bold text-slate-900 block">Frais DDP &amp; DAP (Optionnels — configurables uniquement par le transitaire)</label>
+            <p className="text-[11px] text-slate-600">Activez et ajustez vos frais DDP (taxes incluses) et/ou DAP (formalités à l'arrivée) si vous les appliquez. Laissez décoché si non applicable.</p>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-white border rounded-xl p-3 space-y-2">
+              <label className="flex items-center gap-2 font-bold text-indigo-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.customsPricingConfig?.ddpEnabled)}
+                  onChange={(e) => setForm((p) => ({ ...p, customsPricingConfig: { ...(p.customsPricingConfig || {}), ddpEnabled: e.target.checked } }))}
+                />
+                <span>Activer les frais DDP (Dédouanement &amp; taxes inclus)</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[11px] text-slate-600 block mb-0.5">Frais fixe DDP (FCFA)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={form.customsPricingConfig?.ddpFixedFeeXaf ?? 0}
+                    onChange={(e) => setForm((p) => ({ ...p, customsPricingConfig: { ...(p.customsPricingConfig || {}), ddpFixedFeeXaf: Number(e.target.value) || 0 } }))}
+                    className="w-full px-2.5 py-1.5 border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <span className="text-[11px] text-slate-600 block mb-0.5">Pourcentage DDP (%)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={form.customsPricingConfig?.ddpPercentage ?? 0}
+                    onChange={(e) => setForm((p) => ({ ...p, customsPricingConfig: { ...(p.customsPricingConfig || {}), ddpPercentage: Number(e.target.value) || 0 } }))}
+                    className="w-full px-2.5 py-1.5 border rounded-lg"
+                  />
+                </div>
+              </div>
+              <input
+                type="text"
+                placeholder="Note DDP visible par l'acheteur (optionnel)"
+                value={form.customsPricingConfig?.ddpNote || ''}
+                onChange={(e) => setForm((p) => ({ ...p, customsPricingConfig: { ...(p.customsPricingConfig || {}), ddpNote: e.target.value } }))}
+                className="w-full px-2.5 py-1.5 border rounded-lg"
+              />
+            </div>
+
+            <div className="bg-white border rounded-xl p-3 space-y-2">
+              <label className="flex items-center gap-2 font-bold text-slate-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.customsPricingConfig?.dapEnabled)}
+                  onChange={(e) => setForm((p) => ({ ...p, customsPricingConfig: { ...(p.customsPricingConfig || {}), dapEnabled: e.target.checked } }))}
+                />
+                <span>Activer les frais DAP (Frais dossier / transit DAP)</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[11px] text-slate-600 block mb-0.5">Frais fixe DAP (FCFA)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    value={form.customsPricingConfig?.dapFixedFeeXaf ?? 0}
+                    onChange={(e) => setForm((p) => ({ ...p, customsPricingConfig: { ...(p.customsPricingConfig || {}), dapFixedFeeXaf: Number(e.target.value) || 0 } }))}
+                    className="w-full px-2.5 py-1.5 border rounded-lg"
+                  />
+                </div>
+                <div>
+                  <span className="text-[11px] text-slate-600 block mb-0.5">Pourcentage DAP (%)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={form.customsPricingConfig?.dapPercentage ?? 0}
+                    onChange={(e) => setForm((p) => ({ ...p, customsPricingConfig: { ...(p.customsPricingConfig || {}), dapPercentage: Number(e.target.value) || 0 } }))}
+                    className="w-full px-2.5 py-1.5 border rounded-lg"
+                  />
+                </div>
+              </div>
+              <input
+                type="text"
+                placeholder="Note DAP visible par l'acheteur (optionnel)"
+                value={form.customsPricingConfig?.dapNote || ''}
+                onChange={(e) => setForm((p) => ({ ...p, customsPricingConfig: { ...(p.customsPricingConfig || {}), dapNote: e.target.value } }))}
+                className="w-full px-2.5 py-1.5 border rounded-lg"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Transporteurs Internationaux choisis / ajoutés par le transitaire (Optionnels) */}
+        <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <label className="font-bold text-slate-900 block">Transporteurs Internationaux (Optionnels)</label>
+              <p className="text-[11px] text-slate-600">Ajoutez ou sélectionnez les transporteurs internationaux que vous proposez (DHL, FedEx, UPS, EMS, Cargo dédié...). Non obligatoire.</p>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {['DHL Express', 'FedEx Priority', 'UPS Worldwide', 'EMS / Poste'].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setForm((p) => ({
+                    ...p,
+                    internationalCarriers: [...(p.internationalCarriers || []), { code: preset.split(' ')[0].toUpperCase(), name: preset, mode: 'EXPRESS', feeXaf: 0, estimatedDays: '4-7 jours', enabled: true, notes: '' }]
+                  }))}
+                  className="px-2.5 py-1 bg-white border hover:bg-indigo-50 text-indigo-700 rounded-lg font-bold text-[11px]"
+                >
+                  + {preset.split(' ')[0]}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setForm((p) => ({
+                  ...p,
+                  internationalCarriers: [...(p.internationalCarriers || []), { code: '', name: '', mode: 'AIR_FREIGHT', feeXaf: 0, estimatedDays: '7-12 jours', enabled: true, notes: '' }]
+                }))}
+                className="px-3 py-1 bg-slate-900 text-white rounded-lg font-bold flex items-center gap-1"
+              >
+                <Plus size={12} /> Autre transporteur
+              </button>
+            </div>
+          </div>
+          {(form.internationalCarriers || []).length === 0 ? (
+            <p className="text-[11px] text-slate-400">Aucun transporteur international supplémentaire configuré (non obligatoire).</p>
+          ) : (
+            <div className="space-y-2">
+              {form.internationalCarriers.map((c, idx) => (
+                <div key={idx} className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border">
+                  <input
+                    type="text"
+                    placeholder="Nom transporteur"
+                    value={c.name || ''}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      internationalCarriers: p.internationalCarriers.map((it, i) => i === idx ? { ...it, name: e.target.value, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]+/g, '_') } : it)
+                    }))}
+                    className="sm:col-span-3 px-2 py-1.5 border rounded-lg"
+                  />
+                  <select
+                    value={c.mode || 'AIR_FREIGHT'}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      internationalCarriers: p.internationalCarriers.map((it, i) => i === idx ? { ...it, mode: e.target.value } : it)
+                    }))}
+                    className="sm:col-span-2 px-2 py-1.5 border rounded-lg bg-white"
+                  >
+                    <option value="AIR_FREIGHT">Aérien</option>
+                    <option value="SEA_FREIGHT">Maritime</option>
+                    <option value="LAND_FREIGHT">Terrestre</option>
+                    <option value="EXPRESS">Express</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Frais (FCFA)"
+                    value={c.feeXaf ?? 0}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      internationalCarriers: p.internationalCarriers.map((it, i) => i === idx ? { ...it, feeXaf: Number(e.target.value) || 0 } : it)
+                    }))}
+                    className="sm:col-span-2 px-2 py-1.5 border rounded-lg font-bold"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Délai (ex: 5-8 j)"
+                    value={c.estimatedDays || ''}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      internationalCarriers: p.internationalCarriers.map((it, i) => i === idx ? { ...it, estimatedDays: e.target.value } : it)
+                    }))}
+                    className="sm:col-span-2 px-2 py-1.5 border rounded-lg"
+                  />
+                  <label className="sm:col-span-2 flex items-center gap-1 text-[11px] font-semibold">
+                    <input
+                      type="checkbox"
+                      checked={c.enabled !== false}
+                      onChange={(e) => setForm((p) => ({
+                        ...p,
+                        internationalCarriers: p.internationalCarriers.map((it, i) => i === idx ? { ...it, enabled: e.target.checked } : it)
+                      }))}
+                    />
+                    Actif
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, internationalCarriers: p.internationalCarriers.filter((_, i) => i !== idx) }))}
+                    className="sm:col-span-1 text-red-600 flex justify-center"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Frais par kg selon le type de marchandise */}
+        <div className="p-4 bg-emerald-50/50 border border-emerald-200 rounded-xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <label className="font-bold text-slate-900 block">Tarifs par kg selon le type de marchandise</label>
+              <p className="text-[11px] text-slate-600">Définissez un tarif au kg spécifique par catégorie de colis (Standard, Électronique / Batterie, Cosmétiques / Liquides, Textile, Fragile...).</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setForm((p) => ({
+                ...p,
+                goodsTypePricing: [...(p.goodsTypePricing || []), { goodsType: 'Standard', mode: 'AIR_FREIGHT', pricePerKgXaf: 8500, minWeightKg: 1, notes: '' }]
+              }))}
+              className="px-3 py-1 bg-emerald-600 text-white rounded-lg font-bold flex items-center gap-1"
+            >
+              <Plus size={12} /> Ajouter tarif marchandise
+            </button>
+          </div>
+          {(form.goodsTypePricing || []).length === 0 ? (
+            <p className="text-[11px] text-slate-400">Aucun tarif par type de marchandise défini (le tarif standard du trajet s'applique).</p>
+          ) : (
+            <div className="space-y-2">
+              {form.goodsTypePricing.map((g, idx) => (
+                <div key={idx} className="grid grid-cols-2 sm:grid-cols-12 gap-2 items-center bg-white p-2 rounded-xl border">
+                  <input
+                    type="text"
+                    placeholder="Type marchandise (ex: Électronique)"
+                    value={g.goodsType || ''}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      goodsTypePricing: p.goodsTypePricing.map((it, i) => i === idx ? { ...it, goodsType: e.target.value } : it)
+                    }))}
+                    className="sm:col-span-3 px-2 py-1.5 border rounded-lg font-semibold"
+                  />
+                  <select
+                    value={g.mode || 'AIR_FREIGHT'}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      goodsTypePricing: p.goodsTypePricing.map((it, i) => i === idx ? { ...it, mode: e.target.value } : it)
+                    }))}
+                    className="sm:col-span-2 px-2 py-1.5 border rounded-lg bg-white"
+                  >
+                    <option value="AIR_FREIGHT">Aérien</option>
+                    <option value="SEA_FREIGHT">Maritime</option>
+                    <option value="LAND_FREIGHT">Terrestre</option>
+                    <option value="EXPRESS">Express</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Prix / kg (FCFA)"
+                    value={g.pricePerKgXaf ?? 0}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      goodsTypePricing: p.goodsTypePricing.map((it, i) => i === idx ? { ...it, pricePerKgXaf: Number(e.target.value) || 0 } : it)
+                    }))}
+                    className="sm:col-span-2 px-2 py-1.5 border rounded-lg font-bold"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    placeholder="Min kg"
+                    value={g.minWeightKg ?? 1}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      goodsTypePricing: p.goodsTypePricing.map((it, i) => i === idx ? { ...it, minWeightKg: Number(e.target.value) || 0 } : it)
+                    }))}
+                    className="sm:col-span-2 px-2 py-1.5 border rounded-lg"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Note"
+                    value={g.notes || ''}
+                    onChange={(e) => setForm((p) => ({
+                      ...p,
+                      goodsTypePricing: p.goodsTypePricing.map((it, i) => i === idx ? { ...it, notes: e.target.value } : it)
+                    }))}
+                    className="sm:col-span-2 px-2 py-1.5 border rounded-lg"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, goodsTypePricing: p.goodsTypePricing.filter((_, i) => i !== idx) }))}
+                    className="sm:col-span-1 text-red-600 flex justify-center"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Services */}

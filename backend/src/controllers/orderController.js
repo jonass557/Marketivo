@@ -112,6 +112,8 @@ const createOrder = asyncHandler(async (req, res) => {
     selectedForwarderId = null,
     autoAssignForwarder = false,
     forwarderTransportMode = 'AIR_FREIGHT',
+    selectedGoodsType = '',
+    selectedCarrierCode = '',
     isExternalForwarder = false,
     externalForwarderDetails = null
   } = req.body;
@@ -400,9 +402,12 @@ const createOrder = asyncHandler(async (req, res) => {
         carrierCode: ''
       };
 
-  // Calcul des frais exacts du transitaire choisi + commission transit administrateur
+  // Calcul des frais exacts du transitaire choisi (frais par kg selon type marchandise, transporteur optionnel, DDP/DAP optionnel, frais annexes optionnels) + commission transit administrateur
   let forwarderFeeNet = 0;
   let platformTransitCommission = 0;
+  let forwarderCustomsFeeXaf = 0;
+  let forwarderCarrierFeeXaf = 0;
+  let resolvedCarrierLabel = carrier || intlQuote.carrierCode || '';
   if (isIntlOrder && resolvedForwarderDoc) {
     const reqMode = ['AIR_FREIGHT', 'SEA_FREIGHT', 'EXPRESS', 'LAND_FREIGHT'].includes(forwarderTransportMode)
       ? forwarderTransportMode
@@ -412,12 +417,48 @@ const createOrder = asyncHandler(async (req, res) => {
       (acc, q) => acc + (Math.max(Number(q.weight) || 0.5, Number(q.volumetricWeight) || 0) * (Number(q.quantity) || 1)),
       0
     ) || 1;
-    const freightFee = route
-      ? Math.max(Number(route.minBillingAmount) || 0, Math.round(billableKg * (Number(route.pricePerKg) || 7500)))
-      : (intlQuote.shippingFeeXaf || 8500);
+
+    // 1. Tarif par kg selon le type de marchandise si configuré et sélectionné, sinon tarif du trajet
+    const goodsPricingList = resolvedForwarderDoc.goodsTypePricing || [];
+    const matchedGoodsTier = selectedGoodsType
+      ? (goodsPricingList.find(g => g.goodsType.toLowerCase() === String(selectedGoodsType).toLowerCase() && g.mode === reqMode) ||
+         goodsPricingList.find(g => g.goodsType.toLowerCase() === String(selectedGoodsType).toLowerCase()))
+      : (goodsPricingList.find(g => g.mode === reqMode) || null);
+
+    let freightFee = 0;
+    if (matchedGoodsTier && Number(matchedGoodsTier.pricePerKgXaf) > 0) {
+      const effectiveKg = Math.max(billableKg, Number(matchedGoodsTier.minWeightKg) || 0);
+      freightFee = Math.round(effectiveKg * Number(matchedGoodsTier.pricePerKgXaf));
+    } else if (route) {
+      freightFee = Math.max(Number(route.minBillingAmount) || 0, Math.round(billableKg * (Number(route.pricePerKg) || 0)));
+    }
+
+    // 2. Transporteur international choisi parmi ceux configurés par le transitaire (optionnel)
+    const fwdCarriers = (resolvedForwarderDoc.internationalCarriers || []).filter(c => c.enabled !== false);
+    const chosenFwdCarrier = (selectedCarrierCode || carrier)
+      ? fwdCarriers.find(c =>
+          String(c.code || '').toUpperCase() === String(selectedCarrierCode || carrier).toUpperCase() ||
+          String(c.name || '').toLowerCase() === String(selectedCarrierCode || carrier).toLowerCase()
+        )
+      : null;
+    if (chosenFwdCarrier) {
+      forwarderCarrierFeeXaf = Math.max(0, Number(chosenFwdCarrier.feeXaf) || 0);
+      resolvedCarrierLabel = chosenFwdCarrier.name;
+    }
+
+    // 3. Frais DDP / DAP configurés par le transitaire (optionnels — 0 si non configurés)
+    const cp = resolvedForwarderDoc.customsPricingConfig || {};
+    if (customsMode === 'DDP' && cp.ddpEnabled) {
+      forwarderCustomsFeeXaf = Math.round((Number(cp.ddpFixedFeeXaf) || 0) + ((subtotal * (Number(cp.ddpPercentage) || 0)) / 100));
+    } else if (customsMode === 'DAP' && cp.dapEnabled) {
+      forwarderCustomsFeeXaf = Math.round((Number(cp.dapFixedFeeXaf) || 0) + ((subtotal * (Number(cp.dapPercentage) || 0)) / 100));
+    }
+
+    // 4. Frais annexes optionnels configurés par le transitaire
     const pkgFee = Number(resolvedForwarderDoc.extraFeesConfig?.packagingFeeXaf || 0);
     const customsHandling = Number(resolvedForwarderDoc.extraFeesConfig?.customsHandlingFeeXaf || 0);
-    forwarderFeeNet = Math.round(freightFee + pkgFee + customsHandling);
+
+    forwarderFeeNet = Math.round(freightFee + forwarderCarrierFeeXaf + forwarderCustomsFeeXaf + pkgFee + customsHandling);
     const transitCommRate = Number(resolvedForwarderDoc.commissionRate ?? settings?.forwarderCommissionPercentage ?? 5);
     platformTransitCommission = Math.round((forwarderFeeNet * transitCommRate) / 100);
   }
@@ -430,10 +471,15 @@ const createOrder = asyncHandler(async (req, res) => {
   const actualLocalDeliveryFee = isDigitalOnly ? 0 : (parseFloat(localDeliveryFee) || 0);
   const actualServiceFee = parseFloat(serviceFee) || 0;
   const actualOtherFees = parseFloat(otherFees) || 0;
-  const customsCharged = isDigitalOnly ? 0 : (intlQuote.dutyChargedAtCheckoutXaf || 0);
+  // Si un transitaire partenaire est choisi, ses propres frais DDP/DAP (optionnels) sont déjà inclus dans forwarderFeeNet -> pas de double facturation douane par défaut
+  const customsCharged = isDigitalOnly
+    ? 0
+    : (isIntlOrder && resolvedForwarderDoc ? 0 : (intlQuote.dutyChargedAtCheckoutXaf || 0));
   const crossBorderFee = isDigitalOnly ? 0 : (intlQuote.crossBorderFeeXaf || 0);
-  const insuranceRatePct = resolvedForwarderDoc?.extraFeesConfig?.insurancePercentage ?? 2.5;
-  const insuranceFeeAmt = (!isDigitalOnly && insuranceSelected) ? Math.round((subtotal * insuranceRatePct) / 100) : 0;
+  const insuranceRatePct = resolvedForwarderDoc
+    ? Number(resolvedForwarderDoc.extraFeesConfig?.insurancePercentage || 0)
+    : 2.5;
+  const insuranceFeeAmt = (!isDigitalOnly && insuranceSelected && insuranceRatePct > 0) ? Math.round((subtotal * insuranceRatePct) / 100) : 0;
   const total = Math.max(0, subtotal + actualShippingCost + actualLocalDeliveryFee + actualServiceFee + actualOtherFees + customsCharged + crossBorderFee + insuranceFeeAmt - discountAmount);
 
   const cleanBuyerCurrency = String(buyerCurrency || 'XAF').toUpperCase().trim();
@@ -560,24 +606,31 @@ const createOrder = asyncHandler(async (req, res) => {
     destinationCountry: destCountry,
     isInternationalOrder: isIntlOrder,
     shippingMode: isDigitalOnly ? 'LOCAL' : (['LOCAL', 'DIRECT_CARRIER', 'PARTNER_HUB', 'FORWARDER'].includes(shippingMode) ? shippingMode : (isIntlOrder ? 'FORWARDER' : 'LOCAL')),
-    carrier: carrier || intlQuote.carrierCode || '',
+    carrier: resolvedCarrierLabel || '',
     estimatedDeliveryRange: intlQuote.estimatedDeliveryRange || '',
     customsMode: customsMode === 'DDP' ? 'DDP' : 'DAP',
-    customsEstimateAmount: intlQuote.customsDutyXaf || 0,
-    taxEstimateAmount: intlQuote.taxXaf || 0,
+    customsEstimateAmount: resolvedForwarderDoc ? forwarderCustomsFeeXaf : (intlQuote.customsDutyXaf || 0),
+    taxEstimateAmount: resolvedForwarderDoc ? 0 : (intlQuote.taxXaf || 0),
     crossBorderFeeAmount: crossBorderFee,
     internationalBreakdown: isIntlOrder ? {
       itemsSubtotal: subtotal,
       internationalShippingFee: actualShippingCost,
       forwarderFeeNet: forwarderFeeNet || actualShippingCost,
       platformTransitCommission: platformTransitCommission || 0,
-      estimatedCustomsFee: (intlQuote.customsDutyXaf || 0) + (intlQuote.taxXaf || 0),
+      forwarderCarrierFeeXaf,
+      forwarderCustomsFeeXaf,
+      selectedGoodsType: String(selectedGoodsType || ''),
+      estimatedCustomsFee: resolvedForwarderDoc ? forwarderCustomsFeeXaf : ((intlQuote.customsDutyXaf || 0) + (intlQuote.taxXaf || 0)),
       localDeliveryFee: actualLocalDeliveryFee,
       insuranceFee: insuranceFeeAmt,
       serviceFee: actualServiceFee,
       customsDueAtArrivalNote: customsMode === 'DAP'
-        ? `Régime DAP : droits de douane et taxes estimés (~${Math.round((intlQuote.customsDutyXaf || 0) + (intlQuote.taxXaf || 0)).toLocaleString('fr-FR')} FCFA) à régler à l'arrivée.`
-        : 'Régime DDP : frais de douane et taxes estimés inclus au paiement.'
+        ? (forwarderCustomsFeeXaf > 0
+            ? `Régime DAP (frais configurés par le transitaire : ${Math.round(forwarderCustomsFeeXaf).toLocaleString('fr-FR')} FCFA).`
+            : `Régime DAP : droits de douane éventuels à régler à l'arrivée.`)
+        : (forwarderCustomsFeeXaf > 0
+            ? `Régime DDP : frais DDP du transitaire inclus (${Math.round(forwarderCustomsFeeXaf).toLocaleString('fr-FR')} FCFA).`
+            : 'Régime DDP sélectionné (aucun frais DDP supplémentaire défini par ce transitaire).')
     } : undefined,
     forwarder: resolvedForwarderDoc ? resolvedForwarderDoc._id : null,
     gdprConsent: Boolean(gdprConsent),

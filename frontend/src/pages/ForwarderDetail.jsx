@@ -295,6 +295,50 @@ const ForwarderDetail = () => {
                   </tbody>
                 </table>
               </div>
+
+              {/* Frais par kg selon le type de marchandise */}
+              {(forwarder.goodsTypePricing || []).length > 0 && (
+                <div className="mt-6 pt-5 border-t border-gray-100">
+                  <h3 className="text-sm font-bold text-gray-900 mb-3">Tarifs par kg selon le type de marchandise</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    {forwarder.goodsTypePricing.map((g, idx) => (
+                      <div key={idx} className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-gray-900">{g.goodsType}</p>
+                          <p className="text-[11px] text-gray-500">{g.mode}{g.minWeightKg ? ` • Min ${g.minWeightKg} kg` : ''}{g.notes ? ` • ${g.notes}` : ''}</p>
+                        </div>
+                        <span className="font-extrabold text-emerald-700">{formatPrice(g.pricePerKgXaf)} / kg</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Frais DDP / DAP & Transporteurs internationaux configurés par ce transitaire (optionnels) */}
+              {(forwarder.customsPricingConfig?.ddpEnabled || forwarder.customsPricingConfig?.dapEnabled || (forwarder.internationalCarriers || []).filter(c => c.enabled !== false).length > 0) && (
+                <div className="mt-6 pt-5 border-t border-gray-100 space-y-3 text-xs">
+                  <h3 className="text-sm font-bold text-gray-900">Frais DDP / DAP &amp; Transporteurs internationaux configurés</h3>
+                  <div className="flex flex-wrap gap-2">
+                    {forwarder.customsPricingConfig?.ddpEnabled && (
+                      <span className="px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900 font-semibold">
+                        DDP : {formatPrice(forwarder.customsPricingConfig.ddpFixedFeeXaf || 0)}
+                        {forwarder.customsPricingConfig.ddpPercentage > 0 ? ` + ${forwarder.customsPricingConfig.ddpPercentage}%` : ''}
+                      </span>
+                    )}
+                    {forwarder.customsPricingConfig?.dapEnabled && (
+                      <span className="px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-900 font-semibold">
+                        DAP : {formatPrice(forwarder.customsPricingConfig.dapFixedFeeXaf || 0)}
+                        {forwarder.customsPricingConfig.dapPercentage > 0 ? ` + ${forwarder.customsPricingConfig.dapPercentage}%` : ''}
+                      </span>
+                    )}
+                    {(forwarder.internationalCarriers || []).filter(c => c.enabled !== false).map((c, idx) => (
+                      <span key={idx} className="px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 font-semibold">
+                        🚚 {c.name}{c.estimatedDays ? ` (${c.estimatedDays})` : ''}{c.feeXaf > 0 ? ` : +${formatPrice(c.feeXaf)}` : ' : Inclus'}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Services Proposés */}

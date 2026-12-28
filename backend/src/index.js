@@ -44,6 +44,7 @@ const shipmentRoutes = require('./routes/shipmentRoutes');
 const walletRoutes = require('./routes/walletRoutes');
 const disputeRoutes = require('./routes/disputeRoutes');
 const staticPageRoutes = require('./routes/staticPageRoutes');
+const ikeecardRoutes = require('./routes/ikeecardRoutes');
 
 const app = express();
 const server = http.createServer(app);
@@ -230,7 +231,7 @@ const corsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key']
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key', 'x-ikeepay-api-key']
 };
 app.use(cors(corsOptions));
 
@@ -309,6 +310,7 @@ app.use('/api/shipments', shipmentRoutes);
 app.use('/api/wallet', walletRoutes);
 app.use('/api/disputes', disputeRoutes);
 app.use('/api/pages', staticPageRoutes);
+app.use('/api/ikeecard', ikeecardRoutes);
 
 app.get('/', (req, res) => {
   res.send('API MyShop Marketplace est en ligne');

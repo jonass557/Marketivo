@@ -177,6 +177,16 @@ const ForwarderDashboard = () => {
     }
   };
 
+  const handleDeleteQuote = async (quoteId) => {
+    try {
+      await axios.delete(`${API_URL}/api/forwarder-hub/quotes/${quoteId}`, authCfg);
+      toast.success('Devis supprimé');
+      loadAll();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Impossible de supprimer ce devis');
+    }
+  };
+
   // Handlers Section 5 : Colis
   const handleCreateParcel = async (payload) => {
     try {
@@ -536,6 +546,7 @@ const ForwarderDashboard = () => {
               preselectedShipment={preselectedQuoteShipment}
               onSaveQuote={handleSaveQuote}
               onUpdateQuote={handleUpdateQuote}
+              onDeleteQuote={handleDeleteQuote}
               formatPrice={formatPrice}
             />
           )}

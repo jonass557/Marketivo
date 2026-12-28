@@ -516,6 +516,22 @@ const updateQuote = asyncHandler(async (req, res) => {
   res.json({ success: true, quote });
 });
 
+const deleteQuote = asyncHandler(async (req, res) => {
+  const forwarder = await resolveMyForwarder(req.user._id);
+  const quote = await ShipmentQuote.findOne({ _id: req.params.quoteId, forwarder: forwarder._id });
+  if (!quote) {
+    res.status(404);
+    throw new Error('Devis introuvable');
+  }
+  if (quote.status === 'ACCEPTED') {
+    res.status(400);
+    throw new Error('Impossible de supprimer un devis déjà accepté par l\'acheteur.');
+  }
+  await quote.deleteOne();
+  await logAudit(req.user._id, 'DELETE_QUOTE', 'ShipmentQuote', req.params.quoteId, `Devis ${quote.quoteNumber} supprimé`);
+  res.json({ success: true, message: 'Devis supprimé avec succès' });
+});
+
 const respondToQuote = asyncHandler(async (req, res) => {
   const { accept, rejectionReason = '' } = req.body;
   const quote = await ShipmentQuote.findById(req.params.quoteId).populate('forwarder', 'user companyName commissionRate');
@@ -1237,6 +1253,11 @@ const updateSecurityAndSettings = asyncHandler(async (req, res) => {
     servedCountries,
     services,
     routes,
+    extraFeesConfig,
+    customsPricingConfig,
+    internationalCarriers,
+    goodsTypePricing,
+    liabilityTerms,
     payoutDetails,
     notificationPreferences,
     twoFactorEnabled,
@@ -1253,10 +1274,63 @@ const updateSecurityAndSettings = asyncHandler(async (req, res) => {
   if (phone) forwarder.phone = phone;
   if (whatsapp !== undefined) forwarder.whatsapp = whatsapp;
   if (email) forwarder.email = email;
-  if (headquarters) forwarder.headquarters = headquarters;
+  if (headquarters) {
+    if (typeof headquarters === 'string') {
+      forwarder.headquarters = { ...(forwarder.headquarters?.toObject?.() || {}), address: headquarters };
+    } else if (typeof headquarters === 'object') {
+      forwarder.headquarters = { ...(forwarder.headquarters?.toObject?.() || {}), ...headquarters };
+    }
+  }
   if (Array.isArray(servedCountries)) forwarder.servedCountries = servedCountries;
   if (Array.isArray(services)) forwarder.services = services;
   if (Array.isArray(routes)) forwarder.routes = routes;
+  if (extraFeesConfig && typeof extraFeesConfig === 'object') {
+    forwarder.extraFeesConfig = {
+      ...(forwarder.extraFeesConfig?.toObject?.() || {}),
+      packagingFeeXaf: Math.max(0, Number(extraFeesConfig.packagingFeeXaf) || 0),
+      storagePerDayXaf: Math.max(0, Number(extraFeesConfig.storagePerDayXaf) || 0),
+      customsHandlingFeeXaf: Math.max(0, Number(extraFeesConfig.customsHandlingFeeXaf) || 0),
+      insurancePercentage: Math.max(0, Number(extraFeesConfig.insurancePercentage) || 0)
+    };
+  }
+  if (customsPricingConfig && typeof customsPricingConfig === 'object') {
+    forwarder.customsPricingConfig = {
+      ...(forwarder.customsPricingConfig?.toObject?.() || {}),
+      ddpEnabled: Boolean(customsPricingConfig.ddpEnabled),
+      ddpFixedFeeXaf: Math.max(0, Number(customsPricingConfig.ddpFixedFeeXaf) || 0),
+      ddpPercentage: Math.max(0, Number(customsPricingConfig.ddpPercentage) || 0),
+      ddpNote: String(customsPricingConfig.ddpNote || ''),
+      dapEnabled: Boolean(customsPricingConfig.dapEnabled),
+      dapFixedFeeXaf: Math.max(0, Number(customsPricingConfig.dapFixedFeeXaf) || 0),
+      dapPercentage: Math.max(0, Number(customsPricingConfig.dapPercentage) || 0),
+      dapNote: String(customsPricingConfig.dapNote || '')
+    };
+  }
+  if (Array.isArray(internationalCarriers)) {
+    forwarder.internationalCarriers = internationalCarriers
+      .filter((c) => c && String(c.name || '').trim())
+      .map((c) => ({
+        code: String(c.code || c.name).trim().toUpperCase().replace(/[^A-Z0-9_]+/g, '_'),
+        name: String(c.name).trim(),
+        mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(c.mode) ? c.mode : 'AIR_FREIGHT',
+        feeXaf: Math.max(0, Number(c.feeXaf) || 0),
+        estimatedDays: String(c.estimatedDays || '').trim(),
+        enabled: c.enabled !== false,
+        notes: String(c.notes || '').trim()
+      }));
+  }
+  if (Array.isArray(goodsTypePricing)) {
+    forwarder.goodsTypePricing = goodsTypePricing
+      .filter((g) => g && String(g.goodsType || '').trim())
+      .map((g) => ({
+        goodsType: String(g.goodsType).trim(),
+        mode: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'].includes(g.mode) ? g.mode : 'AIR_FREIGHT',
+        pricePerKgXaf: Math.max(0, Number(g.pricePerKgXaf) || 0),
+        minWeightKg: Math.max(0, Number(g.minWeightKg) || 1),
+        notes: String(g.notes || '').trim()
+      }));
+  }
+  if (liabilityTerms !== undefined) forwarder.liabilityTerms = liabilityTerms;
   if (payoutDetails) forwarder.payoutDetails = { ...(forwarder.payoutDetails?.toObject?.() || {}), ...payoutDetails };
   if (notificationPreferences) forwarder.notificationPreferences = { ...(forwarder.notificationPreferences?.toObject?.() || {}), ...notificationPreferences };
   if (twoFactorEnabled !== undefined) forwarder.twoFactorEnabled = Boolean(twoFactorEnabled);
@@ -1295,6 +1369,7 @@ module.exports = {
   getShipmentQuotes,
   createOrSendQuote,
   updateQuote,
+  deleteQuote,
   respondToQuote,
   getParcels,
   createParcel,

@@ -125,6 +125,7 @@ const AdminLayout = () => {
       items: [
         { path: '/admin', icon: LayoutDashboard, label: 'Dashboard', exact: true },
         { path: '/admin/wallet', icon: Wallet, label: 'Portefeuille & Retraits' },
+        { path: '/admin/virtual-cards', icon: CreditCard, label: 'Cartes Virtuelles' },
         { path: '/admin/settings?tab=payment', icon: Smartphone, label: 'Paiements & iKeepay', matchTab: 'payment' },
       ]
     },

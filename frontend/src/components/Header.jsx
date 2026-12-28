@@ -242,6 +242,7 @@ const Header = () => {
                       <Link to="/profile" className="block px-4 py-2 hover:bg-gray-100">Mon compte</Link>
                       <Link to="/orders" className="block px-4 py-2 hover:bg-gray-100">Mes commandes</Link>
                       <Link to="/orders" className="block px-4 py-2 hover:bg-purple-50 text-purple-700 font-semibold text-xs">⚡ Bibliothèque Digitale</Link>
+                      <Link to="/virtual-cards" className="block px-4 py-2 hover:bg-indigo-50 text-indigo-700 font-semibold text-xs">💳 Cartes Virtuelles (iKeeCard)</Link>
                       <Link to="/my-shipments" className="block px-4 py-2 hover:bg-blue-50 text-blue-700 font-semibold text-xs">✈️ Mes Dossiers Transit</Link>
                       <Link to="/messages" className="block px-4 py-2 hover:bg-gray-100">Messages</Link>
                       {user.role === 'VENDOR' && (

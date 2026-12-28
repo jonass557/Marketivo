@@ -102,6 +102,12 @@ const settingsSchema = new mongoose.Schema({
   ikeepayPublicKey: String,
   ikeepaySecretKey: String,
 
+  // Cartes Virtuelles Visa/Mastercard (iKeeCard)
+  enableIkeecard: { type: Boolean, default: true },
+  ikeecardMode: { type: String, enum: ['live', 'sandbox'], default: 'live' },
+  ikeecardSecretKey: String,
+  ikeecardCreationFeeUsd: { type: Number, default: 2.0, min: 0 },
+
   // Extension internationale (Cahier des charges Section 15)
   internationalEnabled: { type: Boolean, default: true },
   rolloutStage: {

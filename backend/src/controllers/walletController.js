@@ -8,6 +8,7 @@ const Settings = require('../models/Settings');
 const Withdrawal = require('../models/Withdrawal');
 const WithdrawalFeeRule = require('../models/WithdrawalFeeRule');
 const WalletTransaction = require('../models/WalletTransaction');
+const VirtualCard = require('../models/VirtualCard');
 const resolveActiveVendor = require('../utils/resolveActiveVendor');
 const {
   ensureAdminWallet,
@@ -15,6 +16,41 @@ const {
   computeWithdrawalFee
 } = require('../services/walletService');
 const { convertAmount } = require('../services/fxService');
+const {
+  getIkeecardConfig,
+  xafToUsdCents,
+  fundOrWithdrawCardApi
+} = require('../services/ikeecardService');
+
+const payoutToVirtualCard = async ({ userId, virtualCardId, netAmountXaf, description, reference }) => {
+  const card = await VirtualCard.findOne({ _id: virtualCardId, user: userId });
+  if (!card || card.status === 'frozen' || card.status === 'failed') {
+    const err = new Error('Carte virtuelle iKeeCard introuvable ou inactive sur votre compte.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const cfg = await getIkeecardConfig();
+  const cents = xafToUsdCents(netAmountXaf, cfg.usdRate);
+  const apiRes = await fundOrWithdrawCardApi(card.ikeepayCardId, cents, 'fund');
+  const d = apiRes.data || {};
+  const addedUsd = cents / 100;
+  if (d.balance !== undefined) {
+    card.balance = Number(d.balance);
+  } else {
+    card.balance = Math.round((Number(card.balance || 0) + addedUsd) * 100) / 100;
+  }
+  card.transactions.unshift({
+    providerTxId: String(d.id || ''),
+    type: 'wallet_payout',
+    amountUsd: addedUsd,
+    amountXaf: netAmountXaf,
+    status: 'completed',
+    reference: String(d.reference || reference),
+    description
+  });
+  await card.save();
+  return { card, providerReference: String(d.reference || d.id || card.ikeepayCardId) };
+};
 
 const IKEEPAY_BASE_URL = 'https://api.ikeepay.com';
 
@@ -174,6 +210,7 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
     amount,
     operator,
     phoneNumber,
+    virtualCardId = '',
     country = 'CM',
     settlementCurrency = '',
     payoutDetails = {},
@@ -212,9 +249,10 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
   }
 
   const cleanOperator = String(operator).toUpperCase().trim();
-  const isIntlMethod = ['BANK_TRANSFER', 'WISE', 'PAYONEER'].includes(cleanOperator);
+  const isIkeecardMethod = cleanOperator === 'IKEECARD';
+  const isIntlMethod = ['BANK_TRANSFER', 'WISE', 'PAYONEER', 'IKEECARD'].includes(cleanOperator);
   const recipientAccount = String(
-    phoneNumber ||
+    (isIkeecardMethod ? (virtualCardId || phoneNumber) : phoneNumber) ||
     payoutDetails?.iban ||
     payoutDetails?.wiseEmail ||
     payoutDetails?.payoneerEmail ||
@@ -281,8 +319,26 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
   let status = 'PENDING';
   let providerReference = '';
 
-  // Si iKeepay actif & mode Mobile Money & AML CLEAR -> tenter payout H2H automatique
-  if (useIkeepay && !isIntlMethod && amlStatus === 'CLEAR' && settings?.enableIkeepay && settings?.ikeepaySecretKey) {
+  // Si retrait vers Carte Virtuelle iKeeCard -> créditer la carte directement via fund-withdraw (type: "fund")
+  if (isIkeecardMethod && amlStatus === 'CLEAR') {
+    try {
+      const cardOut = await payoutToVirtualCard({
+        userId: req.user._id,
+        virtualCardId: virtualCardId || phoneNumber,
+        netAmountXaf: finalNetXaf,
+        description: `Retrait Portefeuille Vendeur (${vendor.shopName})`,
+        reference: externalReference
+      });
+      providerReference = cardOut.providerReference;
+      status = 'COMPLETED';
+    } catch (err) {
+      vendor.wallet.balance += reqAmount;
+      vendor.wallet.totalWithdrawn = Math.max(0, vendor.wallet.totalWithdrawn - reqAmount);
+      await vendor.save();
+      res.status(err.statusCode || 400);
+      throw err;
+    }
+  } else if (useIkeepay && !isIntlMethod && amlStatus === 'CLEAR' && settings?.enableIkeepay && settings?.ikeepaySecretKey) {
     try {
       const resp = await axios.post(`${IKEEPAY_BASE_URL}/h2h-payout`, {
         amount: finalNetXaf,
@@ -647,7 +703,7 @@ const getForwarderWallet = asyncHandler(async (req, res) => {
 // @route   POST /api/wallet/forwarder/withdraw
 // @access  Private/Forwarder
 const requestForwarderWithdrawal = asyncHandler(async (req, res) => {
-  const { amount, operator = 'MTN', country = 'CM', settlementCurrency = 'XAF', phoneNumber, notes = '' } = req.body;
+  const { amount, operator = 'MTN', country = 'CM', settlementCurrency = 'XAF', phoneNumber, virtualCardId = '', notes = '' } = req.body;
   const forwarder = await Forwarder.findOne({ user: req.user._id });
   if (!forwarder) {
     res.status(404);
@@ -666,15 +722,41 @@ const requestForwarderWithdrawal = asyncHandler(async (req, res) => {
     res.status(400);
     throw new Error('Solde transitaire insuffisant');
   }
-  if (!phoneNumber) {
+  const cleanOperator = String(operator).toUpperCase().trim();
+  const isIkeecard = cleanOperator === 'IKEECARD';
+  const resolvedPhone = isIkeecard ? String(virtualCardId || phoneNumber || '').trim() : String(phoneNumber || '').trim();
+  if (!resolvedPhone) {
     res.status(400);
-    throw new Error('Numéro ou coordonnée bancaire requis');
+    throw new Error(isIkeecard ? 'Carte virtuelle iKeeCard requise' : 'Numéro ou coordonnée bancaire requis');
   }
 
-  const feeCalc = await computeWithdrawalFee(reqAmount, 'FORWARDER', operator);
+  const feeCalc = await computeWithdrawalFee(reqAmount, 'FORWARDER', cleanOperator);
   forwarder.walletBalance = (forwarder.walletBalance || 0) - reqAmount;
   forwarder.totalWithdrawn = (forwarder.totalWithdrawn || 0) + reqAmount;
   await forwarder.save();
+
+  const externalReference = `PAYOUT_FWD_${Date.now()}`;
+  let status = 'PENDING';
+  let providerReference = '';
+  if (isIkeecard) {
+    try {
+      const cardOut = await payoutToVirtualCard({
+        userId: req.user._id,
+        virtualCardId: resolvedPhone,
+        netAmountXaf: feeCalc.netAmount,
+        description: `Retrait Portefeuille Transitaire (${forwarder.companyName})`,
+        reference: externalReference
+      });
+      providerReference = cardOut.providerReference;
+      status = 'COMPLETED';
+    } catch (err) {
+      forwarder.walletBalance = (forwarder.walletBalance || 0) + reqAmount;
+      forwarder.totalWithdrawn = Math.max(0, (forwarder.totalWithdrawn || 0) - reqAmount);
+      await forwarder.save();
+      res.status(err.statusCode || 400);
+      throw err;
+    }
+  }
 
   const withdrawal = await Withdrawal.create({
     ownerType: 'FORWARDER',
@@ -687,10 +769,12 @@ const requestForwarderWithdrawal = asyncHandler(async (req, res) => {
     settlementCurrency: String(settlementCurrency || 'XAF').toUpperCase(),
     convertedNetAmount: feeCalc.netAmount,
     country: String(country || 'CM').toUpperCase(),
-    operator: String(operator).toUpperCase(),
-    phoneNumber: String(phoneNumber).trim(),
-    status: 'PENDING',
-    externalReference: `PAYOUT_FWD_${Date.now()}`,
+    operator: cleanOperator,
+    phoneNumber: resolvedPhone,
+    status,
+    externalReference,
+    providerReference,
+    processedAt: status === 'COMPLETED' ? new Date() : undefined,
     notes
   });
 
@@ -775,7 +859,7 @@ const getDriverWallet = asyncHandler(async (req, res) => {
 // @route   POST /api/wallet/driver/withdraw
 // @access  Private/DeliveryAgent
 const requestDriverWithdrawal = asyncHandler(async (req, res) => {
-  const { amount, operator = 'MTN', country = 'CM', settlementCurrency = 'XAF', phoneNumber, notes = '' } = req.body;
+  const { amount, operator = 'MTN', country = 'CM', settlementCurrency = 'XAF', phoneNumber, virtualCardId = '', notes = '' } = req.body;
   const driver = await User.findById(req.user._id);
   if (!driver) {
     res.status(404);
@@ -794,17 +878,42 @@ const requestDriverWithdrawal = asyncHandler(async (req, res) => {
     res.status(400);
     throw new Error('Solde livreur insuffisant');
   }
-  if (!phoneNumber || String(phoneNumber).trim().length < 6) {
+  const cleanOperator = String(operator).toUpperCase().trim();
+  const isIkeecard = cleanOperator === 'IKEECARD';
+  const resolvedAccount = isIkeecard ? String(virtualCardId || phoneNumber || '').trim() : String(phoneNumber || '').trim();
+  if (!resolvedAccount || (!isIkeecard && resolvedAccount.length < 6)) {
     res.status(400);
-    throw new Error('Numéro Mobile Money ou compte de réception requis');
+    throw new Error(isIkeecard ? 'Carte virtuelle iKeeCard requise' : 'Numéro Mobile Money ou compte de réception requis');
   }
 
-  const feeCalc = await computeWithdrawalFee(reqAmount, 'DELIVERY_AGENT', operator);
+  const feeCalc = await computeWithdrawalFee(reqAmount, 'DELIVERY_AGENT', cleanOperator);
   driver.deliveryProfile.walletBalance = (driver.deliveryProfile.walletBalance || 0) - reqAmount;
   driver.deliveryProfile.totalWithdrawn = (driver.deliveryProfile.totalWithdrawn || 0) + reqAmount;
   await driver.save();
 
   const externalReference = `PAYOUT_DRV_${Date.now()}_${driver._id.toString().slice(-4)}`;
+  let status = 'PENDING';
+  let providerReference = '';
+  if (isIkeecard) {
+    try {
+      const cardOut = await payoutToVirtualCard({
+        userId: req.user._id,
+        virtualCardId: resolvedAccount,
+        netAmountXaf: feeCalc.netAmount,
+        description: `Retrait Portefeuille Livreur (${driver.fullName})`,
+        reference: externalReference
+      });
+      providerReference = cardOut.providerReference;
+      status = 'COMPLETED';
+    } catch (err) {
+      driver.deliveryProfile.walletBalance = (driver.deliveryProfile.walletBalance || 0) + reqAmount;
+      driver.deliveryProfile.totalWithdrawn = Math.max(0, (driver.deliveryProfile.totalWithdrawn || 0) - reqAmount);
+      await driver.save();
+      res.status(err.statusCode || 400);
+      throw err;
+    }
+  }
+
   const withdrawal = await Withdrawal.create({
     ownerType: 'DELIVERY_AGENT',
     user: req.user._id,
@@ -816,10 +925,12 @@ const requestDriverWithdrawal = asyncHandler(async (req, res) => {
     settlementCurrency: String(settlementCurrency || 'XAF').toUpperCase(),
     convertedNetAmount: feeCalc.netAmount,
     country: String(country || 'CM').toUpperCase(),
-    operator: String(operator).toUpperCase(),
-    phoneNumber: String(phoneNumber).trim(),
-    status: 'PENDING',
+    operator: cleanOperator,
+    phoneNumber: resolvedAccount,
+    status,
     externalReference,
+    providerReference,
+    processedAt: status === 'COMPLETED' ? new Date() : undefined,
     notes
   });
 

@@ -11,6 +11,7 @@ const {
   creditOrderWallets,
   creditInternationalOrderOnPayment
 } = require('../services/walletService');
+const { processIkeecardWebhookEvent } = require('../services/ikeecardService');
 const resolveActiveVendor = require('../utils/resolveActiveVendor');
 const {
   formatIkeepayPhone,
@@ -771,6 +772,15 @@ const ikeepayWebhook = asyncHandler(async (req, res) => {
     return res.status(200).json({ received: true, ignored: true });
   }
 
+  // Routage automatique des événements iKeeCard (card.created, card.updated, transaction.created, card.frozen)
+  if (
+    ['card.created', 'card.updated', 'card.frozen'].includes(String(event || '').toLowerCase()) ||
+    (String(event || '').toLowerCase() === 'transaction.created' && data.ikeepay_card_id)
+  ) {
+    const cardRes = await processIkeecardWebhookEvent(event, data, req.app.get('io'));
+    return res.status(200).json({ received: true, status: 'ok', ikeecard: cardRes });
+  }
+
   const {
     type,
     external_reference,
@@ -946,6 +956,18 @@ const getPaymentMethods = asyncHandler(async (req, res) => {
       icon: '📱', 
       type: 'ikeepay',
       description: 'Paiement direct sécurisé par Mobile Money (Côte d\'Ivoire, Sénégal, Cameroun, Burkina Faso...)'
+    });
+  }
+
+  // Cartes Virtuelles Visa/Mastercard (iKeeCard)
+  if (settings?.enableIkeecard !== false && (settings?.ikeecardSecretKey || settings?.ikeepaySecretKey)) {
+    methods.push({
+      id: 'ikeecard',
+      name: 'Carte Virtuelle Visa/Mastercard (iKeeCard)',
+      icon: '💳',
+      type: 'ikeecard',
+      mode: settings?.ikeecardMode || 'live',
+      description: 'Payez directement avec votre carte virtuelle Visa ou MasterCard iKeeCard (local & international)'
     });
   }
 

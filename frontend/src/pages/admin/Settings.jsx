@@ -1871,6 +1871,130 @@ const Settings = () => {
                   </div>
                 </div>
               </div>
+
+              {/* Cartes Virtuelles Visa/Mastercard (iKeeCard) */}
+              <div className="bg-white rounded-xl shadow-sm p-6 space-y-4 border border-indigo-200">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center text-indigo-600 text-2xl">
+                      💳
+                    </div>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="font-bold text-lg text-gray-900">Cartes Virtuelles Visa / MasterCard (iKeeCard)</h2>
+                        <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${
+                          settings.enableIkeecard !== false ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-600'
+                        }`}>
+                          {settings.enableIkeecard !== false ? '● Activé' : '○ Désactivé'}
+                        </span>
+                      </div>
+                      <p className="text-sm text-gray-500">
+                        Création, détails, recharge/retrait, gel et paiement par carte virtuelle dans toute la plateforme.
+                      </p>
+                    </div>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={settings.enableIkeecard !== false}
+                      onChange={(e) => handleChange('enableIkeecard', e.target.checked)}
+                      className="sr-only peer"
+                    />
+                    <div className="w-11 h-6 bg-gray-200 peer-focus:ring-4 peer-focus:ring-indigo-300 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
+                  </label>
+                </div>
+
+                <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg text-xs text-indigo-900 space-y-1">
+                  <p>
+                    <strong>Endpoint Live :</strong> <code className="bg-indigo-100 px-1 rounded">https://api.ikeepay.com/ikeecard</code> •{' '}
+                    <strong>Sandbox :</strong> <code className="bg-indigo-100 px-1 rounded">https://api.ikeepay.com/ikeecard-sandbox</code>
+                  </p>
+                  <p>
+                    <strong>Header :</strong> <code className="bg-indigo-100 px-1 rounded">x-ikeepay-api-key: SECRET_KEY</code> •{' '}
+                    <strong>Actions :</strong> <code className="bg-indigo-100 px-1 rounded">create-card</code>, <code className="bg-indigo-100 px-1 rounded">get-details</code>, <code className="bg-indigo-100 px-1 rounded">fund-withdraw</code>, <code className="bg-indigo-100 px-1 rounded">delete-card</code>.
+                  </p>
+                </div>
+
+                <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 space-y-1.5">
+                  <label className="block text-xs font-semibold text-gray-700 uppercase">
+                    URL Webhook iKeeCard (card.created, card.updated, transaction.created, card.frozen)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={`${BACKEND_DIRECT_URL}/api/ikeecard/webhook`}
+                      className="w-full text-xs bg-white text-gray-700 font-mono px-3 py-2 border rounded select-all"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(`${BACKEND_DIRECT_URL}/api/ikeecard/webhook`);
+                        toast.success('URL Webhook iKeeCard copiée !');
+                      }}
+                      className="px-3 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded text-xs flex items-center gap-1 font-medium whitespace-nowrap"
+                    >
+                      <Copy size={13} /> Copier
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Environnement iKeeCard</label>
+                    <select
+                      value={settings.ikeecardMode || 'live'}
+                      onChange={(e) => handleChange('ikeecardMode', e.target.value)}
+                      className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
+                    >
+                      <option value="live">🚀 Live (Production)</option>
+                      <option value="sandbox">🧪 Sandbox (Test)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Frais de création carte (USD)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={settings.ikeecardCreationFeeUsd ?? 2.0}
+                      onChange={(e) => handleChange('ikeecardCreationFeeUsd', e.target.value)}
+                      className="w-full px-3 py-2 border rounded-lg text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">
+                      Clé secrète iKeeCard dédiée (optionnelle)
+                    </label>
+                    <input
+                      type="password"
+                      value={settings.ikeecardSecretKey || ''}
+                      onChange={(e) => handleChange('ikeecardSecretKey', e.target.value)}
+                      placeholder="Sinon utilise la clé secrète iKeepay"
+                      className="w-full px-3 py-2 border rounded-lg text-sm font-mono bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleSave(
+                      {
+                        ...settings,
+                        enableIkeecard: settings.enableIkeecard !== false,
+                        ikeecardMode: settings.ikeecardMode || 'live',
+                        ikeecardCreationFeeUsd: Number(settings.ikeecardCreationFeeUsd ?? 2.0)
+                      },
+                      'Configuration Cartes Virtuelles iKeeCard enregistrée !'
+                    )}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold disabled:opacity-50"
+                  >
+                    Enregistrer la config iKeeCard
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 

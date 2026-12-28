@@ -74,10 +74,15 @@ const Checkout = () => {
     instructions: ''
   });
   const [forwarderTransportMode, setForwarderTransportMode] = useState('AIR_FREIGHT');
+  const [selectedGoodsType, setSelectedGoodsType] = useState('');
+  const [selectedCarrierCode, setSelectedCarrierCode] = useState('');
+  const [myVirtualCards, setMyVirtualCards] = useState([]);
+  const [selectedVirtualCardId, setSelectedVirtualCardId] = useState('');
+  const [ikeecardUsdRate, setIkeecardUsdRate] = useState(618);
   const [createdShipmentId, setCreatedShipmentId] = useState(null);
   const [destinationCountry, setDestinationCountry] = useState(user?.country || user?.originCountry || 'Cameroun');
   const [shippingMode, setShippingMode] = useState('LOCAL');
-  const [carrier, setCarrier] = useState('DHL');
+  const [carrier, setCarrier] = useState('');
   const [customsMode, setCustomsMode] = useState('DAP');
   const [intlQuote, setIntlQuote] = useState(null);
   const [gdprConsent, setGdprConsent] = useState(true);
@@ -276,25 +281,68 @@ const Checkout = () => {
     ? forwardersList.find((f) => f._id === selectedForwarderId)
     : (autoAssignForwarder ? forwardersList[0] : null);
 
-  const computeForwarderBreakdown = (fwd) => {
+  const computeForwarderBreakdown = (fwd, overrides = {}) => {
     if (!fwd) return null;
-    const route = (fwd.routes || []).find(r => r.mode === forwarderTransportMode) || fwd.routes?.[0];
+    const modeToUse = overrides.mode || forwarderTransportMode;
+    const goodsToUse = overrides.goodsType !== undefined ? overrides.goodsType : selectedGoodsType;
+    const carrierToUse = overrides.carrierCode !== undefined ? overrides.carrierCode : selectedCarrierCode;
+    const customsToUse = overrides.customsMode || customsMode;
+
+    const route = (fwd.routes || []).find(r => r.mode === modeToUse) || fwd.routes?.[0];
     const billableKg = Math.max(
       1,
       Number(intlQuote?.billableWeightKg || 0),
       cartItems.reduce((acc, it) => acc + ((Number(it.weight) || 0.5) * (Number(it.quantity) || 1)), 0)
     );
-    const baseFreight = route
-      ? Math.max(Number(route.minBillingAmount) || 0, Math.round(billableKg * (Number(route.pricePerKg) || 7500)))
-      : (intlQuote?.shippingFeeXaf || 8500);
+
+    const goodsList = fwd.goodsTypePricing || [];
+    const matchedGoods = goodsToUse
+      ? (goodsList.find(g => g.goodsType?.toLowerCase() === String(goodsToUse).toLowerCase() && g.mode === modeToUse) ||
+         goodsList.find(g => g.goodsType?.toLowerCase() === String(goodsToUse).toLowerCase()))
+      : (goodsList.find(g => g.mode === modeToUse) || null);
+
+    let baseFreight = 0;
+    if (matchedGoods && Number(matchedGoods.pricePerKgXaf) > 0) {
+      const effKg = Math.max(billableKg, Number(matchedGoods.minWeightKg) || 0);
+      baseFreight = Math.round(effKg * Number(matchedGoods.pricePerKgXaf));
+    } else if (route) {
+      baseFreight = Math.max(Number(route.minBillingAmount) || 0, Math.round(billableKg * (Number(route.pricePerKg) || 0)));
+    }
+
+    const enabledCarriers = (fwd.internationalCarriers || []).filter(c => c.enabled !== false);
+    const chosenCarrier = carrierToUse
+      ? enabledCarriers.find(c => c.code === carrierToUse || c.name === carrierToUse)
+      : null;
+    const carrierFee = chosenCarrier ? Math.max(0, Number(chosenCarrier.feeXaf) || 0) : 0;
+
+    const cp = fwd.customsPricingConfig || {};
+    const ddpFee = cp.ddpEnabled
+      ? Math.round((Number(cp.ddpFixedFeeXaf) || 0) + ((cartTotal * (Number(cp.ddpPercentage) || 0)) / 100))
+      : 0;
+    const dapFee = cp.dapEnabled
+      ? Math.round((Number(cp.dapFixedFeeXaf) || 0) + ((cartTotal * (Number(cp.dapPercentage) || 0)) / 100))
+      : 0;
+    const appliedCustomsFee = customsToUse === 'DDP' ? ddpFee : dapFee;
+
     const packagingFee = Number(fwd.extraFeesConfig?.packagingFeeXaf || 0);
     const customsHandling = Number(fwd.extraFeesConfig?.customsHandlingFeeXaf || 0);
-    const forwarderNet = Math.round(baseFreight + packagingFee + customsHandling);
+    const forwarderNet = Math.round(baseFreight + carrierFee + appliedCustomsFee + packagingFee + customsHandling);
     const commPct = Number(fwd.commissionRate ?? settings?.forwarderCommissionPercentage ?? 5);
     const platformTransitCommission = Math.round((forwarderNet * commPct) / 100);
     return {
       route,
+      matchedGoods,
+      enabledCarriers,
+      chosenCarrier,
       baseFreight,
+      carrierFee,
+      ddpEnabled: Boolean(cp.ddpEnabled),
+      dapEnabled: Boolean(cp.dapEnabled),
+      ddpFee,
+      dapFee,
+      ddpNote: cp.ddpNote || '',
+      dapNote: cp.dapNote || '',
+      appliedCustomsFee,
       packagingFee,
       customsHandling,
       forwarderNet,
@@ -328,11 +376,11 @@ const Checkout = () => {
   const shippingCost = enableShipping ? getCalculatedShipping() : 0;
   const subtotal = cartTotal;
   const discountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, subtotal) : 0;
-  const intlCustomsCharged = isIntlCheckout ? (intlQuote?.dutyChargedAtCheckoutXaf || 0) : 0;
+  const intlCustomsCharged = (isIntlCheckout && !activeForwarderBreakdown) ? (intlQuote?.dutyChargedAtCheckoutXaf || 0) : 0;
   const intlCrossBorderFee = isIntlCheckout ? (intlQuote?.crossBorderFeeXaf || 0) : 0;
   const serviceFee = (!isDigitalOnly && isIntlCheckout) ? Number(settings?.intlServiceFeeXaf || 0) : 0;
-  const insuranceRatePct = selectedForwarderObj?.extraFeesConfig?.insurancePercentage ?? 2.5;
-  const insuranceFee = (!isDigitalOnly && isIntlCheckout && insuranceSelected) ? Math.round((subtotal * insuranceRatePct) / 100) : 0;
+  const insuranceRatePct = selectedForwarderObj ? Number(selectedForwarderObj.extraFeesConfig?.insurancePercentage || 0) : 2.5;
+  const insuranceFee = (!isDigitalOnly && isIntlCheckout && insuranceSelected && insuranceRatePct > 0) ? Math.round((subtotal * insuranceRatePct) / 100) : 0;
   const total = Math.max(0, subtotal - discountAmount) + shippingCost + localDeliveryFee + intlCustomsCharged + intlCrossBorderFee + serviceFee + insuranceFee;
 
   // Sauvegarder les données du formulaire dans localStorage isolé par utilisateur
@@ -399,6 +447,24 @@ const Checkout = () => {
       fetchForwardersList();
     }
   }, [primaryOriginCountry, destinationCountry, isDigitalOnly]);
+
+  // Charger les cartes virtuelles iKeeCard de l'utilisateur connecté
+  useEffect(() => {
+    if (!user?.token) {
+      setMyVirtualCards([]);
+      return;
+    }
+    axios.get(`${API_URL}/api/ikeecard/my-cards`, { headers: { Authorization: `Bearer ${user.token}` } })
+      .then(({ data }) => {
+        const list = (data?.cards || []).filter((c) => c.status !== 'frozen' && c.status !== 'failed');
+        setMyVirtualCards(list);
+        if (data?.config?.usdToXafRate) setIkeecardUsdRate(Number(data.config.usdToXafRate));
+        if (list.length > 0 && !selectedVirtualCardId) {
+          setSelectedVirtualCardId(list[0]._id);
+        }
+      })
+      .catch(() => {});
+  }, [user?.token]);
 
   const fetchPaymentMethods = async () => {
     try {
@@ -510,11 +576,13 @@ const Checkout = () => {
         buyerCurrency: buyerCurrency || 'XAF',
         destinationCountry,
         shippingMode: isDigitalOnly ? 'LOCAL' : (isIntlCheckout ? 'FORWARDER' : 'LOCAL'),
-        carrier: isIntlCheckout ? carrier : '',
+        carrier: isIntlCheckout ? (selectedCarrierCode || carrier) : '',
         customsMode,
         selectedForwarderId: (!isExternalForwarder && !autoAssignForwarder) ? selectedForwarderId : undefined,
         autoAssignForwarder,
         forwarderTransportMode,
+        selectedGoodsType,
+        selectedCarrierCode,
         isExternalForwarder,
         externalForwarderDetails: isExternalForwarder ? externalForwarderDetails : undefined,
         gdprConsent,
@@ -559,7 +627,9 @@ const Checkout = () => {
       setOrderedProducts(cartItems.map(item => ({ id: item.id, name: item.name, image: item.images?.[0] || item.image, productType: item.productType, digitalFileUrl: item.digitalFileUrl, digitalAccessLink: item.digitalAccessLink })));
       
       // Traiter le paiement selon la méthode choisie
-      if (formData.paymentMethod === 'ikeepay') {
+      if (formData.paymentMethod === 'ikeecard') {
+        await handleIkeecardPayment(orderId, total);
+      } else if (formData.paymentMethod === 'ikeepay') {
         // Paiement Mobile Money direct iKeepay (H2H)
         await handleIkeepayPayment(orderId, total);
       } else if (formData.paymentMethod === 'momo' || formData.paymentMethod === 'om') {
@@ -596,6 +666,35 @@ const Checkout = () => {
       toast.error(msg);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Paiement par Carte Virtuelle Visa/Mastercard (iKeeCard)
+  const handleIkeecardPayment = async (orderId, amount) => {
+    try {
+      setPaymentLoading(true);
+      if (!user?.token) {
+        throw new Error('Veuillez vous connecter pour payer avec votre carte virtuelle iKeeCard.');
+      }
+      if (!selectedVirtualCardId) {
+        throw new Error('Veuillez sélectionner une carte virtuelle active (ou en créer une depuis Mes Cartes Virtuelles).');
+      }
+      const { data } = await axios.post(`${API_URL}/api/ikeecard/pay-order`, {
+        orderId,
+        cardId: selectedVirtualCardId
+      }, { headers: { Authorization: `Bearer ${user.token}` } });
+
+      clearCart();
+      localStorage.removeItem(`checkoutFormData_${userScopeKey}`);
+      setOrderSuccess({ order: { id: orderId, orderNumber: data.orderNumber }, ikeecard: data });
+      toast.success(data.message || 'Paiement par Carte Virtuelle iKeeCard confirmé !');
+      setTimeout(() => setShowReviewModal(true), 1200);
+    } catch (error) {
+      const msg = error.response?.data?.message || error.message || 'Erreur lors du paiement par carte virtuelle';
+      toast.error(msg);
+      setError(msg);
+    } finally {
+      setPaymentLoading(false);
     }
   };
 
@@ -1504,19 +1603,46 @@ const Checkout = () => {
                   )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    {/* Transporteur international défini par le transitaire choisi (optionnel) */}
                     <div>
-                      <label className="block font-bold text-gray-700 mb-1">Transporteur international</label>
-                      <select
-                        value={carrier}
-                        onChange={(e) => setCarrier(e.target.value)}
-                        className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
-                      >
-                        <option value="DHL">DHL Express International (3-6 jours)</option>
-                        <option value="FEDEX">FedEx International Priority (4-7 jours)</option>
-                        <option value="UPS">UPS Worldwide Expedited (4-8 jours)</option>
-                        <option value="EMS">EMS / Poste Nationale (10-21 jours)</option>
-                        <option value="PARTNER_HUB">Hub Partenaire (Groupage International, 8-15 jours)</option>
-                      </select>
+                      <label className="block font-bold text-gray-700 mb-1">
+                        Transporteur international <span className="font-normal text-gray-400">(Optionnel — défini par le transitaire)</span>
+                      </label>
+                      {activeForwarderBreakdown?.enabledCarriers?.length > 0 ? (
+                        <select
+                          value={selectedCarrierCode}
+                          onChange={(e) => { setSelectedCarrierCode(e.target.value); setCarrier(e.target.value); }}
+                          className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
+                        >
+                          <option value="">Fret standard du transitaire (sans transporteur supplémentaire)</option>
+                          {activeForwarderBreakdown.enabledCarriers.map((c, idx) => (
+                            <option key={idx} value={c.code || c.name}>
+                              {c.name}{c.estimatedDays ? ` (${c.estimatedDays})` : ''}{c.feeXaf > 0 ? ` — +${formatPrice(c.feeXaf)}` : ' — Inclus'}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="px-3 py-2 border rounded-lg bg-gray-50 text-gray-600">
+                          Acheminement direct géré par le transitaire sélectionné (aucun transporteur externe obligatoire).
+                        </div>
+                      )}
+                      {(selectedForwarderObj?.goodsTypePricing || []).length > 0 && (
+                        <div className="mt-2">
+                          <label className="block font-bold text-gray-700 mb-1">Type de marchandise (tarif / kg du transitaire)</label>
+                          <select
+                            value={selectedGoodsType}
+                            onChange={(e) => setSelectedGoodsType(e.target.value)}
+                            className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
+                          >
+                            <option value="">Tarif standard du trajet</option>
+                            {selectedForwarderObj.goodsTypePricing.map((g, idx) => (
+                              <option key={idx} value={g.goodsType}>
+                                {g.goodsType} ({g.mode}) — {formatPrice(g.pricePerKgXaf)}/kg
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
                       {intlQuote?.billableWeightKg > 0 && (
                         <p className="text-[11px] text-gray-500 mt-1">
                           Poids facturable : <strong>{intlQuote.billableWeightKg} kg</strong> (réel {intlQuote.actualWeightKg} kg / volumétrique {intlQuote.volumetricWeightKg} kg)
@@ -1525,16 +1651,32 @@ const Checkout = () => {
                     </div>
 
                     <div>
-                      <label className="block font-bold text-gray-700 mb-1">Régime droits de douane &amp; taxes (Import)</label>
+                      <label className="block font-bold text-gray-700 mb-1">
+                        Régime douanier DDP / DAP <span className="font-normal text-gray-400">(frais configurés par le transitaire)</span>
+                      </label>
                       <select
                         value={customsMode}
                         onChange={(e) => setCustomsMode(e.target.value)}
                         className="w-full px-3 py-2 border rounded-lg bg-white font-semibold"
                       >
-                        <option value="DAP">DAP — Taxes payées à l'arrivée par l'acheteur</option>
-                        <option value="DDP">DDP — Taxes incluses et réglées maintenant</option>
+                        <option value="DAP">
+                          DAP — {activeForwarderBreakdown?.dapEnabled ? `Frais DAP transitaire : ${formatPrice(activeForwarderBreakdown.dapFee)}` : 'Taxes éventuelles à l\'arrivée (0 FCFA facturé ici)'}
+                        </option>
+                        <option value="DDP">
+                          DDP — {activeForwarderBreakdown?.ddpEnabled ? `Frais DDP transitaire inclus : ${formatPrice(activeForwarderBreakdown.ddpFee)}` : 'Aucun frais DDP supplémentaire défini par ce transitaire'}
+                        </option>
                       </select>
-                      {intlQuote?.totalCustomsAndTaxesXaf > 0 && (
+                      {activeForwarderBreakdown ? (
+                        <p className="text-[11px] text-indigo-700 mt-1">
+                          {customsMode === 'DDP'
+                            ? (activeForwarderBreakdown.ddpEnabled
+                                ? `DDP actif : ${formatPrice(activeForwarderBreakdown.ddpFee)} ${activeForwarderBreakdown.ddpNote ? `— ${activeForwarderBreakdown.ddpNote}` : ''}`
+                                : 'Ce transitaire n\'applique pas de frais DDP supplémentaires.')
+                            : (activeForwarderBreakdown.dapEnabled
+                                ? `DAP actif : ${formatPrice(activeForwarderBreakdown.dapFee)} ${activeForwarderBreakdown.dapNote ? `— ${activeForwarderBreakdown.dapNote}` : ''}`
+                                : 'Ce transitaire n\'applique pas de frais DAP supplémentaires.')}
+                        </p>
+                      ) : intlQuote?.totalCustomsAndTaxesXaf > 0 && (
                         <p className="text-[11px] text-indigo-700 mt-1">
                           Estimation ({intlQuote.customsLabel}) : ~{formatPrice(intlQuote.totalCustomsAndTaxesXaf)}
                         </p>
@@ -1666,12 +1808,38 @@ const Checkout = () => {
                                     {' • '}Délai : <strong>{matchingRoute ? `${matchingRoute.estimatedDaysMin}-${matchingRoute.estimatedDaysMax} j` : `${fwd.avgDeliveryDays || 10} j`}</strong>
                                   </p>
                                   {bd && (
-                                    <p className="text-[11px] text-indigo-800 bg-indigo-50/80 px-2 py-1 rounded">
-                                      Fret : <strong>{formatPrice(bd.baseFreight)}</strong>
-                                      {bd.packagingFee > 0 ? ` + Emballage : ${formatPrice(bd.packagingFee)}` : ''}
-                                      {bd.customsHandling > 0 ? ` + Douane : ${formatPrice(bd.customsHandling)}` : ''}
-                                      {` + Commission plateforme : ${formatPrice(bd.platformTransitCommission)}`}
-                                    </p>
+                                    <div className="text-[11px] text-indigo-900 bg-indigo-50/80 px-2.5 py-1.5 rounded space-y-0.5">
+                                      <p>
+                                        Fret : <strong>{formatPrice(bd.baseFreight)}</strong>
+                                        {bd.carrierFee > 0 ? ` + Transporteur (${bd.chosenCarrier?.name}) : ${formatPrice(bd.carrierFee)}` : ''}
+                                        {bd.appliedCustomsFee > 0 ? ` + ${customsMode} : ${formatPrice(bd.appliedCustomsFee)}` : ''}
+                                        {bd.packagingFee > 0 ? ` + Emballage : ${formatPrice(bd.packagingFee)}` : ''}
+                                        {bd.customsHandling > 0 ? ` + Dossier douane : ${formatPrice(bd.customsHandling)}` : ''}
+                                        {` + Commission plateforme : ${formatPrice(bd.platformTransitCommission)}`}
+                                      </p>
+                                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                        {bd.ddpEnabled && (
+                                          <span className="px-1.5 py-0.5 bg-white border border-indigo-200 rounded text-[10px]">
+                                            DDP : {formatPrice(bd.ddpFee)}
+                                          </span>
+                                        )}
+                                        {bd.dapEnabled && (
+                                          <span className="px-1.5 py-0.5 bg-white border border-indigo-200 rounded text-[10px]">
+                                            DAP : {formatPrice(bd.dapFee)}
+                                          </span>
+                                        )}
+                                        {bd.enabledCarriers.length > 0 && (
+                                          <span className="px-1.5 py-0.5 bg-white border border-blue-200 rounded text-[10px]">
+                                            Transporteurs : {bd.enabledCarriers.map(c => `${c.name}${c.feeXaf > 0 ? ` (+${formatPrice(c.feeXaf)})` : ''}`).join(', ')}
+                                          </span>
+                                        )}
+                                        {(fwd.goodsTypePricing || []).length > 0 && (
+                                          <span className="px-1.5 py-0.5 bg-white border border-emerald-200 text-emerald-800 rounded text-[10px]">
+                                            Tarifs/kg : {fwd.goodsTypePricing.slice(0, 3).map(g => `${g.goodsType} ${formatPrice(g.pricePerKgXaf)}/kg`).join(' • ')}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
                                   )}
                                   <p className="text-[11px] text-gray-500">
                                     📍 Entrepôt réel : <strong>{wh?.name || fwd.companyName}</strong> — {wh?.address || fwd.headquarters?.address || 'Hub logistique'}, {wh?.city || fwd.headquarters?.city || ''}, {wh?.country || primaryOriginCountry} {wh?.contactPhone ? `(${wh.contactPhone})` : ''}
@@ -1800,11 +1968,12 @@ const Checkout = () => {
                             {method.type === 'paypal' && 'Paiement sécurisé PayPal'}
                             {method.type === 'cinetpay' && 'MTN MoMo, Orange Money, Moov...'}
                             {method.type === 'ikeepay' && (method.description || 'Orange, MTN, Wave, Moov, Airtel, Mobicash...')}
+                            {method.type === 'ikeecard' && (method.description || 'Paiement instantané par Carte Virtuelle Visa / MasterCard (iKeeCard)')}
                             {method.type === 'mobile' && 'Paiement mobile local'}
                             {method.type === 'cash' && 'Payez en espèces à la réception'}
                           </p>
                         </div>
-                        {(method.type === 'card' || method.type === 'paypal' || method.type === 'cinetpay' || method.type === 'ikeepay') && (
+                        {(method.type === 'card' || method.type === 'paypal' || method.type === 'cinetpay' || method.type === 'ikeepay' || method.type === 'ikeecard') && (
                           <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Sécurisé</span>
                         )}
                       </label>
@@ -1812,6 +1981,71 @@ const Checkout = () => {
                     </div>
                   );
                 })()}
+
+                {/* Sélection de la Carte Virtuelle iKeeCard */}
+                {formData.paymentMethod === 'ikeecard' && (
+                  <div className="mt-4 p-4 bg-indigo-50/80 border border-indigo-200 rounded-xl space-y-3 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 pb-2">
+                      <span className="font-bold text-indigo-900 flex items-center gap-1.5">
+                        <CreditCard size={16} /> Paiement par Carte Virtuelle Visa / MasterCard (iKeeCard)
+                      </span>
+                      <span className="font-bold text-indigo-700">
+                        Montant à débiter : ${(total / (ikeecardUsdRate || 618)).toFixed(2)} USD
+                      </span>
+                    </div>
+                    {!user ? (
+                      <p className="text-amber-800">
+                        Veuillez vous <Link to="/login" className="underline font-bold">connecter</Link> pour payer avec votre carte virtuelle iKeeCard.
+                      </p>
+                    ) : myVirtualCards.length === 0 ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-gray-700">Vous n'avez pas encore de carte virtuelle active.</p>
+                        <Link to="/virtual-cards" className="px-3 py-1.5 bg-indigo-600 text-white rounded-lg font-bold">
+                          + Créer une Carte Virtuelle
+                        </Link>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {myVirtualCards.map((c) => {
+                          const neededUsd = total / (ikeecardUsdRate || 618);
+                          const hasEnough = Number(c.balance || 0) >= neededUsd;
+                          return (
+                            <label
+                              key={c._id}
+                              className={`flex items-center justify-between gap-3 p-3 rounded-lg border cursor-pointer bg-white ${
+                                selectedVirtualCardId === c._id ? 'border-indigo-600 ring-2 ring-indigo-200' : 'border-gray-200'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="radio"
+                                  name="selectedVirtualCardId"
+                                  checked={selectedVirtualCardId === c._id}
+                                  onChange={() => setSelectedVirtualCardId(c._id)}
+                                />
+                                <div>
+                                  <p className="font-bold text-gray-900">{c.brand} •••• {c.last4 || '****'} ({c.cardHolderName})</p>
+                                  <p className="text-[11px] text-gray-500">Statut : {c.status}</p>
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <p className={`font-extrabold ${hasEnough ? 'text-emerald-700' : 'text-red-600'}`}>
+                                  ${Number(c.balance || 0).toFixed(2)} USD
+                                </p>
+                                <p className="text-[10px] text-gray-500">≈ {formatPrice(c.balanceXaf || 0)}</p>
+                              </div>
+                            </label>
+                          );
+                        })}
+                        <div className="text-right">
+                          <Link to="/virtual-cards" className="text-indigo-700 font-bold underline">
+                            Gérer / Recharger mes cartes virtuelles →
+                          </Link>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Formulaire spécifique Mobile Money iKeepay */}
                 {formData.paymentMethod === 'ikeepay' && (

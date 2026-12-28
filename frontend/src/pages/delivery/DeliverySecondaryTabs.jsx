@@ -512,6 +512,7 @@ const DeliverySecondaryTabs = ({
                   <option value="WAVE">Wave</option>
                   <option value="MOOV">Moov Money</option>
                   <option value="BANK_TRANSFER">Virement bancaire</option>
+                  <option value="IKEECARD">💳 Carte Virtuelle (iKeeCard)</option>
                 </select>
               </div>
               <div>

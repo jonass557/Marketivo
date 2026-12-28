@@ -123,6 +123,40 @@ const ShipmentDetail = () => {
   const [fwdComment, setFwdComment] = useState('');
   const [fwdReviewSent, setFwdReviewSent] = useState(false);
   const [formalQuotes, setFormalQuotes] = useState([]);
+  const [buyerVirtualCards, setBuyerVirtualCards] = useState([]);
+  const [selectedTransitCardId, setSelectedTransitCardId] = useState('');
+  const [payingTransitCard, setPayingTransitCard] = useState(false);
+
+  useEffect(() => {
+    if (!user?.token) return;
+    axios.get(`${API_URL}/api/ikeecard/my-cards`, { headers: { Authorization: `Bearer ${user.token}` } })
+      .then(({ data }) => {
+        const active = (data?.cards || []).filter((c) => c.status !== 'frozen' && c.status !== 'failed');
+        setBuyerVirtualCards(active);
+        if (active.length > 0) setSelectedTransitCardId(active[0]._id);
+      })
+      .catch(() => {});
+  }, [user?.token]);
+
+  const handlePayTransitWithVirtualCard = async () => {
+    if (!shipment?._id || !selectedTransitCardId) {
+      toast.error('Veuillez sélectionner une carte virtuelle active');
+      return;
+    }
+    try {
+      setPayingTransitCard(true);
+      const { data } = await axios.post(`${API_URL}/api/ikeecard/pay-shipment`, {
+        shipmentId: shipment._id,
+        cardId: selectedTransitCardId
+      }, { headers: { Authorization: `Bearer ${user.token}` } });
+      toast.success(data.message || 'Frais de transit réglés par Carte Virtuelle iKeeCard !');
+      fetchShipment();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Erreur paiement transit par carte virtuelle');
+    } finally {
+      setPayingTransitCard(false);
+    }
+  };
 
   const uploadSingleFile = async (file, onSuccess) => {
     if (!file) return;
@@ -754,6 +788,45 @@ const ShipmentDetail = () => {
                   Envoyer l'avis
                 </button>
               </form>
+            )}
+          </div>
+        )}
+
+        {/* Paiement des frais de transit par Carte Virtuelle iKeeCard si non encore réglé */}
+        {isBuyer && shipment.transitPaymentStatus === 'UNPAID' && (shipment.quote?.finalAmount || shipment.quote?.initialEstimate) > 0 && (
+          <div className="mb-6 bg-indigo-50 border border-indigo-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4 text-xs">
+            <div>
+              <h3 className="font-extrabold text-sm text-indigo-950">💳 Régler les frais de transit par Carte Virtuelle Visa / MasterCard (iKeeCard)</h3>
+              <p className="text-indigo-800 mt-0.5">
+                Montant du devis / transit : <strong>{formatPrice(shipment.quote?.finalAmount || shipment.quote?.initialEstimate || 0)}</strong>
+              </p>
+            </div>
+            {buyerVirtualCards.length === 0 ? (
+              <Link to="/virtual-cards" className="px-4 py-2 bg-indigo-600 text-white rounded-xl font-bold">
+                + Créer une Carte Virtuelle iKeeCard
+              </Link>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedTransitCardId}
+                  onChange={(e) => setSelectedTransitCardId(e.target.value)}
+                  className="px-3 py-2 border border-indigo-300 rounded-xl bg-white font-semibold"
+                >
+                  {buyerVirtualCards.map((c) => (
+                    <option key={c._id} value={c._id}>
+                      {c.brand} •••• {c.last4 || '****'} (${Number(c.balance || 0).toFixed(2)})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={payingTransitCard}
+                  onClick={handlePayTransitWithVirtualCard}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold disabled:opacity-50"
+                >
+                  {payingTransitCard ? 'Paiement...' : 'Payer par Carte Virtuelle'}
+                </button>
+              </div>
             )}
           </div>
         )}

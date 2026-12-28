@@ -222,13 +222,45 @@ const forwarderSchema = new mongoose.Schema({
     isActive: { type: Boolean, default: true }
   }],
 
-  // Frais annexes & conditions de responsabilité (Sections 16.2 & 16.8)
+  // Frais annexes & conditions de responsabilité (optionnels, configurés uniquement par le transitaire)
   extraFeesConfig: {
-    packagingFeeXaf: { type: Number, default: 0 },
-    storagePerDayXaf: { type: Number, default: 500 },
-    customsHandlingFeeXaf: { type: Number, default: 0 },
-    insurancePercentage: { type: Number, default: 2.5 }
+    packagingFeeXaf: { type: Number, default: 0, min: 0 },
+    storagePerDayXaf: { type: Number, default: 0, min: 0 },
+    customsHandlingFeeXaf: { type: Number, default: 0, min: 0 },
+    insurancePercentage: { type: Number, default: 0, min: 0, max: 100 }
   },
+
+  // Frais DDP / DAP configurables et optionnels au niveau des paramètres du transitaire
+  customsPricingConfig: {
+    ddpEnabled: { type: Boolean, default: false },
+    ddpFixedFeeXaf: { type: Number, default: 0, min: 0 },
+    ddpPercentage: { type: Number, default: 0, min: 0, max: 100 },
+    ddpNote: { type: String, default: '' },
+    dapEnabled: { type: Boolean, default: false },
+    dapFixedFeeXaf: { type: Number, default: 0, min: 0 },
+    dapPercentage: { type: Number, default: 0, min: 0, max: 100 },
+    dapNote: { type: String, default: '' }
+  },
+
+  // Transporteurs internationaux choisis / ajoutés par le transitaire (optionnels)
+  internationalCarriers: [{
+    code: { type: String, trim: true, default: '' },
+    name: { type: String, required: true, trim: true },
+    mode: { type: String, enum: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'], default: 'AIR_FREIGHT' },
+    feeXaf: { type: Number, default: 0, min: 0 },
+    estimatedDays: { type: String, default: '' },
+    enabled: { type: Boolean, default: true },
+    notes: { type: String, default: '' }
+  }],
+
+  // Frais par kg selon le type de marchandise (configurables par l'admin à la création et par le transitaire)
+  goodsTypePricing: [{
+    goodsType: { type: String, required: true, trim: true },
+    mode: { type: String, enum: ['AIR_FREIGHT', 'SEA_FREIGHT', 'LAND_FREIGHT', 'EXPRESS'], default: 'AIR_FREIGHT' },
+    pricePerKgXaf: { type: Number, required: true, min: 0 },
+    minWeightKg: { type: Number, default: 1, min: 0 },
+    notes: { type: String, default: '' }
+  }],
   liabilityTerms: {
     type: String,
     default: 'Responsabilité plafonnée à la valeur déclarée si assurance souscrite ; inspection photographique réalisée dès réception à l\'entrepôt.'

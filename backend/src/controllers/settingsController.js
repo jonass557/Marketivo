@@ -50,14 +50,17 @@ const getSettings = asyncHandler(async (req, res) => {
   }
 
   const hasIkeepaySecretKey = !!settings.ikeepaySecretKey;
+  const hasIkeecardSecretKey = !!(settings.ikeecardSecretKey || settings.ikeepaySecretKey);
 
   // Sécuriser les clés sensibles avant de renvoyer
   res.json({
     ...settings,
     id: settings._id,
     hasIkeepaySecretKey,
-    // Ne jamais renvoyer la clé secrète en clair
-    ikeepaySecretKey: hasIkeepaySecretKey ? '••••••••••••••••••••••••••••••••' : ''
+    hasIkeecardSecretKey,
+    // Ne jamais renvoyer les clés secrètes en clair
+    ikeepaySecretKey: hasIkeepaySecretKey ? '••••••••••••••••••••••••••••••••' : '',
+    ikeecardSecretKey: settings.ikeecardSecretKey ? '••••••••••••••••••••••••••••••••' : ''
   });
 });
 
@@ -137,6 +140,11 @@ const updateSettings = asyncHandler(async (req, res) => {
     enableIkeepay,
     ikeepayPublicKey,
     ikeepaySecretKey,
+    // iKeeCard (Cartes Virtuelles Visa/Mastercard)
+    enableIkeecard,
+    ikeecardMode,
+    ikeecardSecretKey,
+    ikeecardCreationFeeUsd,
     // Multi-boutiques & Retraits vendeurs
     maxShopsPerVendor,
     vendorWithdrawalFeePercentage,
@@ -238,6 +246,9 @@ const updateSettings = asyncHandler(async (req, res) => {
     cinetpayMode: cinetpayMode ?? settings.cinetpayMode,
     enableIkeepay: enableIkeepay !== undefined ? enableIkeepay : settings.enableIkeepay,
     ikeepayPublicKey: ikeepayPublicKey !== undefined ? String(ikeepayPublicKey).trim() : settings.ikeepayPublicKey,
+    enableIkeecard: enableIkeecard !== undefined ? Boolean(enableIkeecard) : settings.enableIkeecard,
+    ikeecardMode: ['live', 'sandbox'].includes(ikeecardMode) ? ikeecardMode : (settings.ikeecardMode || 'live'),
+    ikeecardCreationFeeUsd: ikeecardCreationFeeUsd !== undefined ? Math.max(0, Number(ikeecardCreationFeeUsd) || 0) : (settings.ikeecardCreationFeeUsd ?? 2.0),
     maxShopsPerVendor: maxShopsPerVendor !== undefined ? Math.max(1, parseInt(maxShopsPerVendor) || 1) : settings.maxShopsPerVendor,
     vendorWithdrawalFeePercentage: vendorWithdrawalFeePercentage !== undefined ? Math.max(0, Math.min(100, Number(vendorWithdrawalFeePercentage) || 0)) : settings.vendorWithdrawalFeePercentage,
     vendorWithdrawalFixedFee: vendorWithdrawalFixedFee !== undefined ? Math.max(0, Number(vendorWithdrawalFixedFee) || 0) : settings.vendorWithdrawalFixedFee,
@@ -251,9 +262,12 @@ const updateSettings = asyncHandler(async (req, res) => {
     footerAddress: footerAddress ?? settings.footerAddress
   };
 
-  // Mettre à jour la clé iKeepay uniquement si une nouvelle valeur réelle est transmise (et pas les puces de masquage)
+  // Mettre à jour les clés iKeepay / iKeeCard uniquement si une nouvelle valeur réelle est transmise
   if (ikeepaySecretKey && typeof ikeepaySecretKey === 'string' && !ikeepaySecretKey.includes('•••') && ikeepaySecretKey.trim().length > 0) {
     updateData.ikeepaySecretKey = ikeepaySecretKey.trim();
+  }
+  if (ikeecardSecretKey && typeof ikeecardSecretKey === 'string' && !ikeecardSecretKey.includes('•••') && ikeecardSecretKey.trim().length > 0) {
+    updateData.ikeecardSecretKey = ikeecardSecretKey.trim();
   }
 
   const updatedSettings = await Settings.findByIdAndUpdate('main', updateData, { new: true });
@@ -284,6 +298,7 @@ const updateSettings = asyncHandler(async (req, res) => {
   }
 
   const hasIkeepaySecretKey = !!updatedSettings.ikeepaySecretKey;
+  const hasIkeecardSecretKey = !!(updatedSettings.ikeecardSecretKey || updatedSettings.ikeepaySecretKey);
 
   res.json({
     message: 'Paramètres mis à jour avec succès',
@@ -291,7 +306,9 @@ const updateSettings = asyncHandler(async (req, res) => {
       ...updatedSettings.toObject(),
       id: updatedSettings._id,
       hasIkeepaySecretKey,
-      ikeepaySecretKey: hasIkeepaySecretKey ? '••••••••••••••••••••••••••••••••' : ''
+      hasIkeecardSecretKey,
+      ikeepaySecretKey: hasIkeepaySecretKey ? '••••••••••••••••••••••••••••••••' : '',
+      ikeecardSecretKey: updatedSettings.ikeecardSecretKey ? '••••••••••••••••••••••••••••••••' : ''
     }
   });
 });

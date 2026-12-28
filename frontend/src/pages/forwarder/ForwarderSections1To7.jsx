@@ -391,27 +391,28 @@ export const RequestsSection = ({ requests, onRespond, onOpenQuoteForShipment, l
 // ======================================================
 // SECTION 4 : GESTION DES DEVIS PROFESSIONNELS
 // ======================================================
-export const QuotesSection = ({ quotes, shipments, preselectedShipment, onSaveQuote, onUpdateQuote, formatPrice }) => {
-  const [form, setForm] = useState({
+export const QuotesSection = ({ quotes, shipments, preselectedShipment, onSaveQuote, onUpdateQuote, onDeleteQuote, formatPrice }) => {
+  const defaultQuoteForm = () => ({
     shipmentId: preselectedShipment?._id || shipments[0]?._id || '',
     collectionFee: 0,
-    internationalFreightFee: 15000,
-    handlingFee: 2000,
+    internationalFreightFee: 0,
+    handlingFee: 0,
     warehousingFee: 0,
-    customsClearanceFee: 5000,
-    localDeliveryFee: 2500,
+    customsClearanceFee: 0,
+    localDeliveryFee: 0,
     insuranceFee: 0,
-    otherLabel: '',
-    otherAmount: 0,
-    otherJustification: '',
+    otherFees: [],
     estimatedDays: '7 à 12 jours',
     transportMode: 'AIR_FREIGHT',
     transportConditions: 'Séquestre activé : paiement sécurisé jusqu\'à confirmation OTP.',
     validUntil: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().slice(0, 10)
   });
+
+  const [form, setForm] = useState(defaultQuoteForm);
   const [editingQuoteId, setEditingQuoteId] = useState(null);
   const [printQuote, setPrintQuote] = useState(null);
 
+  const otherFeesTotal = (form.otherFees || []).reduce((sum, f) => sum + (Number(f.amount) || 0), 0);
   const computedTotal =
     (Number(form.collectionFee) || 0) +
     (Number(form.internationalFreightFee) || 0) +
@@ -420,28 +421,69 @@ export const QuotesSection = ({ quotes, shipments, preselectedShipment, onSaveQu
     (Number(form.customsClearanceFee) || 0) +
     (Number(form.localDeliveryFee) || 0) +
     (Number(form.insuranceFee) || 0) +
-    (form.otherLabel ? (Number(form.otherAmount) || 0) : 0);
+    otherFeesTotal;
+
+  const addOtherFeeRow = () => {
+    setForm((prev) => ({
+      ...prev,
+      otherFees: [...(prev.otherFees || []), { label: '', amount: 0, justification: '' }]
+    }));
+  };
+
+  const updateOtherFeeRow = (idx, key, value) => {
+    setForm((prev) => ({
+      ...prev,
+      otherFees: (prev.otherFees || []).map((f, i) => (i === idx ? { ...f, [key]: value } : f))
+    }));
+  };
+
+  const removeOtherFeeRow = (idx) => {
+    setForm((prev) => ({
+      ...prev,
+      otherFees: (prev.otherFees || []).filter((_, i) => i !== idx)
+    }));
+  };
 
   const handleSubmit = async (sendNow) => {
+    const cleanOtherFees = (form.otherFees || [])
+      .filter((f) => String(f.label || '').trim())
+      .map((f) => ({
+        label: String(f.label).trim(),
+        amount: Math.max(0, Number(f.amount) || 0),
+        justification: String(f.justification || '').trim()
+      }));
     const payload = {
       ...form,
-      otherFees: form.otherLabel ? [{ label: form.otherLabel, amount: Number(form.otherAmount) || 0, justification: form.otherJustification }] : [],
+      otherFees: cleanOtherFees,
       sendNow
     };
     if (editingQuoteId) {
       await onUpdateQuote(editingQuoteId, payload);
       setEditingQuoteId(null);
+      setForm(defaultQuoteForm());
     } else {
       await onSaveQuote(payload);
+      setForm(defaultQuoteForm());
     }
   };
 
   return (
     <div className="space-y-6">
       <div className="bg-white rounded-2xl border p-5 shadow-sm space-y-4">
-        <h2 className="text-base font-extrabold text-gray-900">
-          {editingQuoteId ? 'Modifier le devis' : 'Générer un devis détaillé pour l\'acheteur'}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-extrabold text-gray-900">
+            {editingQuoteId ? 'Modifier le devis et ses frais' : 'Générer un devis détaillé pour l\'acheteur'}
+          </h2>
+          {editingQuoteId && (
+            <button
+              type="button"
+              onClick={() => { setEditingQuoteId(null); setForm(defaultQuoteForm()); }}
+              className="px-3 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold text-gray-700"
+            >
+              Annuler la modification
+            </button>
+          )}
+        </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="col-span-2">
             <label className="block font-semibold text-gray-700 mb-1">Dossier d'expédition *</label>
@@ -476,8 +518,20 @@ export const QuotesSection = ({ quotes, shipments, preselectedShipment, onSaveQu
             ['insuranceFee', 'Assurance (FCFA)']
           ].map(([key, label]) => (
             <div key={key}>
-              <label className="block font-semibold text-gray-700 mb-1">{label}</label>
-              <input type="number" min="0" value={form[key]} onChange={(e) => setForm({ ...form, [key]: Number(e.target.value) })} className="w-full px-3 py-2 border rounded-lg" />
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-semibold text-gray-700">{label}</label>
+                {Number(form[key]) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, [key]: 0 })}
+                    className="text-[10px] text-red-500 hover:underline"
+                    title="Retirer ce frais"
+                  >
+                    Retirer
+                  </button>
+                )}
+              </div>
+              <input type="number" min="0" value={form[key]} onChange={(e) => setForm({ ...form, [key]: Number(e.target.value) || 0 })} className="w-full px-3 py-2 border rounded-lg" />
             </div>
           ))}
           <div>
@@ -486,10 +540,58 @@ export const QuotesSection = ({ quotes, shipments, preselectedShipment, onSaveQu
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t">
-          <input type="text" placeholder="Autre frais justifié (libellé)" value={form.otherLabel} onChange={(e) => setForm({ ...form, otherLabel: e.target.value })} className="px-3 py-2 border rounded-lg" />
-          <input type="number" min="0" placeholder="Montant autre frais" value={form.otherAmount} onChange={(e) => setForm({ ...form, otherAmount: Number(e.target.value) })} className="px-3 py-2 border rounded-lg" />
-          <input type="text" placeholder="Justification obligatoire" value={form.otherJustification} onChange={(e) => setForm({ ...form, otherJustification: e.target.value })} className="px-3 py-2 border rounded-lg" />
+        {/* Lignes de frais personnalisées (Ajouter, Modifier, Supprimer) */}
+        <div className="space-y-2 pt-3 border-t text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-gray-800">Frais personnalisés du devis (DDP, DAP, emballage spécial, escorte, etc.)</span>
+            <button
+              type="button"
+              onClick={addOtherFeeRow}
+              className="px-3 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg font-bold inline-flex items-center gap-1"
+            >
+              <Plus size={13} /> Ajouter un frais
+            </button>
+          </div>
+          {(form.otherFees || []).length === 0 ? (
+            <p className="text-[11px] text-gray-400">Aucun frais personnalisé ajouté. Cliquez sur « Ajouter un frais » pour en inclure un dans ce devis.</p>
+          ) : (
+            <div className="space-y-2">
+              {form.otherFees.map((fee, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-gray-50 p-2 rounded-xl border">
+                  <input
+                    type="text"
+                    placeholder="Libellé du frais (ex: Dédouanement DDP)"
+                    value={fee.label}
+                    onChange={(e) => updateOtherFeeRow(idx, 'label', e.target.value)}
+                    className="sm:col-span-4 px-3 py-1.5 border rounded-lg bg-white"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Montant (FCFA)"
+                    value={fee.amount}
+                    onChange={(e) => updateOtherFeeRow(idx, 'amount', Number(e.target.value) || 0)}
+                    className="sm:col-span-3 px-3 py-1.5 border rounded-lg bg-white font-bold"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Justification / note"
+                    value={fee.justification}
+                    onChange={(e) => updateOtherFeeRow(idx, 'justification', e.target.value)}
+                    className="sm:col-span-4 px-3 py-1.5 border rounded-lg bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeOtherFeeRow(idx)}
+                    className="sm:col-span-1 p-1.5 text-red-600 hover:bg-red-50 rounded-lg flex justify-center"
+                    title="Supprimer ce frais"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <textarea rows={2} value={form.transportConditions} onChange={(e) => setForm({ ...form, transportConditions: e.target.value })} placeholder="Conditions de transport..." className="w-full px-3 py-2 border rounded-lg text-xs" />
@@ -500,10 +602,10 @@ export const QuotesSection = ({ quotes, shipments, preselectedShipment, onSaveQu
           </p>
           <div className="flex gap-2">
             <button type="button" onClick={() => handleSubmit(false)} className="px-4 py-2 border border-gray-300 rounded-xl text-xs font-bold hover:bg-gray-50">
-              Enregistrer Brouillon
+              {editingQuoteId ? 'Enregistrer modifications' : 'Enregistrer Brouillon'}
             </button>
             <button type="button" onClick={() => handleSubmit(true)} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold">
-              Envoyer à l'acheteur
+              {editingQuoteId ? 'Mettre à jour & Envoyer' : 'Envoyer à l\'acheteur'}
             </button>
           </div>
         </div>
@@ -523,34 +625,53 @@ export const QuotesSection = ({ quotes, shipments, preselectedShipment, onSaveQu
               <p className="text-gray-500">
                 Client : {q.buyer?.fullName || '-'} • Statut : <strong>{q.status}</strong> • Valide jusqu'au {q.validUntil ? new Date(q.validUntil).toLocaleDateString('fr-FR') : '-'}
               </p>
+              {(q.otherFees || []).length > 0 && (
+                <p className="text-[11px] text-indigo-700 mt-0.5">
+                  Frais ajoutés : {q.otherFees.map((o) => `${o.label} (${formatPrice(o.amount)})`).join(' • ')}
+                </p>
+              )}
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {q.status !== 'ACCEPTED' && (
-                <button
-                  onClick={() => {
-                    setEditingQuoteId(q._id);
-                    setForm({
-                      shipmentId: q.shipment?._id || q.shipment,
-                      collectionFee: q.collectionFee,
-                      internationalFreightFee: q.internationalFreightFee,
-                      handlingFee: q.handlingFee,
-                      warehousingFee: q.warehousingFee,
-                      customsClearanceFee: q.customsClearanceFee,
-                      localDeliveryFee: q.localDeliveryFee,
-                      insuranceFee: q.insuranceFee,
-                      otherLabel: q.otherFees?.[0]?.label || '',
-                      otherAmount: q.otherFees?.[0]?.amount || 0,
-                      otherJustification: q.otherFees?.[0]?.justification || '',
-                      estimatedDays: q.estimatedDays || '7-12 j',
-                      transportMode: q.transportMode || 'AIR_FREIGHT',
-                      transportConditions: q.transportConditions || '',
-                      validUntil: q.validUntil ? new Date(q.validUntil).toISOString().slice(0, 10) : ''
-                    });
-                  }}
-                  className="px-3 py-1 bg-white border rounded-lg font-bold"
-                >
-                  Modifier
-                </button>
+                <>
+                  <button
+                    onClick={() => {
+                      setEditingQuoteId(q._id);
+                      setForm({
+                        shipmentId: q.shipment?._id || q.shipment,
+                        collectionFee: q.collectionFee || 0,
+                        internationalFreightFee: q.internationalFreightFee || 0,
+                        handlingFee: q.handlingFee || 0,
+                        warehousingFee: q.warehousingFee || 0,
+                        customsClearanceFee: q.customsClearanceFee || 0,
+                        localDeliveryFee: q.localDeliveryFee || 0,
+                        insuranceFee: q.insuranceFee || 0,
+                        otherFees: Array.isArray(q.otherFees)
+                          ? q.otherFees.map((o) => ({ label: o.label || '', amount: Number(o.amount) || 0, justification: o.justification || '' }))
+                          : [],
+                        estimatedDays: q.estimatedDays || '7-12 j',
+                        transportMode: q.transportMode || 'AIR_FREIGHT',
+                        transportConditions: q.transportConditions || '',
+                        validUntil: q.validUntil ? new Date(q.validUntil).toISOString().slice(0, 10) : ''
+                      });
+                    }}
+                    className="px-3 py-1 bg-white border rounded-lg font-bold hover:bg-gray-100"
+                  >
+                    Modifier frais
+                  </button>
+                  {onDeleteQuote && (
+                    <button
+                      onClick={() => {
+                        if (window.confirm(`Supprimer le devis ${q.quoteNumber} ?`)) {
+                          onDeleteQuote(q._id);
+                        }
+                      }}
+                      className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg font-bold inline-flex items-center gap-1 hover:bg-red-100"
+                    >
+                      <Trash2 size={12} /> Supprimer
+                    </button>
+                  )}
+                </>
               )}
               <button onClick={() => setPrintQuote(q)} className="px-3 py-1 bg-gray-900 text-white rounded-lg font-bold inline-flex items-center gap-1">
                 <Printer size={12} /> Devis PDF

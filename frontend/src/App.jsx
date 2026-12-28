@@ -39,6 +39,7 @@ import ForwarderRegister from './pages/ForwarderRegister';
 import ForwarderDashboard from './pages/forwarder/ForwarderDashboard';
 import ShipmentDetail from './pages/ShipmentDetail';
 import MyShipments from './pages/MyShipments';
+import VirtualCards from './pages/VirtualCards';
 
 // Vendor Dashboard Pages
 import VendorLayout from './pages/vendor/VendorLayout';
@@ -80,6 +81,7 @@ import Partners from './pages/admin/Partners';
 import AdminWallet from './pages/admin/AdminWallet';
 import Disputes from './pages/admin/Disputes';
 import StaticPages from './pages/admin/StaticPages';
+import AdminVirtualCards from './pages/admin/AdminVirtualCards';
 
 // Layout pour les pages publiques
 const PublicLayout = ({ children }) => {
@@ -155,6 +157,7 @@ function App() {
                     <Route path="/forwarder/dashboard" element={<PublicLayout><ForwarderDashboard /></PublicLayout>} />
                     <Route path="/shipments/:id" element={<PublicLayout><ShipmentDetail /></PublicLayout>} />
                     <Route path="/my-shipments" element={<PublicLayout><MyShipments /></PublicLayout>} />
+                    <Route path="/virtual-cards" element={<PublicLayout><VirtualCards /></PublicLayout>} />
 
                     {/* Pages Statiques */}
                     <Route path="/about" element={<PublicLayout><StaticPageView fixedSlug="about" /></PublicLayout>} />
@@ -191,6 +194,7 @@ function App() {
                     <Route path="/admin" element={<AdminLayout />}>
                       <Route index element={<Dashboard />} />
                       <Route path="wallet" element={<AdminWallet />} />
+                      <Route path="virtual-cards" element={<AdminVirtualCards />} />
                       <Route path="vendors" element={<Vendors />} />
                       <Route path="forwarders" element={<Forwarders />} />
                       <Route path="subscriptions" element={<Subscriptions />} />
