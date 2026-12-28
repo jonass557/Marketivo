@@ -71,6 +71,21 @@ export const CartProvider = ({ children }) => {
     });
   };
 
+  // Achat direct ("Payer maintenant") : isole exactement le produit sélectionné pour le paiement
+  const buyNow = (product, quantity = 1) => {
+    const itemId = product.id || product._id;
+    const normalizedProduct = {
+      ...product,
+      id: itemId,
+      _id: product._id || itemId,
+      quantity
+    };
+    setCartItems([normalizedProduct]);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify([normalizedProduct]));
+    } catch (_) {}
+  };
+
   // Retirer un produit du panier
   const removeFromCart = (productId) => {
     setCartItems((prevItems) => prevItems.filter((item) => item.id !== productId));
@@ -102,6 +117,7 @@ export const CartProvider = ({ children }) => {
         cartCount,
         cartTotal,
         addToCart,
+        buyNow,
         removeFromCart,
         updateQuantity,
         clearCart,

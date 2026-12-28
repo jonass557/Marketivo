@@ -11,6 +11,7 @@ const {
   creditOrderWallets,
   creditInternationalOrderOnPayment
 } = require('../services/walletService');
+const { sendPaymentConfirmationEmails } = require('../services/notificationService');
 const { processIkeecardWebhookEvent } = require('../services/ikeecardService');
 const resolveActiveVendor = require('../utils/resolveActiveVendor');
 const {
@@ -112,6 +113,11 @@ const finalizePaidOrderSideEffects = async (order, io) => {
       console.error('Erreur crédit portefeuille commande locale/digitale:', wErr);
     }
   }
+
+  // Envoyer les notifications par email à l'acheteur, au(x) vendeur(s), au transitaire (si international) et à l'admin
+  sendPaymentConfirmationEmails({ order }).catch((e) =>
+    console.error('Erreur envoi emails post-paiement:', e?.message || e)
+  );
 };
 
 // @desc    Confirm Stripe payment

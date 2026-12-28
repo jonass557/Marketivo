@@ -126,22 +126,31 @@ const Checkout = () => {
     paymentMethod: savedData?.paymentMethod || ''
   });
 
-  // Hybride Chariow + Jumia : détection des produits digitaux et commandes internationales vs locales
-  const isDigitalOnly = cartItems.length > 0 && cartItems.every(item => item.productType === 'DIGITAL');
-  const hasDigitalItems = cartItems.some(item => item.productType === 'DIGITAL');
+  // Hybride Chariow + Jumia : détection robuste des produits digitaux et commandes internationales vs locales
+  const isDigitalCartItem = (item) => {
+    if (!item) return false;
+    if (String(item.productType || '').toUpperCase() === 'DIGITAL') return true;
+    if (String(item.category?.categoryType || '').toUpperCase() === 'DIGITAL') return true;
+    if (item.isDigital === true) return true;
+    if (item.digitalFileUrl || item.digitalAccessLink) return true;
+    if (item.digitalType && String(item.digitalType).toUpperCase() !== 'NONE') return true;
+    return false;
+  };
+  const isDigitalOnly = cartItems.length > 0 && cartItems.every(isDigitalCartItem);
+  const hasDigitalItems = cartItems.some(isDigitalCartItem);
   const primaryOriginCountry = (
-    cartItems.find(item => item.productType !== 'DIGITAL')?.originCountry ||
-    cartItems.find(item => item.productType !== 'DIGITAL')?.vendor?.country ||
+    cartItems.find(item => !isDigitalCartItem(item))?.originCountry ||
+    cartItems.find(item => !isDigitalCartItem(item))?.vendor?.country ||
     'Cameroun'
   );
   const hasInternationalItems = !isDigitalOnly && cartItems.some(item => {
-    if (item.productType === 'DIGITAL') return false;
+    if (isDigitalCartItem(item)) return false;
     const itemOrigin = String(item.originCountry || item.vendor?.country || 'Cameroun').trim().toLowerCase();
     return item.requiresForwarder || itemOrigin !== String(destinationCountry || 'Cameroun').trim().toLowerCase();
   });
 
   // Configuration de livraison physique du vendeur (si plusieurs vendeurs, priorité à celui qui a configuré ses modes)
-  const physicalCartItems = cartItems.filter(item => item.productType !== 'DIGITAL');
+  const physicalCartItems = cartItems.filter(item => !isDigitalCartItem(item));
   const vendorDeliveryConfig = physicalCartItems.find(item => item.vendor?.physicalDeliveryConfig)?.vendor?.physicalDeliveryConfig || null;
   const deliveryModeOptions = ['STANDARD', 'EXPRESS', 'PICKUP'].map((key) => {
     const fallback = {
@@ -467,14 +476,23 @@ const Checkout = () => {
       .catch(() => {});
   }, [user?.token]);
 
+  const isCodPaymentMethod = (m) => {
+    if (!m) return false;
+    const id = String(m.id || '').toLowerCase();
+    const type = String(m.type || '').toLowerCase();
+    const name = String(m.name || '').toLowerCase();
+    return id === 'cod' || id === 'cash' || type === 'cash' || /livraison|esp[eè]ces|\bcod\b/i.test(name);
+  };
+
   const fetchPaymentMethods = async () => {
     try {
       const { data } = await axios.get(`${API_URL}/api/payments/methods`);
-      const usableMethods = hasDigitalItems
-        ? (data || []).filter(m => m.id !== 'cod' && m.type !== 'cash')
-        : (data || []);
-      setPaymentMethods(usableMethods);
-      // Sélectionner le premier moyen de paiement valide (jamais 'cod' pour du digital)
+      const allMethods = Array.isArray(data) ? data : [];
+      const usableMethods = (hasDigitalItems || isDigitalOnly || isIntlCheckout)
+        ? allMethods.filter(m => !isCodPaymentMethod(m))
+        : allMethods;
+      setPaymentMethods(allMethods);
+      // Sélectionner le premier moyen de paiement valide (jamais 'cod' pour du digital ou international)
       if (usableMethods.length > 0) {
         setFormData(prev => {
           const isPrevValid = prev.paymentMethod && usableMethods.some(m => m.id === prev.paymentMethod);
@@ -486,13 +504,17 @@ const Checkout = () => {
     }
   };
 
-  // Si le panier passe à digital ou international pendant la session checkout, exclure immédiatement le paiement à la livraison
+  // Si le panier contient un produit digital ou international, exclure immédiatement le paiement à la livraison
   useEffect(() => {
-    if ((hasDigitalItems || isIntlCheckout) && formData.paymentMethod === 'cod') {
-      const firstOnline = paymentMethods.find(m => m.id !== 'cod' && m.type !== 'cash');
-      setFormData(prev => ({ ...prev, paymentMethod: firstOnline ? firstOnline.id : '' }));
+    if ((hasDigitalItems || isDigitalOnly || isIntlCheckout) && (!formData.paymentMethod || formData.paymentMethod === 'cod' || formData.paymentMethod === 'cash')) {
+      const firstOnline = paymentMethods.find(m => !isCodPaymentMethod(m));
+      if (firstOnline) {
+        setFormData(prev => ({ ...prev, paymentMethod: firstOnline.id }));
+      } else if (formData.paymentMethod === 'cod' || formData.paymentMethod === 'cash') {
+        setFormData(prev => ({ ...prev, paymentMethod: '' }));
+      }
     }
-  }, [hasDigitalItems, isIntlCheckout, formData.paymentMethod, paymentMethods]);
+  }, [hasDigitalItems, isDigitalOnly, isIntlCheckout, formData.paymentMethod, paymentMethods]);
 
   const handleChange = (e) => {
     const newFormData = { ...formData, [e.target.name]: e.target.value };
@@ -530,6 +552,10 @@ const Checkout = () => {
     }
     if (!formData.paymentMethod) {
       setError('Veuillez sélectionner un moyen de paiement');
+      return;
+    }
+    if ((hasDigitalItems || isDigitalOnly) && (formData.paymentMethod === 'cod' || formData.paymentMethod === 'cash')) {
+      setError('Le paiement à la livraison n\'est pas autorisé pour les produits digitaux. Veuillez choisir un paiement en ligne.');
       return;
     }
 
@@ -991,22 +1017,6 @@ const Checkout = () => {
             <p className="text-gray-500 text-sm mb-5">
               Merci pour votre confiance. Votre commande est prise en charge.
             </p>
-
-            {/* Code Secret de Confirmation de Livraison (Cahier des charges 4.7) */}
-            {!isSuccessDigitalOnly && delCode && (
-              <div className="bg-gradient-to-br from-amber-50 to-orange-50 border-2 border-dashed border-amber-400 rounded-2xl p-5 mb-6 text-center shadow-sm">
-                <div className="flex items-center justify-center gap-1.5 text-amber-900 font-bold text-xs uppercase tracking-wider mb-1">
-                  <ShieldCheck size={18} className="text-amber-600" />
-                  Code secret de confirmation de livraison
-                </div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-amber-950 tracking-widest font-mono my-2 select-all">
-                  {delCode}
-                </div>
-                <p className="text-[11px] text-amber-800 leading-relaxed max-w-sm mx-auto">
-                  ⚠️ <strong>Sécurité anti-fraude (Séquestre) :</strong> Ne transmettez ce code à 6 chiffres au livreur <strong>qu'après avoir reçu et inspecté vos articles</strong> en main propre.
-                </p>
-              </div>
-            )}
 
             {/* Numéros officiels & Facture */}
             <div className="bg-gray-50 rounded-xl p-4 mb-6 text-left space-y-2 border border-gray-200 text-xs">
@@ -1509,17 +1519,19 @@ const Checkout = () => {
                     </>
                   )}
                   
-                  <div className="md:col-span-2">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Notes (optionnel)</label>
-                    <textarea
-                      name="notes"
-                      value={formData.notes}
-                      onChange={handleChange}
-                      rows={2}
-                      placeholder="Instructions spéciales pour la livraison..."
-                      className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
-                    />
-                  </div>
+                  {!isDigitalOnly && (
+                    <div className="md:col-span-2">
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Notes (optionnel)</label>
+                      <textarea
+                        name="notes"
+                        value={formData.notes}
+                        onChange={handleChange}
+                        rows={2}
+                        placeholder="Instructions spéciales pour la livraison..."
+                        className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-orange-500"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1933,8 +1945,8 @@ const Checkout = () => {
                 )}
 
                 {(() => {
-                  const visiblePaymentMethods = (hasDigitalItems || isIntlCheckout)
-                    ? paymentMethods.filter(m => m.id !== 'cod' && m.type !== 'cash')
+                  const visiblePaymentMethods = (hasDigitalItems || isDigitalOnly || isIntlCheckout)
+                    ? paymentMethods.filter(m => !isCodPaymentMethod(m))
                     : paymentMethods;
                   return visiblePaymentMethods.length === 0 ? (
                     <div className="text-center py-8 text-gray-500">
@@ -2112,24 +2124,6 @@ const Checkout = () => {
                       <p className="text-[11px] text-gray-500 mt-1">
                         La notification de paiement sécurisé Push USSD sera envoyée directement sur ce numéro.
                       </p>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 mb-1">
-                        Code OTP <span className="text-gray-400 font-normal">(Optionnel, ex: Orange Burkina Faso)</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={ikeepayDetails.otp}
-                        onChange={(e) => setIkeepayDetails({ ...ikeepayDetails, otp: e.target.value })}
-                        placeholder="Code OTP si demandé par votre opérateur"
-                        className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-orange-500"
-                      />
-                      {ikeepayDetails.country === 'BF' && (
-                        <p className="text-[11px] text-amber-700 mt-1">
-                          ⚠️ Pour le Burkina Faso (BF), le code OTP est requis pour Orange Money et le montant doit être un multiple de 100.
-                        </p>
-                      )}
                     </div>
                   </div>
                 )}

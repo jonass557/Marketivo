@@ -512,33 +512,20 @@ const MyOrders = () => {
                           })}
                         </div>
 
-                        {/* Code secret de confirmation de livraison (Cahier des charges 4.7) */}
-                        {!order.isDigitalOnly && order.deliveryCode && order.status !== 'CANCELLED' && (
-                          <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 rounded-xl p-3.5 my-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
-                            <div>
-                              <div className="flex items-center gap-1.5 text-amber-900 font-bold text-xs uppercase tracking-wider">
-                                <ShieldCheck size={16} className="text-amber-600" />
-                                Code secret de confirmation de livraison :
-                                <span className="font-mono text-sm font-extrabold text-amber-950 bg-white px-2.5 py-0.5 rounded border border-amber-300 tracking-wider">
-                                  {order.deliveryCode}
-                                </span>
-                              </div>
-                              <p className="text-[11px] text-amber-700 mt-1">
-                                {order.status === 'DELIVERED'
-                                  ? '✅ Ce code a été validé. La livraison a été confirmée.'
-                                  : '⚠️ Donnez ce code secret au livreur UNIQUEMENT après avoir vérifié et reçu votre colis.'}
-                              </p>
-                            </div>
-                            {order.status !== 'DELIVERED' && (
-                              <button
-                                onClick={() => handleConfirmDelivery(order.id, order.deliveryCode)}
-                                disabled={confirmingOrder === order.id}
-                                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shadow-sm flex-shrink-0 disabled:opacity-50"
-                              >
-                                {confirmingOrder === order.id ? <Loader size={13} className="animate-spin" /> : <CheckCircle size={13} />}
-                                Confirmer la réception
-                              </button>
-                            )}
+                        {/* Confirmation directe de réception (sans code OTP) */}
+                        {!order.isDigitalOnly && order.status !== 'CANCELLED' && order.status !== 'DELIVERED' && (
+                          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 my-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                            <p className="text-xs text-emerald-900 font-medium">
+                              Vous avez reçu et vérifié votre colis ? Confirmez directement la réception ici.
+                            </p>
+                            <button
+                              onClick={() => handleConfirmDelivery(order.id, '')}
+                              disabled={confirmingOrder === order.id}
+                              className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 transition-colors shadow-sm flex-shrink-0 disabled:opacity-50"
+                            >
+                              {confirmingOrder === order.id ? <Loader size={13} className="animate-spin" /> : <CheckCircle size={13} />}
+                              Confirmer la réception
+                            </button>
                           </div>
                         )}
 

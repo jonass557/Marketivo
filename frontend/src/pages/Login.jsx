@@ -126,98 +126,7 @@ const Login = () => {
             </div>
           )}
 
-          {/* Sélecteur Email vs Téléphone OTP (SMS / WhatsApp international - Section 15.6) */}
-          <div className="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-lg mb-6 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => { setAuthMode('email'); setError(''); }}
-              className={`py-2 rounded-md transition ${authMode === 'email' ? 'bg-white text-orange-600 shadow-sm' : 'text-gray-600'}`}
-            >
-              ✉️ Email &amp; Mot de passe
-            </button>
-            <button
-              type="button"
-              onClick={() => { setAuthMode('otp'); setError(''); }}
-              className={`py-2 rounded-md transition ${authMode === 'otp' ? 'bg-white text-orange-600 shadow-sm' : 'text-gray-600'}`}
-            >
-              📱 OTP (SMS / WhatsApp)
-            </button>
-          </div>
-
-          {authMode === 'otp' ? (
-            <form onSubmit={otpSent ? handleVerifyOtp : handleSendOtp} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Téléphone international (indicatif pays requis)
-                </label>
-                <div className="relative">
-                  <Phone className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                  <input
-                    type="tel"
-                    value={otpPhone}
-                    onChange={(e) => setOtpPhone(e.target.value)}
-                    disabled={otpSent}
-                    placeholder="+237670000000, +86138..., +336..."
-                    className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-orange-500 disabled:bg-gray-50"
-                    required
-                  />
-                </div>
-              </div>
-
-              {!otpSent ? (
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">Canal d'envoi</label>
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    {['WHATSAPP', 'SMS'].map((ch) => (
-                      <button
-                        key={ch}
-                        type="button"
-                        onClick={() => setOtpChannel(ch)}
-                        className={`py-2.5 px-3 rounded-lg border font-bold flex items-center justify-center gap-1.5 ${
-                          otpChannel === ch ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-gray-200 text-gray-600'
-                        }`}
-                      >
-                        <MessageCircle size={14} /> {ch}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {otpHint && (
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg text-xs font-semibold">
-                      {otpHint}
-                    </div>
-                  )}
-                  <label className="block text-sm font-medium text-gray-700">Code OTP à 6 chiffres *</label>
-                  <input
-                    type="text"
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value)}
-                    placeholder="123456"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg text-center font-mono text-lg tracking-widest focus:ring-2 focus:ring-orange-500"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => { setOtpSent(false); setOtpCode(''); setOtpHint(''); }}
-                    className="text-xs text-orange-600 hover:underline"
-                  >
-                    Modifier le numéro ou renvoyer
-                  </button>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full bg-orange-500 hover:bg-orange-600 text-white font-semibold py-3 rounded-lg transition-colors disabled:opacity-50"
-              >
-                {loading ? 'Traitement...' : otpSent ? 'Vérifier & Se connecter' : `Recevoir le code par ${otpChannel}`}
-              </button>
-            </form>
-          ) : (
-          /* Formulaire Email */
+          {/* Formulaire Email (connexion directe sans OTP) */}
           <form onSubmit={handleSubmit} className="space-y-5">
             {/* Email */}
             <div>
@@ -276,7 +185,6 @@ const Login = () => {
               {loading ? 'Connexion en cours...' : 'Se connecter'}
             </button>
           </form>
-          )}
 
           {/* Lien d'inscription */}
           <p className="text-center mt-6 text-gray-600">

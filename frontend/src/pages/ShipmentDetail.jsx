@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../config/api';
+import TripartiteChatPanel from '../components/TripartiteChatPanel';
 import AuthContext from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { useSettings } from '../context/SettingsContext';
@@ -521,22 +522,21 @@ const ShipmentDetail = () => {
     }
   };
 
-  // Confirmation de livraison avec code secret
+  // Confirmation directe de livraison (sans code OTP)
   const handleConfirmDelivery = async (e) => {
-    e.preventDefault();
+    e?.preventDefault?.();
     try {
       setDeliveryLoading(true);
       const config = { headers: { Authorization: `Bearer ${user.token}` } };
       const { data } = await axios.post(`${API_URL}/api/shipments/${shipment._id}/confirm-delivery`, {
-        deliveryCode: deliveryCodeInput,
         deliveryProofPhotoUrl
       }, config);
       setShipment(data.shipment);
-      toast.success(data.message || 'Livraison OTP validée avec succès !');
+      toast.success(data.message || 'Livraison confirmée avec succès !');
       setDeliveryCodeInput('');
       setDeliveryProofPhotoUrl('');
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Code de livraison invalide');
+      toast.error(err.response?.data?.message || 'Erreur lors de la confirmation de livraison');
     } finally {
       setDeliveryLoading(false);
     }
@@ -668,43 +668,38 @@ const ShipmentDetail = () => {
           </div>
         </div>
 
-        {/* ALERTE CODE SECRET OTP DE LIVRAISON & CLÔTURE (Étapes 10 & 11) */}
+        {/* CONFIRMATION DE LIVRAISON & CLÔTURE (sans code OTP) */}
         {!['COMPLETED', 'CANCELLED'].includes(shipment.status) && (
           <div className="mb-8 space-y-4">
             {isBuyer ? (
-              <div className="bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-2xl p-6 shadow-md space-y-4">
+              <div className="bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-2xl p-6 shadow-md space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <div className="flex items-center space-x-2">
-                      <Key className="w-6 h-6 text-white" />
-                      <h3 className="text-lg font-extrabold">Étape 10 : Code OTP de Confirmation de Livraison</h3>
+                      <CheckCircle className="w-6 h-6 text-white" />
+                      <h3 className="text-lg font-extrabold">Confirmation de réception du colis</h3>
                     </div>
-                    <p className="text-xs text-amber-100 mt-1 max-w-xl">
-                      Ne communiquez ce code au livreur / transitaire <strong>qu'après réception et inspection physique du colis</strong>. Après remise, confirmez la conformité ou signalez un problème avant clôture définitive.
+                    <p className="text-xs text-emerald-100 mt-1 max-w-xl">
+                      Dès que vous recevez et vérifiez physiquement votre colis, confirmez directement la réception ici (aucun code OTP requis).
                     </p>
                   </div>
-                  <div className="bg-white/20 backdrop-blur-md px-6 py-3 rounded-xl border border-white/30 text-center space-y-2">
-                    <div>
-                      <span className="text-xs uppercase tracking-wider block text-white/80 font-semibold">Code OTP unique</span>
-                      <span className="text-3xl font-black font-mono tracking-widest text-white">
-                        {shipment.deliveryConfirmationCode}
-                      </span>
-                    </div>
+                  {shipment.status !== 'DELIVERED' && (
                     <button
                       type="button"
-                      onClick={handleResendOtp}
-                      className="text-[11px] font-bold underline text-white/95 hover:text-white"
+                      disabled={deliveryLoading}
+                      onClick={handleConfirmDelivery}
+                      className="px-5 py-2.5 bg-white text-emerald-700 hover:bg-emerald-50 rounded-xl text-xs font-extrabold shadow-sm disabled:opacity-50"
                     >
-                      Régénérer / Renvoyer un code OTP
+                      {deliveryLoading ? 'Validation...' : 'Confirmer la réception du colis'}
                     </button>
-                  </div>
+                  )}
                 </div>
                 {shipment.status === 'DELIVERED' && !shipment.dispute?.isOpen && (
                   <div className="bg-white text-gray-900 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
                     <div className="text-xs">
                       <p className="font-bold text-emerald-700">✓ Colis livré — Vérifiez votre marchandise</p>
                       <p className="text-gray-600 mt-0.5">
-                        Si tout est conforme, clôturez la commande (statut « Terminée ») pour libérer les paiements. Sinon, ouvrez un litige ci-dessous avant le {shipment.claimWindowEndsAt ? new Date(shipment.claimWindowEndsAt).toLocaleDateString('fr-FR') : 'fin du délai'}.
+                        Si tout est conforme, clôturez la commande (statut « Terminée »). Sinon, ouvrez un litige ci-dessous avant le {shipment.claimWindowEndsAt ? new Date(shipment.claimWindowEndsAt).toLocaleDateString('fr-FR') : 'fin du délai'}.
                       </p>
                     </div>
                     <button
@@ -723,34 +718,26 @@ const ShipmentDetail = () => {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div>
                     <h3 className="text-base font-bold text-gray-900 flex items-center">
-                      <Key className="w-5 h-5 text-emerald-600 mr-2" />
-                      Étape 10 : Valider la remise physique par Code OTP acheteur
+                      <CheckCircle className="w-5 h-5 text-emerald-600 mr-2" />
+                      Valider la remise physique du colis
                     </h3>
                     <p className="text-xs text-gray-500 mt-1">
-                      Demandez à l'acheteur son code secret OTP à 6 chiffres lors de la remise du colis (domicile ou agence) et joignez une preuve photo.
+                      Confirmez directement la remise du colis au destinataire (domicile ou agence) avec une preuve photo facultative. Aucun code OTP requis.
                     </p>
                   </div>
 
                   <form onSubmit={handleConfirmDelivery} className="flex flex-wrap items-center gap-2">
                     <label className="px-3 py-2 border border-dashed border-emerald-300 rounded-lg text-xs text-emerald-700 font-semibold cursor-pointer hover:bg-emerald-50">
                       <Upload className="w-3.5 h-3.5 inline mr-1" />
-                      {deliveryProofPhotoUrl ? '✓ Preuve jointe' : 'Photo preuve'}
+                      {deliveryProofPhotoUrl ? '✓ Preuve jointe' : 'Photo preuve (optionnel)'}
                       <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadSingleFile(e.target.files?.[0], setDeliveryProofPhotoUrl)} />
                     </label>
-                    <input
-                      type="text"
-                      maxLength="6"
-                      placeholder="Code OTP 6 chiffres"
-                      value={deliveryCodeInput}
-                      onChange={(e) => setDeliveryCodeInput(e.target.value)}
-                      className="py-2 px-3 border border-gray-300 rounded-lg text-sm font-mono tracking-wider text-center focus:ring-2 focus:ring-emerald-500 focus:outline-none w-40"
-                    />
                     <button
                       type="submit"
-                      disabled={deliveryLoading || deliveryCodeInput.length !== 6}
+                      disabled={deliveryLoading}
                       className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition flex items-center disabled:opacity-50"
                     >
-                      {deliveryLoading ? 'Validation...' : 'Valider OTP'}
+                      {deliveryLoading ? 'Validation...' : 'Confirmer la livraison'}
                     </button>
                   </form>
                 </div>
@@ -1613,87 +1600,13 @@ const ShipmentDetail = () => {
             </div>
           </div>
 
-          {/* Colonne droite (1 tiers) : Messagerie Tripartite In-Dossier (Section 16.4) */}
-          <div>
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden flex flex-col h-[700px] sticky top-24">
-              
-              {/* Header Messagerie */}
-              <div className="p-4 border-b border-gray-100 bg-slate-50 flex items-center justify-between">
-                <div>
-                  <h3 className="font-bold text-gray-900 text-sm flex items-center">
-                    <MessageCircle className="w-4 h-4 mr-1.5 text-blue-600" />
-                    Messagerie Tripartite
-                  </h3>
-                  <span className="text-[11px] text-gray-500">
-                    Acheteur • Vendeur • Transitaire
-                  </span>
-                </div>
-                <span className="w-2 h-2 rounded-full bg-emerald-500" title="En direct" />
-              </div>
-
-              {/* Liste des messages */}
-              <div className="flex-grow p-4 overflow-y-auto space-y-3 bg-gray-50/50">
-                {(!shipment.threePartyMessages || shipment.threePartyMessages.length === 0) ? (
-                  <div className="text-center py-12 text-gray-400 text-xs">
-                    Posez vos questions sur l'acheminement, la préparation du carton ou le dédouanement. Toutes les parties ont accès à cette conversation.
-                  </div>
-                ) : (
-                  shipment.threePartyMessages.map((msg, mIdx) => {
-                    const isMe = msg.sender?._id?.toString() === user?._id?.toString() || msg.sender?.toString() === user?._id?.toString();
-
-                    const roleBadges = {
-                      BUYER: 'bg-blue-100 text-blue-800',
-                      VENDOR: 'bg-emerald-100 text-emerald-800',
-                      FORWARDER: 'bg-purple-100 text-purple-800',
-                      ADMIN: 'bg-red-100 text-red-800'
-                    };
-
-                    return (
-                      <div
-                        key={mIdx}
-                        className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
-                      >
-                        <div className="flex items-center space-x-1.5 mb-1 text-[10px] text-gray-400">
-                          <span className="font-semibold text-gray-700">{msg.senderName}</span>
-                          <span className={`px-1.5 py-0.2 rounded font-bold ${roleBadges[msg.senderRole] || 'bg-gray-100'}`}>
-                            {msg.senderRole}
-                          </span>
-                          <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                        </div>
-                        <div
-                          className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs ${
-                            isMe
-                              ? 'bg-blue-600 text-white rounded-br-none'
-                              : 'bg-white border border-gray-200 text-gray-800 rounded-bl-none shadow-sm'
-                          }`}
-                        >
-                          <p className="whitespace-pre-wrap leading-relaxed">{msg.text}</p>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-                <div ref={messagesEndRef} />
-              </div>
-
-              {/* Formulaire d'envoi */}
-              <form onSubmit={handleSendMessage} className="p-3 border-t border-gray-200 bg-white flex items-center space-x-2">
-                <input
-                  type="text"
-                  placeholder="Écrire un message tripartite..."
-                  value={messageText}
-                  onChange={(e) => setMessageText(e.target.value)}
-                  className="flex-grow py-2 px-3 border border-gray-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={sendingMsg || !messageText.trim()}
-                  className="p-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition disabled:opacity-50"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </form>
-            </div>
+          {/* Colonne droite (1 tiers) : Messagerie Tripartite In-Dossier (Émojis, Vocaux, Appels Audio/Vidéo, Supprimer pour moi) */}
+          <div className="sticky top-24">
+            <TripartiteChatPanel
+              shipment={shipment}
+              onRefresh={fetchShipment}
+              heightClass="h-[700px]"
+            />
           </div>
 
         </div>

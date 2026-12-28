@@ -18,7 +18,7 @@ import RichChatWidget from '../components/RichChatWidget';
 
 const ProductDetail = () => {
   const { id } = useParams();
-  const { addToCart } = useContext(CartContext);
+  const { addToCart, buyNow } = useContext(CartContext);
   const { user } = useContext(AuthContext);
   const toast = useToast();
   const { formatPrice } = useSettings();
@@ -222,7 +222,8 @@ const ProductDetail = () => {
       ...product,
       selectedVariant: selectedVariant || null
     };
-    addToCart(itemToAdd, quantity);
+    if (buyNow) buyNow(itemToAdd, quantity);
+    else addToCart(itemToAdd, quantity);
     navigate('/checkout');
   };
 
@@ -975,7 +976,7 @@ const ProductDetail = () => {
       <RichChatWidget
         isOpen={chatModalOpen}
         onClose={() => setChatModalOpen(false)}
-        recipientId={product?.vendor?.userId || product?.vendor?.user?._id || product?.vendor?.user}
+        recipientId={product?.vendor?.userId || product?.vendor?.user?._id || product?.vendor?.user || product?.vendor?._id || product?.vendor?.id}
         recipientName={product?.vendor?.shopName || 'Vendeur'}
         recipientSubtitle={product?.vendor?.country || 'Vendeur vérifié'}
         productId={product?._id || product?.id}

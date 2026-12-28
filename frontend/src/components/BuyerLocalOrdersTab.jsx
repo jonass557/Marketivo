@@ -153,25 +153,7 @@ const BuyerLocalOrdersTab = ({ user, formatPrice, toast, onOpenDispute }) => {
                 </div>
               </div>
 
-              {/* Code OTP acheteur (uniquement si pas encore clôturée / annulée) */}
-              {!['COMPLETED', 'CANCELLED', 'REFUSED', 'RETURNED_TO_VENDOR'].includes(o.status) && o.deliveryCode && (
-                <div className="bg-gradient-to-r from-amber-500 to-orange-500 text-white rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="font-extrabold text-sm flex items-center gap-1.5"><Key size={16} /> Code secret OTP de livraison</p>
-                    <p className="text-[11px] text-amber-50 mt-0.5">
-                      Vérifiez le produit et effectuez le paiement avant de communiquer ce code au livreur.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono font-black text-2xl tracking-widest bg-white/20 px-4 py-1.5 rounded-xl border border-white/30">
-                      {o.deliveryCode}
-                    </span>
-                    <button type="button" disabled={busyId === o._id} onClick={() => handleResendOtp(o._id)} className="text-[11px] underline font-bold">
-                      Régénérer
-                    </button>
-                  </div>
-                </div>
-              )}
+              {/* Suivi livraison directe (sans code OTP) */}
 
               {/* Livreur assigné + Appeler */}
               {driver && (

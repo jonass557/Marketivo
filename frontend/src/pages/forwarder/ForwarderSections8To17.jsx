@@ -8,6 +8,8 @@ import {
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
+import RichChatWidget from '../../components/RichChatWidget';
+import TripartiteChatPanel from '../../components/TripartiteChatPanel';
 import { useUploadHelper } from './ForwarderSections1To7';
 
 // ======================================================
@@ -595,57 +597,39 @@ export const DeliveriesSection = ({ shipments = [], drivers = [], token, toast, 
                 )}
 
                 <button type="submit" disabled={busy} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold">
-                  Planifier / Mettre à jour &amp; Générer OTP acheteur
+                  Planifier / Mettre à jour &amp; Notifier l&apos;acheteur
                 </button>
               </form>
             </div>
 
-            {/* Confirmation OTP + Preuve photo + Signature */}
+            {/* Confirmation directe de livraison + Preuve photo + Signature (sans code OTP) */}
             {!['DELIVERED', 'COMPLETED'].includes(selected.status) ? (
               <div className="bg-white border border-emerald-200 rounded-2xl p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="font-extrabold text-sm text-slate-900 flex items-center gap-2">
-                      <Key className="text-emerald-600" size={18} /> Confirmation sécurisée par Code OTP (Section 11)
+                      <CheckCircle className="text-emerald-600" size={18} /> Confirmation de remise du colis
                     </h4>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Le code secret n&apos;est visible que par l&apos;acheteur. Saisissez le code communiqué lors de la remise.
+                      Confirmez directement la remise physique du colis avec photo de preuve et signature facultatives (aucun code OTP requis).
                     </p>
                   </div>
-                  <button type="button" onClick={handleResendOtp} disabled={busy} className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold flex items-center gap-1">
-                    <RefreshCw size={13} /> Renvoyer un nouveau code OTP
-                  </button>
                 </div>
-
-                {isLocked && (
-                  <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-bold">
-                    Blocage temporaire après plusieurs tentatives erronées jusqu&apos;à {new Date(selected.otpLockedUntil).toLocaleTimeString('fr-FR')}. Renvoyez un code pour réinitialiser.
-                  </div>
-                )}
 
                 <form onSubmit={handleVerifyOtp} className="space-y-4 text-xs">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                     <div className="space-y-3">
-                      <input
-                        type="text"
-                        maxLength={6}
-                        placeholder="Code OTP à 6 chiffres"
-                        value={otpInput}
-                        onChange={(e) => setOtpInput(e.target.value)}
-                        className="w-full px-4 py-2.5 border border-slate-300 rounded-xl font-mono text-base tracking-widest text-center"
-                        required
-                      />
-                      <label className="block px-3 py-2 border border-dashed border-emerald-300 rounded-xl text-center font-semibold text-emerald-700 cursor-pointer hover:bg-emerald-50">
+                      <label className="block px-3 py-3 border border-dashed border-emerald-300 rounded-xl text-center font-semibold text-emerald-700 cursor-pointer hover:bg-emerald-50">
                         <Camera size={14} className="inline mr-1" />
-                        {proofPhotoUrl ? '✓ Photo de réception jointe' : 'Ajouter photo de réception'}
+                        {proofPhotoUrl ? '✓ Photo de réception jointe' : 'Ajouter photo de réception (optionnel)'}
                         <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadFile(e.target.files?.[0], setProofPhotoUrl)} />
                       </label>
                     </div>
                     <SignaturePad value={signatureDataUrl} onChange={setSignatureDataUrl} />
                   </div>
 
-                  <button type="submit" disabled={busy || uploading || otpInput.trim().length !== 6} className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold disabled:opacity-50">
-                    Valider le code OTP &amp; Confirmer la livraison
+                  <button type="submit" disabled={busy || uploading} className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold disabled:opacity-50">
+                    Confirmer la livraison
                   </button>
                 </form>
 
@@ -1047,70 +1031,28 @@ export const MessagingSection = ({ shipments = [], user, token, toast, onRefresh
           )}
         </div>
 
-        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl flex flex-col h-[560px]">
+        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-2xl flex flex-col h-[560px] overflow-hidden">
           {mode === 'shipments' && selectedShip ? (
-            <>
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-                <div>
-                  <h4 className="font-bold text-sm text-slate-900">Messagerie dossier {selectedShip.folderNumber || selectedShip.reference}</h4>
-                  <p className="text-[11px] text-slate-500">Acheteur : {selectedShip.buyer?.fullName} • Vendeur : {selectedShip.vendor?.fullName}</p>
-                </div>
-                <Link to={`/shipments/${selectedShip._id}`} className="text-xs text-indigo-600 font-bold hover:underline">Ouvrir dossier</Link>
-              </div>
-              <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50/50">
-                {(selectedShip.threePartyMessages || selectedShip.messages || []).map((m, i) => (
-                  <div key={i} className={`flex flex-col ${m.senderRole === 'FORWARDER' ? 'items-end' : 'items-start'}`}>
-                    <span className="text-[10px] font-bold text-slate-500 mb-0.5">{m.senderName} ({m.senderRole})</span>
-                    <div className={`max-w-[80%] px-3.5 py-2 rounded-2xl text-xs ${m.senderRole === 'FORWARDER' ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-800'}`}>
-                      <p>{m.text}</p>
-                      {(m.attachments || []).map((att, ai) => (
-                        <a key={ai} href={att} target="_blank" rel="noopener noreferrer" className="underline block mt-1 text-[11px]">📎 Voir pièce jointe</a>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <form onSubmit={handleSendShipmentMsg} className="p-3 border-t border-slate-100 flex gap-2 items-center text-xs">
-                <label className="p-2 border rounded-xl cursor-pointer text-slate-600 hover:bg-slate-50" title="Photo ou document">
-                  <Upload size={15} />
-                  <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadFile(e.target.files?.[0], setAttachmentUrl)} />
-                </label>
-                <input type="text" placeholder={attachmentUrl ? '✓ Fichier prêt — Ajoutez un message...' : 'Message tripartite (acheteur & vendeur)...'} value={msgText} onChange={(e) => setMsgText(e.target.value)} className="flex-1 px-3 py-2 border rounded-xl" />
-                <button type="submit" disabled={sending || uploading} className="px-4 py-2 bg-indigo-600 text-white rounded-xl font-bold flex items-center gap-1">
-                  <Send size={13} /> Envoyer
-                </button>
-              </form>
-            </>
+            <TripartiteChatPanel
+              key={selectedShip._id}
+              shipment={selectedShip}
+              onRefresh={onRefresh}
+              heightClass="h-[560px] border-0 rounded-none"
+            />
           ) : mode === 'direct' && activeConv ? (
-            <>
-              <div className="p-4 border-b border-slate-100">
-                <h4 className="font-bold text-sm text-slate-900">{activeConv.otherParticipant?.fullName}</h4>
-                <p className="text-[11px] text-slate-500">{activeConv.otherParticipant?.role}</p>
-              </div>
-              <div className="flex-1 p-4 overflow-y-auto space-y-3 bg-slate-50/50">
-                {directMsgs.map((m, i) => {
-                  const isMe = (m.sender?._id || m.sender) === user._id;
-                  return (
-                    <div key={i} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                      <div className={`max-w-[80%] px-3.5 py-2 rounded-2xl text-xs ${isMe ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-800'}`}>
-                        {m.text && <p>{m.text}</p>}
-                        {m.attachment && <a href={m.attachment} target="_blank" rel="noopener noreferrer" className="underline block mt-1">📎 Pièce jointe</a>}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <form onSubmit={handleSendDirectMsg} className="p-3 border-t border-slate-100 flex gap-2 items-center text-xs">
-                <label className="p-2 border rounded-xl cursor-pointer text-slate-600 hover:bg-slate-50">
-                  <Upload size={15} />
-                  <input type="file" accept="image/*,.pdf" className="hidden" onChange={(e) => uploadFile(e.target.files?.[0], setAttachmentUrl)} />
-                </label>
-                <input type="text" placeholder="Écrire un message direct..." value={msgText} onChange={(e) => setMsgText(e.target.value)} className="flex-1 px-3 py-2 border rounded-xl" />
-                <button type="submit" disabled={sending || uploading} className="px-4 py-2 bg-indigo-600 text-white rounded-xl font-bold flex items-center gap-1">
-                  <Send size={13} /> Envoyer
-                </button>
-              </form>
-            </>
+            <RichChatWidget
+              key={activeConv._id || activeConv.id}
+              embedded
+              conversationId={activeConv._id || activeConv.id}
+              recipientId={
+                activeConv.otherParticipant?._id ||
+                activeConv.participants?.find((p) => String(p._id || p.id) !== String(user?.id || user?._id || ''))?._id ||
+                ''
+              }
+              recipientName={activeConv.otherParticipant?.fullName || 'Contact'}
+              recipientSubtitle={activeConv.otherParticipant?.role || 'Messagerie directe transitaire'}
+              onMessageSent={loadDirect}
+            />
           ) : (
             <div className="flex-1 flex items-center justify-center text-sm text-slate-400">
               Sélectionnez un dossier ou un contact pour communiquer.

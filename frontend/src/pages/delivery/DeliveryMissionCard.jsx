@@ -341,10 +341,10 @@ const DeliveryMissionCard = ({
           <form onSubmit={(e) => { e.preventDefault(); onCollectAndDeliver(m, collect); }} className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="font-extrabold text-emerald-900 flex items-center gap-1.5">
-                <KeyRound size={15} />
+                <CheckCircle size={15} />
                 {m.isPrepaidOnline
-                  ? 'Remise commande déjà payée en ligne + Confirmation OTP'
-                  : 'Encaissement COD & Confirmation par code OTP'}
+                  ? 'Remise commande déjà payée en ligne'
+                  : 'Encaissement COD & Confirmation de livraison'}
               </h4>
               <span className="text-[11px] font-bold text-slate-600">
                 {m.isPrepaidOnline ? '0 FCFA à encaisser' : `Montant verrouillé : ${formatPrice(expectedToCollect)}`}
@@ -353,7 +353,7 @@ const DeliveryMissionCard = ({
 
             {m.isPrepaidOnline ? (
               <div className="bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-xl p-2.5 text-[11px] font-semibold">
-                Commande déjà payée en ligne. Ne réclamez aucun paiement au client ; remettez le colis et saisissez son code OTP.
+                Commande déjà payée en ligne. Ne réclamez aucun paiement au client ; remettez le colis et confirmez la livraison ci-dessous.
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -428,21 +428,9 @@ const DeliveryMissionCard = ({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-              <input
-                required
-                type="text"
-                maxLength={6}
-                placeholder="Code OTP 6 chiffres (donné par l'acheteur)"
-                value={collect.deliveryCode}
-                onChange={(e) => setCollect((p) => ({ ...p, deliveryCode: e.target.value }))}
-                className="px-3 py-2 border-2 border-emerald-300 rounded-lg bg-white font-mono text-center font-black tracking-widest"
-              />
-              <button type="button" onClick={() => onResendOtp(m._id)} className="px-3 py-2 bg-white border rounded-lg font-bold text-slate-700 hover:bg-slate-50">
-                Renvoyer code OTP à l'acheteur
-              </button>
-              <button type="submit" disabled={busyId === m._id} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold">
-                {m.isPrepaidOnline ? 'Confirmer remise par OTP' : 'Valider encaissement & OTP'}
+            <div className="flex justify-end pt-1">
+              <button type="submit" disabled={busyId === m._id} className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold shadow-sm">
+                {m.isPrepaidOnline ? 'Confirmer la remise du colis' : 'Valider encaissement & Confirmer la livraison'}
               </button>
             </div>
           </form>

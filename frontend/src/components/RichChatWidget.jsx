@@ -1,34 +1,45 @@
-import React, { useState, useEffect, useContext, useRef } from 'react';
+import React, { useState, useEffect, useContext, useRef, useCallback } from 'react';
 import {
-  X, Send, Mic, Square, Phone, Video, PhoneOff, Smile, Trash2,
-  Loader, Volume2, MicOff, VideoOff, MessageCircle
+  X, Send, Mic, Square, Phone, Video, Smile, Trash2,
+  Loader, Volume2, MessageCircle, Paperclip
 } from 'lucide-react';
 import axios from 'axios';
-import API_URL from '../config/api';
+import API_URL, { BACKEND_DIRECT_URL } from '../config/api';
 import AuthContext from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { useToast } from '../context/ToastContext';
 
-const EMOJI_LIST = ['😀', '😂', '😍', '🙏', '👍', '🔥', '✅', '💯', '📦', '🚚', '✈️', '💰', '📞', '📍', '🎉', '❤️'];
+export const CHAT_EMOJI_LIST = [
+  '😀', '😂', '😍', '😊', '🙏', '👍', '👏', '🔥',
+  '✅', '💯', '🎉', '❤️', '📦', '🚚', '✈️', '🚢',
+  '💰', '💳', '📞', '📍', '⏰', '🤝', '⭐', '👌'
+];
 
-const RTC_ICE_SERVERS = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' }
-  ]
+export const resolveChatMediaUrl = (rawUrl) => {
+  if (!rawUrl) return '';
+  const url = typeof rawUrl === 'string' ? rawUrl : (rawUrl.url || '');
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('blob:') || url.startsWith('data:')) {
+    return url;
+  }
+  const base = API_URL || BACKEND_DIRECT_URL;
+  return `${base}${url.startsWith('/') ? '' : '/'}${url}`;
 };
 
 const RichChatWidget = ({
   isOpen = false,
+  embedded = false,
   onClose,
+  conversationId: initialConversationId = null,
   recipientId,
   recipientName = 'Contact',
   recipientSubtitle = '',
   productId = null,
-  productName = ''
+  productName = '',
+  onMessageSent
 }) => {
   const { user } = useContext(AuthContext);
-  const { socket, connected } = useSocket();
+  const { socket, connected, startCall, callState } = useSocket();
   const toast = useToast();
 
   const [conversation, setConversation] = useState(null);
@@ -36,50 +47,66 @@ const RichChatWidget = ({
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
   const [showEmojis, setShowEmojis] = useState(false);
 
   // Enregistrement vocal
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
+  const recordSecondsRef = useRef(0);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
   const recordTimerRef = useRef(null);
-
-  // Appel Audio / Vidéo WebRTC
-  const [callState, setCallState] = useState('idle'); // 'idle' | 'calling' | 'incoming' | 'active'
-  const [callType, setCallType] = useState('audio'); // 'audio' | 'video'
-  const [incomingOffer, setIncomingOffer] = useState(null);
-  const [isMuted, setIsMuted] = useState(false);
-  const [isCameraOff, setIsCameraOff] = useState(false);
-  const peerRef = useRef(null);
-  const localStreamRef = useRef(null);
-  const localVideoRef = useRef(null);
-  const remoteVideoRef = useRef(null);
-  const remoteAudioRef = useRef(null);
   const messagesEndRef = useRef(null);
 
   const myUserId = String(user?.id || user?._id || '');
+  const activeVisible = embedded || isOpen;
+
+  const activeConvId = conversation?._id || conversation?.id || initialConversationId;
+  const resolvedRecipientId =
+    recipientId ||
+    conversation?.otherParticipant?._id ||
+    conversation?.otherParticipant?.id ||
+    conversation?.participants?.find((p) => String(p._id || p.id) !== myUserId)?._id ||
+    '';
+
+  const loadMessages = useCallback(async (convId, silent = false) => {
+    if (!convId || !user?.token) return;
+    try {
+      if (!silent) setLoading(true);
+      const { data: msgRes } = await axios.get(`${API_URL}/api/chat/conversations/${convId}/messages`, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      setMessages(msgRes.messages || []);
+    } catch (err) {
+      if (!silent) toast.error(err.response?.data?.message || 'Impossible de charger les messages');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, [user?.token]);
 
   // Charger ou créer la conversation à l'ouverture
   useEffect(() => {
-    if (!isOpen || !user?.token || !recipientId) return;
+    if (!activeVisible || !user?.token) return;
+    if (!initialConversationId && !recipientId) return;
+
     let cancelled = false;
     const initChat = async () => {
       try {
         setLoading(true);
-        const { data: conv } = await axios.post(
-          `${API_URL}/api/chat/conversations`,
-          { recipientId, productId: productId || undefined },
-          { headers: { Authorization: `Bearer ${user.token}` } }
-        );
-        if (cancelled) return;
-        setConversation(conv);
-        const convId = conv._id || conv.id;
-        const { data: msgRes } = await axios.get(`${API_URL}/api/chat/conversations/${convId}/messages`, {
-          headers: { Authorization: `Bearer ${user.token}` }
-        });
-        if (!cancelled) {
-          setMessages(msgRes.messages || []);
+        if (initialConversationId) {
+          setConversation({ _id: initialConversationId, id: initialConversationId });
+          await loadMessages(initialConversationId, true);
+        } else if (recipientId) {
+          const { data: conv } = await axios.post(
+            `${API_URL}/api/chat/conversations`,
+            { recipientId, productId: productId || undefined },
+            { headers: { Authorization: `Bearer ${user.token}` } }
+          );
+          if (cancelled) return;
+          setConversation(conv);
+          const convId = conv._id || conv.id;
+          await loadMessages(convId, true);
         }
       } catch (err) {
         if (!cancelled) toast.error(err.response?.data?.message || 'Impossible d\'ouvrir la discussion');
@@ -89,93 +116,64 @@ const RichChatWidget = ({
     };
     initChat();
     return () => { cancelled = true; };
-  }, [isOpen, recipientId, productId, user?.token]);
+  }, [activeVisible, initialConversationId, recipientId, productId, user?.token]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
-  // Listeners Socket.io temps réel (messages + suppression + signalisation WebRTC)
+  // Listeners Socket.io temps réel + Polling de secours toutes les 3,5 secondes
   useEffect(() => {
-    if (!socket || !connected || !isOpen) return;
-    const convId = conversation?._id || conversation?.id;
-    if (convId) socket.emit('joinConversation', convId);
+    if (!activeVisible || !activeConvId || !user?.token) return;
+
+    if (socket && connected) {
+      socket.emit('joinConversation', activeConvId);
+    }
 
     const onNewMessage = (msg) => {
-      if (convId && (msg.conversationId === convId || msg.conversation === convId)) {
-        setMessages((prev) => (prev.some((m) => (m._id || m.id) === (msg._id || msg.id)) ? prev : [...prev, msg]));
+      const msgConvId = String(msg.conversationId || msg.conversation || '');
+      if (msgConvId === String(activeConvId)) {
+        setMessages((prev) =>
+          prev.some((m) => String(m._id || m.id) === String(msg._id || msg.id)) ? prev : [...prev, msg]
+        );
       }
     };
 
-    const onMessageDeleted = ({ messageId, conversationId }) => {
-      if (!convId || conversationId === convId) {
-        setMessages((prev) => prev.filter((m) => (m._id || m.id) !== messageId));
-      }
-    };
+    if (socket) {
+      socket.on('newMessage', onNewMessage);
+    }
 
-    const onCallOffer = ({ fromUserId, callType: type, offer }) => {
-      if (String(fromUserId) === String(recipientId)) {
-        setCallType(type || 'audio');
-        setIncomingOffer(offer);
-        setCallState('incoming');
-      }
-    };
-
-    const onCallAnswer = async ({ answer }) => {
-      try {
-        if (peerRef.current && answer) {
-          await peerRef.current.setRemoteDescription(new RTCSessionDescription(answer));
-          setCallState('active');
-        }
-      } catch (_) {}
-    };
-
-    const onIceCandidate = async ({ candidate }) => {
-      try {
-        if (peerRef.current && candidate) {
-          await peerRef.current.addIceCandidate(new RTCIceCandidate(candidate));
-        }
-      } catch (_) {}
-    };
-
-    const onCallEnded = () => {
-      cleanupCall(false);
-      toast.info('Appel terminé');
-    };
-
-    socket.on('newMessage', onNewMessage);
-    socket.on('messageDeleted', onMessageDeleted);
-    socket.on('call:offer', onCallOffer);
-    socket.on('call:answer', onCallAnswer);
-    socket.on('call:ice-candidate', onIceCandidate);
-    socket.on('call:reject', onCallEnded);
-    socket.on('call:end', onCallEnded);
+    const pollTimer = setInterval(() => {
+      loadMessages(activeConvId, true);
+    }, 3500);
 
     return () => {
-      if (convId) socket.emit('leaveConversation', convId);
-      socket.off('newMessage', onNewMessage);
-      socket.off('messageDeleted', onMessageDeleted);
-      socket.off('call:offer', onCallOffer);
-      socket.off('call:answer', onCallAnswer);
-      socket.off('call:ice-candidate', onIceCandidate);
-      socket.off('call:reject', onCallEnded);
-      socket.off('call:end', onCallEnded);
+      clearInterval(pollTimer);
+      if (socket) {
+        socket.emit('leaveConversation', activeConvId);
+        socket.off('newMessage', onNewMessage);
+      }
     };
-  }, [socket, connected, isOpen, conversation?._id, recipientId]);
+  }, [socket, connected, activeVisible, activeConvId, user?.token, loadMessages]);
 
   const sendPayload = async (payload) => {
-    const convId = conversation?._id || conversation?.id;
-    if (!convId || !user?.token) return;
+    if (!activeConvId || !user?.token) {
+      toast.error('Conversation non prête, veuillez réessayer.');
+      return;
+    }
     setSending(true);
     try {
       const { data } = await axios.post(
-        `${API_URL}/api/chat/conversations/${convId}/messages`,
+        `${API_URL}/api/chat/conversations/${activeConvId}/messages`,
         payload,
         { headers: { Authorization: `Bearer ${user.token}` } }
       );
-      setMessages((prev) => [...prev, data]);
+      setMessages((prev) =>
+        prev.some((m) => String(m._id || m.id) === String(data._id || data.id)) ? prev : [...prev, data]
+      );
+      onMessageSent?.(data);
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Erreur envoi message');
+      toast.error(err.response?.data?.message || 'Erreur lors de l\'envoi du message');
     } finally {
       setSending(false);
     }
@@ -190,43 +188,87 @@ const RichChatWidget = ({
     await sendPayload({ text: msg, type: 'text' });
   };
 
-  const handleDeleteMessage = async (msgId) => {
+  // Suppression UNIQUEMENT POUR MOI
+  const handleDeleteForMe = async (msgId) => {
     try {
       await axios.delete(`${API_URL}/api/chat/messages/${msgId}`, {
         headers: { Authorization: `Bearer ${user.token}` }
       });
-      setMessages((prev) => prev.filter((m) => (m._id || m.id) !== msgId));
-      toast.success('Votre message a été supprimé');
+      setMessages((prev) => prev.filter((m) => String(m._id || m.id) !== String(msgId)));
+      toast.success('Message supprimé uniquement pour vous');
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Vous ne pouvez supprimer que vos propres messages');
+      toast.error(err.response?.data?.message || 'Impossible de supprimer ce message');
+    }
+  };
+
+  // Upload d'une pièce jointe (image / fichier)
+  const handleAttachFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !user?.token) return;
+    try {
+      setUploadingFile(true);
+      const fd = new FormData();
+      fd.append('file', file);
+      const { data: up } = await axios.post(`${API_URL}/api/upload/file`, fd, {
+        headers: { Authorization: `Bearer ${user.token}` },
+        timeout: 0
+      });
+      const fileUrl = up?.fileUrl || up?.url || up?.secure_url;
+      if (fileUrl) {
+        const isImg = file.type.startsWith('image/');
+        const isAudio = file.type.startsWith('audio/');
+        await sendPayload({
+          text: isImg || isAudio ? '' : file.name,
+          type: isImg ? 'image' : (isAudio ? 'audio' : 'file'),
+          attachment: { url: fileUrl, type: isImg ? 'image' : (isAudio ? 'audio' : 'file') }
+        });
+      }
+    } catch (_) {
+      toast.error('Échec d\'envoi de la pièce jointe');
+    } finally {
+      setUploadingFile(false);
+      e.target.value = '';
     }
   };
 
   // Enregistrement vocal via MediaRecorder
   const startRecording = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast.error('Enregistrement vocal non supporté par ce navigateur (HTTPS requis).');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const mimeType = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || '';
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       audioChunksRef.current = [];
+      recordSecondsRef.current = 0;
+
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+        if (ev.data && ev.data.size > 0) audioChunksRef.current.push(ev.data);
       };
+
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         clearInterval(recordTimerRef.current);
-        const dur = recordSeconds;
+        const dur = Math.max(1, recordSecondsRef.current);
         setRecordSeconds(0);
+        recordSecondsRef.current = 0;
         setRecording(false);
-        const blob = new Blob(audioChunksRef.current, { type: mimeType || 'audio/webm' });
-        if (blob.size < 400) return;
+
+        const finalType = mimeType || 'audio/webm';
+        const ext = finalType.includes('mp4') ? 'm4a' : (finalType.includes('ogg') ? 'ogg' : 'webm');
+        const blob = new Blob(audioChunksRef.current, { type: finalType });
+        if (blob.size < 200) return;
 
         try {
           setSending(true);
           const fd = new FormData();
-          fd.append('file', blob, `voice_${Date.now()}.webm`);
+          fd.append('file', blob, `voice_${Date.now()}.${ext}`);
           const { data: up } = await axios.post(`${API_URL}/api/upload/file`, fd, {
-            headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'multipart/form-data' }
+            headers: { Authorization: `Bearer ${user.token}` },
+            timeout: 0
           });
           const audioUrl = up?.fileUrl || up?.url || up?.secure_url;
           if (audioUrl) {
@@ -236,23 +278,26 @@ const RichChatWidget = ({
               audioDuration: dur,
               attachment: { url: audioUrl, type: 'audio' }
             });
+          } else {
+            toast.error('URL audio non reçue');
           }
         } catch (err) {
-          toast.error('Échec envoi du message vocal');
+          toast.error('Échec d\'envoi du message vocal');
         } finally {
           setSending(false);
         }
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       setRecording(true);
       setRecordSeconds(0);
       recordTimerRef.current = setInterval(() => {
-        setRecordSeconds((s) => s + 1);
+        recordSecondsRef.current += 1;
+        setRecordSeconds(recordSecondsRef.current);
       }, 1000);
     } catch (_) {
-      toast.error('Accès au microphone refusé ou non disponible.');
+      toast.error('Accès au microphone refusé ou indisponible.');
     }
   };
 
@@ -262,348 +307,242 @@ const RichChatWidget = ({
     }
   };
 
-  // WebRTC : lancer appel audio ou vidéo
-  const startCall = async (type) => {
-    if (!socket || !recipientId) {
-      toast.error('Connexion temps réel non prête.');
+  // Lancer un appel Audio ou Vidéo via le contexte global WebRTC
+  const handleStartCall = async (type) => {
+    if (!resolvedRecipientId) {
+      toast.error('Destinataire introuvable pour l\'appel.');
       return;
     }
     try {
-      setCallType(type);
-      setCallState('calling');
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: type === 'video'
+      await startCall({
+        toUserId: resolvedRecipientId,
+        toName: recipientName,
+        type,
+        conversationId: activeConvId
       });
-      localStreamRef.current = stream;
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream;
-
-      const pc = new RTCPeerConnection(RTC_ICE_SERVERS);
-      peerRef.current = pc;
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-
-      pc.onicecandidate = (e) => {
-        if (e.candidate) {
-          socket.emit('call:ice-candidate', { toUserId: recipientId, candidate: e.candidate });
-        }
-      };
-      pc.ontrack = (e) => {
-        const [remStream] = e.streams;
-        if (type === 'video' && remoteVideoRef.current) remoteVideoRef.current.srcObject = remStream;
-        if (remoteAudioRef.current) remoteAudioRef.current.srcObject = remStream;
-      };
-
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      socket.emit('call:offer', {
-        toUserId: recipientId,
-        fromUserId: myUserId,
-        fromName: user?.fullName || 'Utilisateur',
-        conversationId: conversation?._id || conversation?.id,
-        callType: type,
-        offer
+      await sendPayload({
+        text: type === 'video' ? '📹 Appel vidéo démarré' : '📞 Appel audio démarré',
+        type: 'call_log'
       });
     } catch (err) {
-      cleanupCall(false);
-      toast.error('Impossible de démarrer l\'appel (vérifiez micro/caméra).');
+      toast.error(err.message || 'Impossible de démarrer l\'appel');
     }
   };
 
-  const acceptIncomingCall = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: callType === 'video'
-      });
-      localStreamRef.current = stream;
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream;
+  if (!activeVisible) return null;
 
-      const pc = new RTCPeerConnection(RTC_ICE_SERVERS);
-      peerRef.current = pc;
-      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-
-      pc.onicecandidate = (e) => {
-        if (e.candidate) {
-          socket.emit('call:ice-candidate', { toUserId: recipientId, candidate: e.candidate });
-        }
-      };
-      pc.ontrack = (e) => {
-        const [remStream] = e.streams;
-        if (callType === 'video' && remoteVideoRef.current) remoteVideoRef.current.srcObject = remStream;
-        if (remoteAudioRef.current) remoteAudioRef.current.srcObject = remStream;
-      };
-
-      await pc.setRemoteDescription(new RTCSessionDescription(incomingOffer));
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      socket.emit('call:answer', {
-        toUserId: recipientId,
-        fromUserId: myUserId,
-        conversationId: conversation?._id || conversation?.id,
-        answer
-      });
-      setCallState('active');
-    } catch (_) {
-      cleanupCall(true);
-      toast.error('Erreur lors de l\'acceptation de l\'appel');
-    }
-  };
-
-  const cleanupCall = (emitEnd = true) => {
-    if (emitEnd && socket && recipientId) {
-      socket.emit(callState === 'incoming' ? 'call:reject' : 'call:end', {
-        toUserId: recipientId,
-        conversationId: conversation?._id || conversation?.id
-      });
-    }
-    if (peerRef.current) {
-      peerRef.current.close();
-      peerRef.current = null;
-    }
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((t) => t.stop());
-      localStreamRef.current = null;
-    }
-    setCallState('idle');
-    setIncomingOffer(null);
-    setIsMuted(false);
-    setIsCameraOff(false);
-  };
-
-  const toggleMute = () => {
-    if (!localStreamRef.current) return;
-    localStreamRef.current.getAudioTracks().forEach((t) => { t.enabled = !t.enabled; });
-    setIsMuted(!isMuted);
-  };
-
-  const toggleCamera = () => {
-    if (!localStreamRef.current) return;
-    localStreamRef.current.getVideoTracks().forEach((t) => { t.enabled = !t.enabled; });
-    setIsCameraOff(!isCameraOff);
-  };
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
-        {/* En-tête */}
-        <div className="px-5 py-3.5 bg-gradient-to-r from-orange-600 to-orange-500 text-white flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className="font-bold text-sm flex items-center gap-2 truncate">
-              <MessageCircle size={17} /> {recipientName}
-            </h3>
-            <p className="text-[11px] text-orange-100 truncate">
-              {recipientSubtitle || (productName ? `Produit : ${productName}` : 'Messagerie directe')}
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5">
+  const panelContent = (
+    <div className={embedded ? 'flex flex-col h-full bg-white' : 'bg-white w-full max-w-lg rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]'}>
+      {/* En-tête */}
+      <div className="px-4 py-3 bg-gradient-to-r from-orange-600 to-orange-500 text-white flex items-center justify-between gap-2 flex-shrink-0">
+        <div className="min-w-0">
+          <h3 className="font-bold text-sm flex items-center gap-2 truncate">
+            <MessageCircle size={17} /> {recipientName}
+          </h3>
+          <p className="text-[11px] text-orange-100 truncate">
+            {recipientSubtitle || (productName ? `Produit : ${productName}` : 'Messagerie directe • Audio & Vidéo')}
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <button
+            type="button"
+            onClick={() => handleStartCall('audio')}
+            disabled={callState !== 'idle' || !resolvedRecipientId}
+            className="p-2 rounded-xl bg-white/20 hover:bg-white/30 transition disabled:opacity-50"
+            title="Appel audio"
+          >
+            <Phone size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={() => handleStartCall('video')}
+            disabled={callState !== 'idle' || !resolvedRecipientId}
+            className="p-2 rounded-xl bg-white/20 hover:bg-white/30 transition disabled:opacity-50"
+            title="Appel vidéo"
+          >
+            <Video size={16} />
+          </button>
+          {!embedded && (
             <button
               type="button"
-              onClick={() => startCall('audio')}
-              disabled={callState !== 'idle'}
-              className="p-2 rounded-xl bg-white/20 hover:bg-white/30 transition disabled:opacity-50"
-              title="Appel audio"
-            >
-              <Phone size={16} />
-            </button>
-            <button
-              type="button"
-              onClick={() => startCall('video')}
-              disabled={callState !== 'idle'}
-              className="p-2 rounded-xl bg-white/20 hover:bg-white/30 transition disabled:opacity-50"
-              title="Appel vidéo"
-            >
-              <Video size={16} />
-            </button>
-            <button
-              type="button"
-              onClick={() => { cleanupCall(false); onClose?.(); }}
+              onClick={() => onClose?.()}
               className="p-2 rounded-xl bg-white/20 hover:bg-white/30 transition"
               title="Fermer"
             >
               <X size={16} />
             </button>
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* Bannière d'appel audio/vidéo WebRTC */}
-        <audio ref={remoteAudioRef} autoPlay className="hidden" />
-        {callState !== 'idle' && (
-          <div className="bg-slate-900 text-white p-4 space-y-3 border-b border-slate-800">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold flex items-center gap-2">
-                {callType === 'video' ? <Video size={15} className="text-emerald-400" /> : <Phone size={15} className="text-emerald-400" />}
-                {callState === 'calling' && `Appel ${callType === 'video' ? 'vidéo' : 'audio'} en cours...`}
-                {callState === 'incoming' && `Appel ${callType === 'video' ? 'vidéo' : 'audio'} entrant de ${recipientName}`}
-                {callState === 'active' && `En communication (${callType})`}
-              </span>
-            </div>
-
-            {callType === 'video' && (
-              <div className="grid grid-cols-2 gap-2">
-                <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-32 bg-black rounded-xl object-cover" />
-                <video ref={localVideoRef} autoPlay muted playsInline className="w-full h-32 bg-black rounded-xl object-cover" />
-              </div>
-            )}
-
-            <div className="flex items-center justify-center gap-3">
-              {callState === 'incoming' ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={acceptIncomingCall}
-                    className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold flex items-center gap-1"
-                  >
-                    <Phone size={14} /> Décrocher
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => cleanupCall(true)}
-                    className="px-4 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-bold flex items-center gap-1"
-                  >
-                    <PhoneOff size={14} /> Refuser
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" onClick={toggleMute} className="p-2 rounded-full bg-slate-700 hover:bg-slate-600" title="Micro">
-                    {isMuted ? <MicOff size={16} /> : <Mic size={16} />}
-                  </button>
-                  {callType === 'video' && (
-                    <button type="button" onClick={toggleCamera} className="p-2 rounded-full bg-slate-700 hover:bg-slate-600" title="Caméra">
-                      {isCameraOff ? <VideoOff size={16} /> : <Video size={16} />}
-                    </button>
-                  )}
-                  <button type="button" onClick={() => cleanupCall(true)} className="px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 text-xs font-bold flex items-center gap-1">
-                    <PhoneOff size={14} /> Raccrocher
-                  </button>
-                </>
-              )}
-            </div>
+      {/* Liste des messages */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50 min-h-[260px]">
+        {loading ? (
+          <div className="flex items-center justify-center py-12 text-gray-400">
+            <Loader size={22} className="animate-spin" />
           </div>
-        )}
+        ) : messages.length === 0 ? (
+          <div className="text-center py-12 text-xs text-gray-400 space-y-1">
+            <MessageCircle size={32} className="mx-auto text-gray-300" />
+            <p>Démarrez la discussion avec {recipientName}.</p>
+            <p className="text-[11px]">Textes, émojis, messages vocaux et appels audio/vidéo disponibles.</p>
+          </div>
+        ) : (
+          messages.map((msg, idx) => {
+            const msgId = msg._id || msg.id;
+            const senderId = String(msg.sender?._id || msg.sender?.id || msg.sender || '');
+            const isMine = senderId === myUserId;
+            const mediaUrl = resolveChatMediaUrl(msg.attachment);
+            const isAudio = msg.type === 'audio' || msg.attachment?.type === 'audio';
+            const isImage = msg.type === 'image' || msg.attachment?.type === 'image';
 
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50">
-          {loading ? (
-            <div className="flex justify-center py-10">
-              <Loader className="animate-spin text-orange-500" size={26} />
-            </div>
-          ) : messages.length === 0 ? (
-            <p className="text-center text-xs text-gray-400 py-10">
-              Démarrez la conversation avec {recipientName} (texte, vocaux, émojis, appels audio/vidéo).
-            </p>
-          ) : (
-            messages.map((msg) => {
-              const senderId = String(msg.sender?._id || msg.sender?.id || msg.sender || '');
-              const isMine = senderId === myUserId;
-              const msgId = msg._id || msg.id;
+            return (
+              <div key={msgId || idx} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
+                <div className={`group relative max-w-[82%] rounded-2xl px-3.5 py-2.5 text-xs shadow-sm ${
+                  isMine ? 'bg-orange-500 text-white rounded-br-sm' : 'bg-white text-gray-800 border border-gray-200 rounded-bl-sm'
+                }`}>
+                  {!isMine && msg.sender?.fullName && (
+                    <p className="text-[10px] font-bold text-orange-600 mb-0.5">{msg.sender.fullName}</p>
+                  )}
 
-              return (
-                <div key={msgId} className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}>
-                  <div
-                    className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-xs shadow-sm relative group ${
-                      isMine ? 'bg-orange-500 text-white rounded-br-none' : 'bg-white text-gray-800 border border-gray-200 rounded-bl-none'
-                    }`}
-                  >
-                    {msg.type === 'audio' && msg.attachment?.url ? (
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-1.5 text-[11px] font-semibold">
-                          <Volume2 size={13} /> Message vocal {msg.audioDuration ? `(${msg.audioDuration}s)` : ''}
-                        </div>
-                        <audio controls src={msg.attachment.url} className="w-52 h-8" />
+                  {isAudio && mediaUrl ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 font-semibold">
+                        <Volume2 size={14} /> Message vocal {msg.audioDuration ? `(${msg.audioDuration}s)` : ''}
                       </div>
-                    ) : (
-                      <p className="whitespace-pre-wrap break-words leading-relaxed">{msg.text}</p>
-                    )}
-                    <div className={`flex items-center justify-between gap-2 mt-1 text-[10px] ${isMine ? 'text-orange-100' : 'text-gray-400'}`}>
-                      <span>{new Date(msg.createdAt || Date.now()).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
-                      {isMine && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMessage(msgId)}
-                          className="hover:text-red-200 transition-colors"
-                          title="Supprimer mon message"
-                        >
-                          <Trash2 size={11} />
-                        </button>
-                      )}
+                      <audio controls src={mediaUrl} className="h-8 max-w-[230px]" />
                     </div>
+                  ) : isImage && mediaUrl ? (
+                    <div className="space-y-1.5">
+                      <a href={mediaUrl} target="_blank" rel="noopener noreferrer">
+                        <img src={mediaUrl} alt="Image" className="max-h-48 rounded-xl object-cover" />
+                      </a>
+                      {msg.text && <p className="whitespace-pre-wrap break-words">{msg.text}</p>}
+                    </div>
+                  ) : mediaUrl ? (
+                    <div className="space-y-1">
+                      <a href={mediaUrl} target="_blank" rel="noopener noreferrer" className="underline font-bold flex items-center gap-1">
+                        📎 {msg.text || 'Télécharger le fichier'}
+                      </a>
+                    </div>
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words leading-relaxed">{msg.text}</p>
+                  )}
+
+                  <div className={`flex items-center justify-between gap-3 mt-1.5 text-[10px] ${isMine ? 'text-orange-100' : 'text-gray-400'}`}>
+                    <span>
+                      {msg.createdAt ? new Date(msg.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''}
+                    </span>
+                    {msgId && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteForMe(msgId)}
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded transition ${
+                          isMine ? 'hover:bg-white/20 text-white/90' : 'hover:bg-red-50 text-gray-400 hover:text-red-600'
+                        }`}
+                        title="Supprimer uniquement pour moi"
+                      >
+                        <Trash2 size={11} />
+                        <span className="text-[9px] hidden sm:inline">Pour moi</span>
+                      </button>
+                    )}
                   </div>
                 </div>
-              );
-            })
-          )}
-          <div ref={messagesEndRef} />
-        </div>
-
-        {/* Palette Emojis */}
-        {showEmojis && (
-          <div className="px-4 py-2 bg-white border-t border-gray-100 flex flex-wrap gap-1.5">
-            {EMOJI_LIST.map((em) => (
-              <button
-                key={em}
-                type="button"
-                onClick={() => setText((prev) => prev + em)}
-                className="text-lg hover:scale-125 transition-transform p-1"
-              >
-                {em}
-              </button>
-            ))}
-          </div>
+              </div>
+            );
+          })
         )}
+        <div ref={messagesEndRef} />
+      </div>
 
-        {/* Zone de saisie */}
-        <form onSubmit={handleSendText} className="p-3 bg-white border-t border-gray-200 flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowEmojis(!showEmojis)}
-            className="p-2 text-gray-500 hover:text-orange-500 hover:bg-orange-50 rounded-xl transition"
-            title="Émojis"
-          >
-            <Smile size={18} />
-          </button>
+      {/* Sélecteur d'émojis */}
+      {showEmojis && (
+        <div className="px-3 py-2 bg-white border-t border-gray-100 flex flex-wrap gap-1.5">
+          {CHAT_EMOJI_LIST.map((em) => (
+            <button
+              key={em}
+              type="button"
+              onClick={() => setText((prev) => `${prev}${em}`)}
+              className="w-8 h-8 rounded-lg hover:bg-orange-50 text-lg flex items-center justify-center transition"
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
 
-          {recording ? (
+      {/* Barre de saisie (Émojis + Fichier + Vocal + Texte + Envoyer) */}
+      <form onSubmit={handleSendText} className="p-3 bg-white border-t border-gray-200 flex items-center gap-1.5 flex-shrink-0">
+        <button
+          type="button"
+          onClick={() => setShowEmojis((p) => !p)}
+          className={`p-2 rounded-xl transition ${showEmojis ? 'bg-orange-100 text-orange-600' : 'text-gray-500 hover:bg-gray-100'}`}
+          title="Ajouter un émoji"
+        >
+          <Smile size={18} />
+        </button>
+
+        <label
+          className="p-2 rounded-xl text-gray-500 hover:bg-gray-100 cursor-pointer transition"
+          title="Envoyer une photo ou un fichier"
+        >
+          {uploadingFile ? <Loader size={18} className="animate-spin text-orange-500" /> : <Paperclip size={18} />}
+          <input type="file" className="hidden" onChange={handleAttachFile} disabled={uploadingFile || sending} />
+        </label>
+
+        {recording ? (
+          <div className="flex-1 flex items-center justify-between px-3 py-2 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-bold">
+            <span className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-600 animate-pulse" />
+              Enregistrement vocal... {recordSeconds}s
+            </span>
             <button
               type="button"
               onClick={stopRecording}
-              className="flex-1 py-2 px-3 bg-red-50 border border-red-300 text-red-700 rounded-xl text-xs font-bold flex items-center justify-center gap-2 animate-pulse"
+              className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white rounded-lg flex items-center gap-1 text-[11px]"
             >
-              <Square size={14} className="fill-red-600" /> Arrêter vocal ({recordSeconds}s)
+              <Square size={11} /> Envoyer
             </button>
-          ) : (
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={startRecording}
+              disabled={sending}
+              className="p-2 rounded-xl text-gray-500 hover:bg-red-50 hover:text-red-600 transition"
+              title="Envoyer un message vocal"
+            >
+              <Mic size={18} />
+            </button>
+
             <input
               type="text"
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder="Écrire un message..."
-              className="flex-1 px-3.5 py-2 border border-gray-200 rounded-xl text-xs focus:ring-2 focus:ring-orange-500"
+              className="flex-1 px-3 py-2 bg-gray-100 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
             />
-          )}
 
-          {!recording && (
             <button
-              type="button"
-              onClick={startRecording}
-              disabled={sending}
-              className="p-2 text-gray-600 hover:text-orange-600 hover:bg-orange-50 rounded-xl transition"
-              title="Enregistrer un vocal"
+              type="submit"
+              disabled={!text.trim() || sending}
+              className="p-2.5 bg-orange-500 hover:bg-orange-600 text-white rounded-xl disabled:opacity-50 transition"
+              title="Envoyer"
             >
-              <Mic size={18} />
+              {sending ? <Loader size={16} className="animate-spin" /> : <Send size={16} />}
             </button>
-          )}
+          </>
+        )}
+      </form>
+    </div>
+  );
 
-          <button
-            type="submit"
-            disabled={sending || recording || !text.trim()}
-            className="px-3.5 py-2 bg-orange-500 hover:bg-orange-600 text-white rounded-xl text-xs font-bold disabled:opacity-50 flex items-center gap-1"
-          >
-            <Send size={14} />
-          </button>
-        </form>
-      </div>
+  if (embedded) return panelContent;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      {panelContent}
     </div>
   );
 };

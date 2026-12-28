@@ -1651,30 +1651,10 @@ const driverCollectAndDeliver = asyncHandler(async (req, res) => {
     throw new Error('Moyen de paiement invalide (CASH, MTN_MOMO, ORANGE_MONEY, OTHER, PREPAID_ONLINE)');
   }
 
-  // Protection anti-brute-force OTP (Section 10 / 22)
+  // Confirmation directe de la remise sans code OTP (OTP supprimé)
   if (!order.localCod) order.localCod = {};
   if (!order.localCod.otpSecurity) order.localCod.otpSecurity = { attempts: 0, validationHistory: [] };
   const otpSec = order.localCod.otpSecurity;
-
-  if (otpSec.lockedUntil && new Date(otpSec.lockedUntil) > new Date()) {
-    res.status(429);
-    throw new Error('Trop de tentatives OTP incorrectes. Demandez un renvoi de code ou patientez 15 minutes.');
-  }
-
-  const expectedCode = String(order.deliveryCode || '').trim();
-  const providedCode = String(deliveryCode || '').trim();
-  if (expectedCode && expectedCode !== providedCode) {
-    otpSec.attempts = (otpSec.attempts || 0) + 1;
-    otpSec.validationHistory.push({ attemptedAt: new Date(), success: false, actorId: req.user._id, note: `Code erroné (tentative ${otpSec.attempts})` });
-    if (otpSec.attempts >= 5) {
-      otpSec.lockedUntil = new Date(Date.now() + 15 * 60 * 1000);
-    }
-    await order.save();
-    res.status(otpSec.attempts >= 5 ? 429 : 400);
-    throw new Error(otpSec.attempts >= 5
-      ? 'Compte bloqué 15 minutes après 5 codes OTP erronés.'
-      : `Code OTP incorrect (${otpSec.attempts}/5 tentatives).`);
-  }
 
   // Montant strictement calculé côté backend (le livreur ne peut pas modifier le prix)
   const settlement = order.localCod.codSettlement || {};
@@ -1842,6 +1822,15 @@ const driverCollectAndDeliver = asyncHandler(async (req, res) => {
       : `Montant encaissé : ${expectedAmount.toLocaleString('fr-FR')} FCFA (${effectiveChannel}). Net vendeur : ${netVendorAmountXaf.toLocaleString('fr-FR')} FCFA.`,
     req.app.get('io')
   );
+  try {
+    const { sendPaymentConfirmationEmails } = require('../services/notificationService');
+    sendPaymentConfirmationEmails({
+      order,
+      extraNote: isPrepaidOnline
+        ? `Colis livré par ${req.user.fullName}.`
+        : `Paiement à la livraison encaissé (${effectiveChannel}) par ${req.user.fullName}.`
+    }).catch(() => {});
+  } catch (_) {}
   await createNotification(
     'ORDER',
     `Livraison clôturée #${order.orderNumber}`,

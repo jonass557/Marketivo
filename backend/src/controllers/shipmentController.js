@@ -233,7 +233,7 @@ const getShipmentById = asyncHandler(async (req, res) => {
     .populate('order')
     .populate('forwarder')
     .populate('buyer', 'fullName email phone avatar')
-    .populate('vendor', 'shopName email phone logo')
+    .populate('vendor', 'shopName email phone logo user')
     .populate('items.product', 'name images sku weight')
     .populate('threePartyMessages.sender', 'fullName avatar role');
 
@@ -261,15 +261,17 @@ const getShipmentById = asyncHandler(async (req, res) => {
     throw new Error('Non autorisé à consulter ce dossier d\'expédition');
   }
 
-  // Règle Section 11 : le code OTP ne doit jamais être exposé au livreur ni au transitaire
+  const safeObj = shipment.toObject();
+  // Filtrer les messages supprimés uniquement pour l'utilisateur courant
+  safeObj.threePartyMessages = (safeObj.threePartyMessages || []).filter(
+    (m) => !(m.deletedFor || []).some((uid) => String(uid) === userId)
+  );
   if (!isAdmin && !isBuyer) {
-    const safeObj = shipment.toObject();
     delete safeObj.deliveryConfirmationCode;
     safeObj.hasOtpGenerated = Boolean(shipment.deliveryConfirmationCode);
-    return res.json(safeObj);
   }
 
-  res.json(shipment);
+  res.json(safeObj);
 });
 
 // @desc    ÉTAPE 5 : Vendeur confirme disponibilité, emballage, photos, poids, dimensions, facture & mise en expédition
@@ -944,9 +946,9 @@ const arrangeLocalDelivery = asyncHandler(async (req, res) => {
 // @route   POST /api/shipments/:id/messages
 // @access  Private
 const addThreePartyMessage = asyncHandler(async (req, res) => {
-  const { text, attachments } = req.body;
+  const { text = '', type = 'text', audioUrl = '', audioDuration = 0, attachments = [] } = req.body;
 
-  if (!text || !text.trim()) {
+  if (!text.trim() && !audioUrl && (!Array.isArray(attachments) || attachments.length === 0)) {
     res.status(400);
     throw new Error('Le message ne peut pas être vide');
   }
@@ -957,7 +959,6 @@ const addThreePartyMessage = asyncHandler(async (req, res) => {
     throw new Error('Dossier d\'expédition introuvable');
   }
 
-  const userId = req.user._id.toString();
   let senderRole = 'BUYER';
 
   if (req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN') {
@@ -973,26 +974,55 @@ const addThreePartyMessage = asyncHandler(async (req, res) => {
     senderRole,
     senderName: req.user.fullName || (senderRole === 'FORWARDER' ? 'Transitaire' : 'Participant'),
     text: text.trim(),
-    attachments: attachments || [],
+    type: audioUrl ? 'audio' : (type || 'text'),
+    audioUrl: audioUrl || '',
+    audioDuration: Number(audioDuration) || 0,
+    attachments: Array.isArray(attachments) ? attachments : [],
+    deletedFor: [],
     createdAt: new Date()
   };
 
   shipment.threePartyMessages.push(newMessage);
   await shipment.save();
 
+  const savedMsg = shipment.threePartyMessages[shipment.threePartyMessages.length - 1];
+
   // Diffusion temps réel Socket.io dans la room du dossier
   const io = req.app.get('io');
   if (io) {
     io.to(`shipment_${shipment._id}`).emit('threePartyMessageReceived', {
       shipmentId: shipment._id,
-      message: newMessage
+      message: savedMsg
     });
   }
 
   res.status(201).json({
     success: true,
-    message: newMessage
+    message: savedMsg
   });
+});
+
+// @desc    Supprimer un message tripartite UNIQUEMENT POUR MOI
+// @route   DELETE /api/shipments/:id/messages/:msgId
+// @access  Private
+const deleteThreePartyMessageForMe = asyncHandler(async (req, res) => {
+  const { id, msgId } = req.params;
+  const shipment = await ShipmentFolder.findById(id);
+  if (!shipment) {
+    res.status(404);
+    throw new Error('Dossier d\'expédition introuvable');
+  }
+  const msg = shipment.threePartyMessages.id(msgId);
+  if (!msg) {
+    res.status(404);
+    throw new Error('Message introuvable');
+  }
+  if (!Array.isArray(msg.deletedFor)) msg.deletedFor = [];
+  if (!msg.deletedFor.some((u) => String(u) === String(req.user._id))) {
+    msg.deletedFor.push(req.user._id);
+    await shipment.save();
+  }
+  res.json({ success: true, deletedForMeOnly: true, msgId });
 });
 
 // @desc    Ajouter un document au dossier (Packing List, Connaissement B/L, LTA, Facture) (Section 16.4)
@@ -1045,49 +1075,14 @@ const confirmShipmentDelivery = asyncHandler(async (req, res) => {
   const isBuyer = shipment.buyer.toString() === req.user._id.toString();
   const isAdmin = req.user.role === 'ADMIN' || req.user.role === 'SUPER_ADMIN';
 
-  // Le transitaire ou le livreur DOIT saisir le code OTP à 6 chiffres fourni par l'acheteur (Section 11)
-  if (!isBuyer && !isAdmin) {
-    if (shipment.otpLockedUntil && new Date(shipment.otpLockedUntil) > new Date()) {
-      const minsLeft = Math.ceil((new Date(shipment.otpLockedUntil) - new Date()) / 60000);
-      res.status(429);
-      throw new Error(`Trop de tentatives erronées. Saisie OTP temporairement bloquée (${minsLeft} min).`);
-    }
-
-    if (shipment.otpExpiresAt && new Date(shipment.otpExpiresAt) < new Date()) {
-      res.status(400);
-      throw new Error('Code OTP expiré. Veuillez renvoyer un nouveau code à l\'acheteur.');
-    }
-
-    if (!deliveryCode || deliveryCode.trim() !== shipment.deliveryConfirmationCode) {
-      shipment.otpAttempts = (shipment.otpAttempts || 0) + 1;
-      const locked = shipment.otpAttempts >= 5;
-      if (locked) {
-        shipment.otpLockedUntil = new Date(Date.now() + 15 * 60 * 1000);
-      }
-      shipment.otpValidationHistory = shipment.otpValidationHistory || [];
-      shipment.otpValidationHistory.push({
-        success: false,
-        attemptedBy: req.user._id,
-        note: `Code erroné saisi (tentative #${shipment.otpAttempts})${locked ? ' — compte bloqué 15 min' : ''}`
-      });
-      await shipment.save();
-
-      res.status(400);
-      throw new Error(
-        locked
-          ? 'Trop de tentatives erronées : validation OTP bloquée pendant 15 minutes.'
-          : `Code OTP incorrect (${5 - shipment.otpAttempts} tentative(s) restante(s)). Demandez le code exact à l'acheteur.`
-      );
-    }
-  }
-
+  // Confirmation directe de la livraison (code OTP supprimé — non requis)
   shipment.otpAttempts = 0;
   shipment.otpLockedUntil = null;
   shipment.otpValidationHistory = shipment.otpValidationHistory || [];
   shipment.otpValidationHistory.push({
     success: true,
     attemptedBy: req.user._id,
-    note: isBuyer ? 'Confirmation directe par acheteur' : 'Code OTP validé côté serveur'
+    note: isBuyer ? 'Confirmation directe par acheteur' : 'Confirmation directe de livraison'
   });
 
   const settings = await Settings.findById('main').lean();
@@ -1602,6 +1597,7 @@ module.exports = {
   openShipmentDispute,
   resolveShipmentDispute,
   addThreePartyMessage,
+  deleteThreePartyMessageForMe,
   uploadShipmentDocument,
   confirmShipmentDelivery,
   resendShipmentOtp,

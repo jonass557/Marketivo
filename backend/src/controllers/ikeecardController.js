@@ -23,6 +23,10 @@ const {
   creditAdminWallet
 } = require('../services/walletService');
 const { createNotification } = require('./notificationController');
+const {
+  sendPaymentConfirmationEmails,
+  sendTransactionEmailNotification
+} = require('../services/notificationService');
 
 const formatCardForClient = (cardDoc, usdRate = 618) => {
   const obj = typeof cardDoc.toObject === 'function' ? cardDoc.toObject() : { ...cardDoc };
@@ -471,6 +475,12 @@ const payOrderWithVirtualCard = asyncHandler(async (req, res) => {
   } else {
     await creditOrderWallets(order, { digitalOnly: false }).catch((e) => console.error('Erreur crédit portefeuilles local:', e));
   }
+
+  // Envoyer les notifications email de paiement à l'acheteur, au(x) vendeur(s), au transitaire et à l'admin
+  sendPaymentConfirmationEmails({
+    order,
+    extraNote: `Réglé via Carte Virtuelle ${card.brand} (iKeeCard •••• ${card.last4 || '****'}) — Référence : ${txRef}`
+  }).catch(() => {});
 
   res.json({
     success: true,

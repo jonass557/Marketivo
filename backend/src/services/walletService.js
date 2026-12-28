@@ -7,6 +7,7 @@ const WithdrawalFeeRule = require('../models/WithdrawalFeeRule');
 const Settings = require('../models/Settings');
 const Order = require('../models/Order');
 const ShipmentFolder = require('../models/ShipmentFolder');
+const { sendTransactionEmailNotification } = require('./notificationService');
 
 /**
  * Récupère ou initialise le portefeuille administrateur singleton.
@@ -60,6 +61,26 @@ const creditAdminWallet = async ({
     withdrawal: withdrawalId,
     description
   });
+
+  // Notifier l'administrateur par email de chaque transaction créditée sur son portefeuille
+  Settings.findById('main').select('adminEmail').lean().then((s) => {
+    const adminTo = s?.adminEmail || process.env.EMAIL_USER;
+    if (adminTo) {
+      sendTransactionEmailNotification({
+        to: adminTo,
+        recipientName: 'Administrateur',
+        roleLabel: 'Admin',
+        txType: type,
+        direction: 'CREDIT',
+        amount: numericAmount,
+        feeAmount: 0,
+        netAmount: numericAmount,
+        balanceAfter: wallet.balance,
+        reference,
+        description
+      }).catch(() => {});
+    }
+  }).catch(() => {});
 
   return wallet;
 };
@@ -215,6 +236,25 @@ const creditOrderWallets = async (orderOrId, { digitalOnly = false } = {}) => {
       order: order._id,
       description: `Vente produit digital - Commande #${order.orderNumber || order._id.toString().slice(-6)}`
     });
+
+    User.findById(vendor.user).select('email fullName').lean().then((u) => {
+      const to = vendor.email || u?.email;
+      if (to) {
+        sendTransactionEmailNotification({
+          to,
+          recipientName: vendor.shopName || u?.fullName || 'Vendeur',
+          roleLabel: 'Vendeur',
+          txType: 'SALE_DIGITAL',
+          direction: 'CREDIT',
+          amount: netAmt,
+          feeAmount: 0,
+          netAmount: netAmt,
+          balanceAfter: vendor.wallet.balance,
+          reference: order.orderNumber || order._id.toString(),
+          description: `Crédit vente produit digital — Commande #${order.orderNumber || order._id.toString().slice(-6)}`
+        }).catch(() => {});
+      }
+    }).catch(() => {});
   }
 
   // Créditer ventes physiques
@@ -246,6 +286,25 @@ const creditOrderWallets = async (orderOrId, { digitalOnly = false } = {}) => {
       order: order._id,
       description: `Vente produit physique livrée - Commande #${order.orderNumber || order._id.toString().slice(-6)}`
     });
+
+    User.findById(vendor.user).select('email fullName').lean().then((u) => {
+      const to = vendor.email || u?.email;
+      if (to) {
+        sendTransactionEmailNotification({
+          to,
+          recipientName: vendor.shopName || u?.fullName || 'Vendeur',
+          roleLabel: 'Vendeur',
+          txType: 'SALE_PHYSICAL',
+          direction: 'CREDIT',
+          amount: netAmt,
+          feeAmount: 0,
+          netAmount: netAmt,
+          balanceAfter: vendor.wallet.balance,
+          reference: order.orderNumber || order._id.toString(),
+          description: `Crédit vente produit physique — Commande #${order.orderNumber || order._id.toString().slice(-6)}`
+        }).catch(() => {});
+      }
+    }).catch(() => {});
   }
 
   // Créditer commissions plateforme dans le portefeuille admin
@@ -331,6 +390,25 @@ const creditInternationalOrderOnPayment = async (orderOrId) => {
           order: order._id,
           description: `Frais de transit reçus - Commande #${order.orderNumber || order._id.toString().slice(-6)}`
         });
+
+        User.findById(forwarder.user).select('email fullName').lean().then((u) => {
+          const to = forwarder.email || u?.email;
+          if (to) {
+            sendTransactionEmailNotification({
+              to,
+              recipientName: forwarder.companyName || u?.fullName || 'Transitaire',
+              roleLabel: 'Transitaire',
+              txType: 'TRANSIT_EARNING',
+              direction: 'CREDIT',
+              amount: netForwarderAmt,
+              feeAmount: 0,
+              netAmount: netForwarderAmt,
+              balanceAfter: forwarder.walletBalance,
+              reference: order.orderNumber || order._id.toString(),
+              description: `Frais de transit crédités — Commande internationale #${order.orderNumber || order._id.toString().slice(-6)}`
+            }).catch(() => {});
+          }
+        }).catch(() => {});
       }
 
       if (platformTransitComm > 0) {
@@ -402,6 +480,22 @@ const creditDriverDeliveryEarning = async (orderOrId) => {
     order: order._id,
     description: `Rémunération livraison locale - Commande #${order.orderNumber || order._id.toString().slice(-6)}`
   });
+
+  if (driver.email) {
+    sendTransactionEmailNotification({
+      to: driver.email,
+      recipientName: driver.fullName || 'Livreur',
+      roleLabel: 'Livreur',
+      txType: 'DELIVERY_EARNING',
+      direction: 'CREDIT',
+      amount: netDriver,
+      feeAmount: 0,
+      netAmount: netDriver,
+      balanceAfter: driver.deliveryProfile.walletBalance,
+      reference: order.orderNumber || order._id.toString(),
+      description: `Rémunération livraison locale créditée — Commande #${order.orderNumber || order._id.toString().slice(-6)}`
+    }).catch(() => {});
+  }
 
   return driver;
 };

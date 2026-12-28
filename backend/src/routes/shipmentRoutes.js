@@ -16,6 +16,7 @@ const {
   openShipmentDispute,
   resolveShipmentDispute,
   addThreePartyMessage,
+  deleteThreePartyMessageForMe,
   uploadShipmentDocument,
   confirmShipmentDelivery,
   resendShipmentOtp,
@@ -45,6 +46,7 @@ router.put('/:id/additional-fees/:feeId', respondAdditionalFee);
 router.post('/:id/dispute', openShipmentDispute);
 router.put('/:id/dispute/resolve', admin, resolveShipmentDispute);
 router.post('/:id/messages', addThreePartyMessage);
+router.delete('/:id/messages/:msgId', deleteThreePartyMessageForMe);
 router.post('/:id/documents', uploadShipmentDocument);
 router.post('/:id/confirm-delivery', confirmShipmentDelivery);
 router.post('/:id/otp/resend', resendShipmentOtp);

@@ -49,9 +49,26 @@ const threePartyMessageSchema = new mongoose.Schema({
   },
   text: {
     type: String,
-    required: true
+    default: ''
+  },
+  type: {
+    type: String,
+    enum: ['text', 'audio', 'image', 'file'],
+    default: 'text'
+  },
+  audioUrl: {
+    type: String,
+    default: ''
+  },
+  audioDuration: {
+    type: Number,
+    default: 0
   },
   attachments: [String],
+  deletedFor: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
   createdAt: {
     type: Date,
     default: Date.now

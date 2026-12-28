@@ -15,6 +15,7 @@ const {
   creditAdminWallet,
   computeWithdrawalFee
 } = require('../services/walletService');
+const { sendTransactionEmailNotification } = require('../services/notificationService');
 const { convertAmount } = require('../services/fxService');
 const {
   getIkeecardConfig,
@@ -409,6 +410,20 @@ const requestVendorWithdrawal = asyncHandler(async (req, res) => {
     description: `Retrait ${cleanOperator} (${cleanPhone}) → ${convertedNetAmount} ${targetCurrency} - Frais ${feeCalc.feeAmount + crossBorderFee} FCFA`
   });
 
+  sendTransactionEmailNotification({
+    to: vendor.email || req.user.email,
+    recipientName: vendor.shopName || req.user.fullName || 'Vendeur',
+    roleLabel: 'Vendeur',
+    txType: status === 'COMPLETED' ? 'WITHDRAWAL_PAID' : 'WITHDRAWAL_REQUEST',
+    direction: 'DEBIT',
+    amount: reqAmount,
+    feeAmount: feeCalc.feeAmount + crossBorderFee,
+    netAmount: finalNetXaf,
+    balanceAfter: vendor.wallet.balance,
+    reference: externalReference,
+    description: `Retrait via ${cleanOperator} (${cleanPhone}) — Statut : ${status}`
+  }).catch(() => {});
+
   // Créditer le portefeuille administrateur avec le pourcentage de frais de retrait + frais transfrontaliers
   const adminFeeTotal = feeCalc.feeAmount + crossBorderFee;
   if (adminFeeTotal > 0) {
@@ -557,6 +572,20 @@ const adminWithdraw = asyncHandler(async (req, res) => {
     description: `Retrait Admin via ${cleanOperator} (${cleanPhone})`
   });
 
+  sendTransactionEmailNotification({
+    to: req.user.email || process.env.EMAIL_USER,
+    recipientName: req.user.fullName || 'Administrateur',
+    roleLabel: 'Administrateur',
+    txType: 'WITHDRAWAL_PAID',
+    direction: 'DEBIT',
+    amount: reqAmount,
+    feeAmount: 0,
+    netAmount: reqAmount,
+    balanceAfter: wallet.balance,
+    reference: externalReference,
+    description: `Retrait Administrateur via ${cleanOperator} (${cleanPhone})`
+  }).catch(() => {});
+
   res.status(201).json({
     success: true,
     message: 'Retrait administrateur enregistré avec succès',
@@ -633,6 +662,22 @@ const adminProcessWithdrawal = asyncHandler(async (req, res) => {
     withdrawal.processedBy = req.user._id;
     withdrawal.processedAt = new Date();
     await withdrawal.save();
+    User.findById(withdrawal.user).select('email fullName').lean().then((u) => {
+      if (u?.email) {
+        sendTransactionEmailNotification({
+          to: u.email,
+          recipientName: u.fullName || 'Utilisateur',
+          roleLabel: withdrawal.ownerType,
+          txType: 'WITHDRAWAL_REJECTED',
+          direction: 'CREDIT',
+          amount: withdrawal.amount,
+          feeAmount: 0,
+          netAmount: withdrawal.amount,
+          reference: withdrawal.externalReference || String(withdrawal._id),
+          description: `Votre demande de retrait a été refusée (${withdrawal.rejectionReason}). Le montant a été recrédité sur votre portefeuille.`
+        }).catch(() => {});
+      }
+    }).catch(() => {});
     return res.json({ success: true, message: 'Retrait refusé et solde remboursé au vendeur', withdrawal });
   }
 
@@ -664,6 +709,22 @@ const adminProcessWithdrawal = asyncHandler(async (req, res) => {
     withdrawal.processedBy = req.user._id;
     withdrawal.processedAt = new Date();
     await withdrawal.save();
+    User.findById(withdrawal.user).select('email fullName').lean().then((u) => {
+      if (u?.email) {
+        sendTransactionEmailNotification({
+          to: u.email,
+          recipientName: u.fullName || 'Utilisateur',
+          roleLabel: withdrawal.ownerType,
+          txType: 'WITHDRAWAL_PAID',
+          direction: 'DEBIT',
+          amount: withdrawal.amount,
+          feeAmount: (withdrawal.feeAmount || 0) + (withdrawal.crossBorderFee || 0),
+          netAmount: withdrawal.netAmount || withdrawal.amount,
+          reference: withdrawal.externalReference || String(withdrawal._id),
+          description: `Votre retrait via ${withdrawal.operator} (${withdrawal.phoneNumber}) a été validé et payé.`
+        }).catch(() => {});
+      }
+    }).catch(() => {});
     return res.json({ success: true, message: 'Retrait validé et marqué comme payé', withdrawal });
   }
 
@@ -787,6 +848,20 @@ const requestForwarderWithdrawal = asyncHandler(async (req, res) => {
       description: `Frais de retrait Transitaire (${forwarder.companyName})`
     });
   }
+
+  sendTransactionEmailNotification({
+    to: forwarder.email || req.user.email,
+    recipientName: forwarder.companyName || req.user.fullName || 'Transitaire',
+    roleLabel: 'Transitaire',
+    txType: status === 'COMPLETED' ? 'WITHDRAWAL_PAID' : 'WITHDRAWAL_REQUEST',
+    direction: 'DEBIT',
+    amount: reqAmount,
+    feeAmount: feeCalc.feeAmount,
+    netAmount: feeCalc.netAmount,
+    balanceAfter: forwarder.walletBalance,
+    reference: externalReference,
+    description: `Retrait Transitaire via ${cleanOperator} (${resolvedPhone}) — Statut : ${status}`
+  }).catch(() => {});
 
   res.status(201).json({
     success: true,
@@ -957,6 +1032,20 @@ const requestDriverWithdrawal = asyncHandler(async (req, res) => {
       description: `Commission retrait Livreur (${driver.fullName})`
     });
   }
+
+  sendTransactionEmailNotification({
+    to: driver.email || req.user.email,
+    recipientName: driver.fullName || 'Livreur',
+    roleLabel: 'Livreur',
+    txType: status === 'COMPLETED' ? 'WITHDRAWAL_PAID' : 'WITHDRAWAL_REQUEST',
+    direction: 'DEBIT',
+    amount: reqAmount,
+    feeAmount: feeCalc.feeAmount,
+    netAmount: feeCalc.netAmount,
+    balanceAfter: driver.deliveryProfile.walletBalance,
+    reference: externalReference,
+    description: `Retrait Livreur via ${cleanOperator} (${resolvedAccount}) — Statut : ${status}`
+  }).catch(() => {});
 
   res.status(201).json({
     success: true,

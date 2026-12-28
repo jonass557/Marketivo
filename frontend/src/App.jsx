@@ -2,6 +2,7 @@ import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-route
 import Header from './components/Header';
 import Footer from './components/Footer';
 import WhatsAppButton from './components/WhatsAppButton';
+import ChatButton from './components/ChatButton';
 import BackButton from './components/BackButton';
 import Home from './pages/Home';
 import Login from './pages/Login';
@@ -99,6 +100,7 @@ const PublicLayout = ({ children }) => {
         {children}
       </main>
       <Footer />
+      <ChatButton />
       <WhatsAppButton />
     </div>
   );

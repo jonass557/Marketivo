@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import axios from 'axios';
 import API_URL from '../../config/api';
+import RichChatWidget from '../../components/RichChatWidget';
 
 const DeliverySecondaryTabs = ({
   section,
@@ -630,59 +631,25 @@ const DeliverySecondaryTabs = ({
           </div>
         </div>
 
-        <div className="md:col-span-2 flex flex-col">
+        <div className="md:col-span-2 flex flex-col min-h-[520px]">
           {activeChatConv ? (
-            <>
-              <div className="p-3 border-b bg-slate-50 flex items-center justify-between">
-                <div>
-                  <p className="font-black text-xs text-slate-900">
-                    {activeChatConv.otherParticipant?.fullName || activeChatConv.participants?.find((p) => p._id !== driverUser._id)?.fullName || 'Discussion'}
-                  </p>
-                  {activeChatConv.orderNumber && <p className="text-[10px] text-emerald-700 font-bold">Associé à #{activeChatConv.orderNumber}</p>}
-                </div>
-                {(activeChatConv.otherParticipant?.phone || activeChatConv.participants?.find((p) => p._id !== driverUser._id)?.phone) && (
-                  <a href={`tel:${activeChatConv.otherParticipant?.phone || activeChatConv.participants?.find((p) => p._id !== driverUser._id)?.phone}`} className="px-3 py-1 bg-white border rounded-lg text-xs font-bold text-blue-600 flex items-center gap-1">
-                    <Phone size={12} /> Appeler
-                  </a>
-                )}
-              </div>
-              <div className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[380px] bg-slate-50/40">
-                {convMessages.map((msg) => {
-                  const mine = (msg.sender?._id || msg.sender) === driverUser._id;
-                  return (
-                    <div key={msg._id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-                      <div className={`max-w-[75%] rounded-2xl px-3.5 py-2 text-xs ${mine ? 'bg-emerald-600 text-white' : 'bg-white border text-slate-800'}`}>
-                        {msg.attachment?.url && (
-                          <a href={msg.attachment.url} target="_blank" rel="noopener noreferrer" className="block mb-1.5">
-                            <img src={msg.attachment.url} alt="Pièce jointe" className="max-h-40 rounded-lg object-cover" />
-                          </a>
-                        )}
-                        {msg.text && <p>{msg.text}</p>}
-                        <p className={`text-[9px] mt-1 ${mine ? 'text-emerald-100' : 'text-slate-400'}`}>
-                          {new Date(msg.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              <form onSubmit={(e) => handleSendChat(e)} className="p-3 border-t flex items-center gap-2">
-                <label className="p-2 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer text-slate-600" title="Envoyer photo">
-                  <ImageIcon size={16} />
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadFile(e.target.files?.[0], (url) => handleSendChat(null, url))} />
-                </label>
-                <input
-                  type="text"
-                  placeholder="Écrire un message..."
-                  value={msgText}
-                  onChange={(e) => setMsgText(e.target.value)}
-                  className="flex-1 px-3 py-2 border rounded-xl text-xs"
-                />
-                <button type="submit" disabled={sendingMsg} className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1">
-                  <Send size={13} /> Envoyer
-                </button>
-              </form>
-            </>
+            <RichChatWidget
+              key={activeChatConv._id || activeChatConv.id}
+              embedded
+              conversationId={activeChatConv._id || activeChatConv.id}
+              recipientId={
+                activeChatConv.otherParticipant?._id ||
+                activeChatConv.participants?.find((p) => String(p._id || p.id) !== String(driverUser._id))?._id ||
+                ''
+              }
+              recipientName={
+                activeChatConv.otherParticipant?.fullName ||
+                activeChatConv.participants?.find((p) => String(p._id || p.id) !== String(driverUser._id))?.fullName ||
+                'Discussion'
+              }
+              recipientSubtitle={activeChatConv.orderNumber ? `Commande #${activeChatConv.orderNumber}` : 'Messagerie livreur • Audio & Vidéo'}
+              onMessageSent={loadConversations}
+            />
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400 text-xs">
               <MessageCircle size={32} className="mb-2 opacity-40" />

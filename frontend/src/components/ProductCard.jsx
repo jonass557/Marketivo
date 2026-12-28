@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { getLocalizedProductText } from '../utils/intlFormat';
 
 const ProductCard = ({ product }) => {
-  const { addToCart } = useContext(CartContext);
+  const { addToCart, buyNow } = useContext(CartContext);
   const { i18n } = useTranslation();
   const navigate = useNavigate();
   const toast = useToast();
@@ -86,7 +86,8 @@ const ProductCard = ({ product }) => {
     e.preventDefault();
     e.stopPropagation();
     if (isOutOfStock) return;
-    addToCart(product, 1);
+    if (buyNow) buyNow(product, 1);
+    else addToCart(product, 1);
     navigate('/checkout');
   };
 

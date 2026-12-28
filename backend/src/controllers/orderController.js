@@ -895,14 +895,7 @@ const confirmDelivery = asyncHandler(async (req, res) => {
     return res.json({ message: 'Cette commande a déjà été confirmée comme livrée', order });
   }
 
-  // Vérifier le code de livraison
-  const cleanCode = (deliveryCode || '').trim();
-  if (order.deliveryCode && order.deliveryCode !== cleanCode) {
-    res.status(400);
-    throw new Error('Code de livraison incorrect. Demandez le code à 6 chiffres à l\'acheteur.');
-  }
-
-  // Mettre à jour le statut global et libérer le séquestre
+  // Confirmation directe de la livraison (code OTP non requis)
   order.status = 'DELIVERED';
   order.escrowStatus = 'RELEASED';
   order.paymentStatus = 'PAID';
@@ -1403,11 +1396,6 @@ const updateDeliveryOrderStatus = asyncHandler(async (req, res) => {
   }
 
   if (status === 'DELIVERED') {
-    const cleanCode = (deliveryCode || '').trim();
-    if (order.deliveryCode && order.deliveryCode !== cleanCode) {
-      res.status(400);
-      throw new Error('Code de livraison à 6 chiffres incorrect. Veuillez le demander au client.');
-    }
     order.status = 'DELIVERED';
     order.escrowStatus = 'RELEASED';
     order.paymentStatus = 'PAID';

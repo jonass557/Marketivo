@@ -601,19 +601,6 @@ const PlanCheckout = () => {
                   </div>
                 </div>
 
-                {form.country === 'BF' && form.operator === 'ORANGE' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-gray-700 mb-1">Code OTP Orange Burkina Faso</label>
-                    <input
-                      type="text"
-                      value={form.otp}
-                      onChange={(e) => setForm({ ...form, otp: e.target.value })}
-                      placeholder="Code OTP généré sur votre téléphone"
-                      className="w-full px-3 py-2.5 border rounded-xl text-sm"
-                    />
-                  </div>
-                )}
-
                 <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center gap-2 text-xs text-emerald-800">
                   <ShieldCheck size={16} className="text-emerald-600 flex-shrink-0" />
                   Paiement sécurisé iKeepay. Une fois confirmé, vous serez redirigé vers la création de votre compte et de votre boutique.
