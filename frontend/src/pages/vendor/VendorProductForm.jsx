@@ -177,7 +177,8 @@ const VendorProductForm = () => {
     formData.append('file', file);
     try {
       const { data } = await axios.post(`${API_URL}/api/upload/file`, formData, {
-        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'multipart/form-data' }
+        headers: { Authorization: `Bearer ${user.token}`, 'Content-Type': 'multipart/form-data' },
+        timeout: 0
       });
       const url = data?.fileUrl || data?.url || data?.secure_url || '';
       if (!url) {
@@ -946,7 +947,7 @@ const VendorProductForm = () => {
             {/* Upload Fichier digital */}
             <div>
               <label className="block text-xs font-bold text-gray-700 mb-1">
-                Fichier téléchargeable (PDF, ZIP, EPUB, MP3, MP4 - jusqu'à 25 Mo)
+                Fichier téléchargeable (Capacité illimitée — PDF, ZIP, EPUB, MP3, MP4, logiciels, vidéos...)
               </label>
               {form.digitalFileUrl ? (
                 <div className="p-3 bg-white border border-emerald-300 rounded-xl flex items-center justify-between text-xs text-emerald-800">

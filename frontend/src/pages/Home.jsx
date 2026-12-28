@@ -65,6 +65,7 @@ const Home = () => {
 
   const [partners, setPartners] = useState([]);
   const [topVendors, setTopVendors] = useState([]);
+  const [activePlans, setActivePlans] = useState([]);
   const [banners, setBanners] = useState([
     {
       id: 1,
@@ -111,7 +112,8 @@ const Home = () => {
           axios.get(`${API_URL}/api/products`),
           axios.get(`${API_URL}/api/partners`),
           axios.get(`${API_URL}/api/vendors/top?limit=8`),
-          axios.get(`${API_URL}/api/banners?active=true`)
+          axios.get(`${API_URL}/api/banners?active=true`),
+          axios.get(`${API_URL}/api/subscriptions/plans`)
         ]);
 
         if (!isMounted) return;
@@ -158,6 +160,13 @@ const Home = () => {
               link: b.link || '/shop'
             })));
           }
+        }
+
+        // Plans actifs (seuls les plans actifs sont affichés sur l'accueil ; tout plan désactivé disparaît jusqu'à réactivation)
+        if (results[6]?.status === 'fulfilled' && Array.isArray(results[6].value?.data)) {
+          setActivePlans(results[6].value.data.filter((p) => p.isActive !== false));
+        } else {
+          setActivePlans([]);
         }
       } catch (error) {
         console.warn('Erreur chargement background:', error);
@@ -650,11 +659,12 @@ const Home = () => {
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold mb-2">Devenez Vendeur sur MyShop</h2>
               <p className="text-white/85 max-w-md">
-                Créez votre boutique en ligne gratuitement et vendez à des milliers de clients en Afrique. Plan Standard gratuit — jusqu'à 8 produits sans frais.
+                Créez votre boutique en ligne et vendez vos produits physiques ou digitaux sans aucune commission sur vos ventes.
               </p>
               <div className="flex flex-wrap gap-3 mt-4">
                 {[
-                  'Plan Gratuit disponible',
+                  ...(activePlans.some((p) => p.isFree) ? ['Plan Gratuit disponible'] : []),
+                  '0% commission sur les achats',
                   'Tableau de bord complet',
                   'Paiements intégrés',
                   'Support dédié'
@@ -664,6 +674,24 @@ const Home = () => {
                   </span>
                 ))}
               </div>
+              {activePlans.length > 0 && (
+                <div className="flex flex-wrap gap-2 mt-4">
+                  {activePlans.slice(0, 6).map((pl) => (
+                    <Link
+                      key={pl._id || pl.id}
+                      to={pl.isFree
+                        ? `/vendor/register?planId=${pl._id || pl.id}&planName=${encodeURIComponent(pl.name)}`
+                        : `/vendor/plan-checkout?planId=${pl._id || pl.id}&duration=monthly&role=${pl.targetRole || 'VENDOR'}`}
+                      className="inline-flex items-center gap-1.5 bg-white/95 hover:bg-white text-gray-900 text-xs font-bold px-3 py-1.5 rounded-xl shadow-sm transition"
+                    >
+                      <span>{pl.name}</span>
+                      <span className="text-orange-600">
+                        • {pl.isFree ? 'Gratuit' : `${formatPrice(pl.price)}`}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="flex flex-col items-center gap-3 flex-shrink-0">
               <Link to="/pricing"

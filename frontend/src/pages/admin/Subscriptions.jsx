@@ -542,9 +542,17 @@ const Subscriptions = () => {
                             className="p-1.5 hover:bg-gray-100 rounded-lg">
                             <Eye size={16} className="text-gray-600" />
                           </button>
-                          <button onClick={() => togglePlan(pid)} title={plan.isActive ? 'Désactiver' : 'Activer'}
-                            className="p-1.5 hover:bg-gray-100 rounded-lg">
-                            {plan.isActive ? <ToggleRight size={20} className="text-green-500" /> : <ToggleLeft size={20} className="text-gray-400" />}
+                          <button
+                            onClick={() => togglePlan(pid)}
+                            title={plan.isActive ? 'Désactiver ce plan (retirer de l\'accueil)' : 'Réactiver ce plan sur l\'accueil'}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 ${
+                              plan.isActive
+                                ? 'bg-emerald-50 text-emerald-700 hover:bg-red-50 hover:text-red-700'
+                                : 'bg-gray-100 text-gray-600 hover:bg-emerald-50 hover:text-emerald-700'
+                            }`}
+                          >
+                            {plan.isActive ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
+                            {plan.isActive ? 'Désactiver' : 'Réactiver'}
                           </button>
                           <button onClick={() => openEditForm(plan)} title="Modifier ce plan" className="p-1.5 hover:bg-gray-100 rounded-lg">
                             <Edit size={16} className="text-blue-500" />

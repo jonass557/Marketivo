@@ -17,8 +17,8 @@ const Pricing = () => {
   const selectedRole = ['VENDOR', 'FORWARDER', 'DELIVERY_AGENT'].includes(roleParam) ? roleParam : 'VENDOR';
   const roleMeta = ROLE_TABS.find(r => r.id === selectedRole) || ROLE_TABS[0];
 
-  const [plans, setPlans] = useState(() => (selectedRole === 'VENDOR' ? DEFAULT_PLANS : []));
-  const [loading, setLoading] = useState(selectedRole !== 'VENDOR');
+  const [plans, setPlans] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [duration, setDuration] = useState('monthly');
 
   useEffect(() => {
@@ -29,15 +29,14 @@ const Pricing = () => {
           params: { role: selectedRole },
           timeout: 12000
         });
-        if (Array.isArray(data) && data.length > 0) {
-          setPlans(data);
-        } else if (selectedRole === 'VENDOR') {
-          setPlans(DEFAULT_PLANS);
+        if (Array.isArray(data)) {
+          // Ne jamais réafficher un plan désactivé par l'administrateur
+          setPlans(data.filter((p) => p.isActive !== false));
         } else {
           setPlans([]);
         }
       } catch (err) {
-        if (selectedRole === 'VENDOR') setPlans(DEFAULT_PLANS);
+        setPlans([]);
       } finally {
         setLoading(false);
       }
@@ -109,6 +108,11 @@ const Pricing = () => {
         {loading ? (
           <div className="flex justify-center py-12">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-orange-500"></div>
+          </div>
+        ) : plans.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-dashed border-gray-300 p-10 text-center space-y-2">
+            <p className="font-bold text-gray-800">Aucun plan actif disponible pour le moment</p>
+            <p className="text-sm text-gray-500">L&apos;administrateur a temporairement désactivé les plans de cette catégorie.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">

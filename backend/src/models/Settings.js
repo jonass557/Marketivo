@@ -92,10 +92,10 @@ const settingsSchema = new mongoose.Schema({
   vendorWithdrawalFeePercentage: { type: Number, default: 2.5, min: 0, max: 100 },
   vendorWithdrawalFixedFee: { type: Number, default: 0, min: 0 },
 
-  // Commissions globales sur les produits (Physiques & Digitaux)
-  physicalCommissionPercentage: { type: Number, default: 10, min: 0, max: 100 },
-  digitalCommissionPercentage: { type: Number, default: 10, min: 0, max: 100 },
-  applySettingsCommission: { type: Boolean, default: true },
+  // Commissions globales sur les produits (0% : aucune commission ni frais sur les achats — uniquement sur les retraits)
+  physicalCommissionPercentage: { type: Number, default: 0, min: 0, max: 100 },
+  digitalCommissionPercentage: { type: Number, default: 0, min: 0, max: 100 },
+  applySettingsCommission: { type: Boolean, default: false },
 
   // iKeepay Mobile Money (H2H - Live)
   enableIkeepay: { type: Boolean, default: true },
@@ -147,7 +147,7 @@ const settingsSchema = new mongoose.Schema({
   },
   lastFxSyncAt: Date,
   fxSpreadPercentage: { type: Number, default: 1.5, min: 0, max: 50 },
-  crossBorderFeePercentage: { type: Number, default: 2, min: 0, max: 50 },
+  crossBorderFeePercentage: { type: Number, default: 0, min: 0, max: 50 },
   internationalEscrowHoldDays: { type: Number, default: 14, min: 1 },
   internationalEscrowMaxDays: { type: Number, default: 30, min: 1 },
   newForeignVendorSalesCap: { type: Number, default: 500000, min: 0 },
@@ -161,8 +161,8 @@ const settingsSchema = new mongoose.Schema({
   gdprComplianceEnabled: { type: Boolean, default: true },
   internationalTermsUrl: { type: String, default: '/page/conditions-internationales' },
 
-  // Module Transitaires (Cahier des charges Section 16)
-  forwarderCommissionPercentage: { type: Number, default: 5 }, // 5% commission plateforme sur le transit
+  // Module Transitaires (0% commission sur les achats/transit — commissions uniquement sur les retraits)
+  forwarderCommissionPercentage: { type: Number, default: 0 },
   forwardersEnabled: { type: Boolean, default: true },
 
   // Paramètres COD Commandes Locales & Rémunération Livreurs (Sections 4, 8, 9, 12, 15, 20)

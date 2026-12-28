@@ -227,9 +227,11 @@ const productSchema = new mongoose.Schema({
     enabled: { type: Boolean, default: false },
     lat: { type: Number, default: null },
     lng: { type: Number, default: null },
+    placeName: { type: String, default: '' },
     address: { type: String, default: '' },
     city: { type: String, default: '' },
-    country: { type: String, default: '' }
+    country: { type: String, default: '' },
+    mapView: { type: String, enum: ['satellite', 'street'], default: 'satellite' }
   },
   isPopular: {
     type: Boolean,

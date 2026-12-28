@@ -1,5 +1,6 @@
 const express = require('express');
 const http = require('http');
+const path = require('path');
 const { Server } = require('socket.io');
 const dotenv = require('dotenv');
 const cors = require('cors');
@@ -282,6 +283,9 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 app.use(morgan('dev'));
 
+// Servir les fichiers digitaux volumineux stockés localement (capacité illimitée)
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
+
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
@@ -321,6 +325,10 @@ app.use(notFound);
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
+
+// Pas de timeout de requête pour permettre les uploads de fichiers digitaux de taille illimitée
+server.requestTimeout = 0;
+server.headersTimeout = 0;
 
 server.listen(PORT, () => {
   console.log(`Serveur démarré sur le port ${PORT}`);

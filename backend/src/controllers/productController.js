@@ -495,11 +495,13 @@ const createProduct = asyncHandler(async (req, res) => {
           enabled: true,
           lat: Number(shopLocation.lat),
           lng: Number(shopLocation.lng),
+          placeName: String(shopLocation.placeName || '').trim(),
           address: String(shopLocation.address || '').trim(),
           city: String(shopLocation.city || '').trim(),
-          country: String(shopLocation.country || resolvedOriginCountry || '').trim()
+          country: String(shopLocation.country || resolvedOriginCountry || '').trim(),
+          mapView: shopLocation.mapView === 'street' ? 'street' : 'satellite'
         }
-      : { enabled: false, lat: null, lng: null, address: '', city: '', country: '' },
+      : { enabled: false, lat: null, lng: null, placeName: '', address: '', city: '', country: '', mapView: 'satellite' },
     visibilityScore,
     moderationStatus: requireModeration ? 'PENDING' : 'APPROVED',
     isApproved: !requireModeration
@@ -579,11 +581,13 @@ const updateProduct = asyncHandler(async (req, res) => {
           enabled: true,
           lat: Number(updateData.shopLocation.lat),
           lng: Number(updateData.shopLocation.lng),
+          placeName: String(updateData.shopLocation.placeName || '').trim(),
           address: String(updateData.shopLocation.address || '').trim(),
           city: String(updateData.shopLocation.city || '').trim(),
-          country: String(updateData.shopLocation.country || updateData.originCountry || existingProduct.originCountry || '').trim()
+          country: String(updateData.shopLocation.country || updateData.originCountry || existingProduct.originCountry || '').trim(),
+          mapView: updateData.shopLocation.mapView === 'street' ? 'street' : 'satellite'
         }
-      : { enabled: false, lat: null, lng: null, address: '', city: '', country: '' };
+      : { enabled: false, lat: null, lng: null, placeName: '', address: '', city: '', country: '', mapView: 'satellite' };
   }
 
   if (updateData.name && updateData.name !== existingProduct.name) {

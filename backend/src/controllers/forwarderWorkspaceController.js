@@ -449,7 +449,7 @@ const createOrSendQuote = asyncHandler(async (req, res) => {
   if (sendNow) {
     shipment.forwarder = forwarder._id;
     shipment.quote.finalAmount = quote.totalAmount;
-    shipment.quote.platformCommission = Math.round((quote.totalAmount * (forwarder.commissionRate || 5)) / 100);
+    shipment.quote.platformCommission = 0;
     shipment.quote.isAcceptedByBuyer = false;
     shipment.trackingUpdates.push({
       status: shipment.status,
@@ -508,7 +508,7 @@ const updateQuote = asyncHandler(async (req, res) => {
     await ShipmentFolder.findByIdAndUpdate(quote.shipment, {
       $set: {
         'quote.finalAmount': quote.totalAmount,
-        'quote.platformCommission': Math.round((quote.totalAmount * (forwarder.commissionRate || 5)) / 100)
+        'quote.platformCommission': 0
       }
     }).catch(() => {});
   }
@@ -558,7 +558,7 @@ const respondToQuote = asyncHandler(async (req, res) => {
     quote.history.push({ action: 'ACCEPTED', status: 'ACCEPTED', note: 'Accepté par l\'acheteur', actorRole: 'BUYER' });
     if (shipment) {
       shipment.quote.finalAmount = quote.totalAmount;
-      shipment.quote.platformCommission = Math.round((quote.totalAmount * (quote.forwarder?.commissionRate || 5)) / 100);
+      shipment.quote.platformCommission = 0;
       shipment.quote.isAcceptedByBuyer = true;
       shipment.quote.acceptedAt = new Date();
       shipment.transitPaymentStatus = 'ESCROW_HELD';

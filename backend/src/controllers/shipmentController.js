@@ -129,7 +129,7 @@ const createShipmentFolder = asyncHandler(async (req, res) => {
       initialEstimate: finalInitialTotal,
       finalAmount: finalInitialTotal,
       currency: 'XAF',
-      platformCommission: Math.round((finalInitialTotal * commRate) / 100),
+      platformCommission: 0,
       isAcceptedByBuyer: false
     },
     status: isExternalForwarder ? 'FORWARDER_SELECTED' : (forwarder ? 'FORWARDER_SELECTED' : 'WAITING_FORWARDER_CHOICE'),

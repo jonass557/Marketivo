@@ -649,9 +649,9 @@ const payShipmentWithVirtualCard = asyncHandler(async (req, res) => {
   });
   await card.save();
 
-  const commRate = Number(shipment.forwarder?.commissionRate ?? cfg.settings?.forwarderCommissionPercentage ?? 5);
-  const commXaf = Math.round((amountXaf * commRate) / 100);
-  const netFwdXaf = Math.max(0, amountXaf - commXaf);
+  // Règle plateforme : 0% commission sur les achats/transit (uniquement sur les retraits)
+  const commXaf = 0;
+  const netFwdXaf = Math.max(0, amountXaf);
 
   shipment.transitPaymentStatus = 'RELEASED_TO_FORWARDER';
   shipment.transitPaymentMethod = 'ikeecard';

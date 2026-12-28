@@ -391,7 +391,7 @@ const updatePlan = asyncHandler(async (req, res) => {
   res.json({ ...plan.toObject(), id: plan._id });
 });
 
-// @desc    Toggle plan active status (admin)
+// @desc    Toggle plan active status (admin) - autorisé pour TOUT plan (gratuit ou payant)
 // @route   PUT /api/subscriptions/admin/plans/:id/toggle
 // @access  Private/Admin
 const togglePlanStatus = asyncHandler(async (req, res) => {
@@ -401,16 +401,16 @@ const togglePlanStatus = asyncHandler(async (req, res) => {
     throw new Error('Plan non trouvé');
   }
 
-  // Empêcher la désactivation du plan gratuit
-  if (plan.isFree && plan.isActive) {
-    res.status(400);
-    throw new Error('Le plan gratuit ne peut pas être désactivé');
-  }
-
   plan.isActive = !plan.isActive;
   await plan.save();
 
-  res.json({ ...plan.toObject(), id: plan._id });
+  res.json({
+    ...plan.toObject(),
+    id: plan._id,
+    message: plan.isActive
+      ? `Plan "${plan.name}" réactivé et visible sur le site`
+      : `Plan "${plan.name}" désactivé et retiré de l'accueil`
+  });
 });
 
 // @desc    Set plan as recommended (admin)

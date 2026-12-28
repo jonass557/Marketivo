@@ -162,9 +162,8 @@ const estimateCrossBorderQuote = ({
   const taxXaf = hasInternational ? Math.round((physicalSubtotal + customsDutyXaf) * rates.vatRate * 0.5) : 0;
   const totalCustomsAndTaxesXaf = customsDutyXaf + taxXaf;
 
-  // En mode DDP, les droits/taxes sont encaissés au paiement ; en DAP, ils sont affichés à titre informatif
-  const crossBorderPct = Number(settings?.crossBorderFeePercentage ?? 2);
-  const crossBorderFeeXaf = hasInternational ? Math.round((physicalSubtotal * crossBorderPct) / 100) : 0;
+  // Aucune commission ni frais transfrontaliers facturés sur les achats (uniquement sur les retraits)
+  const crossBorderFeeXaf = 0;
 
   return {
     isInternational: hasInternational,

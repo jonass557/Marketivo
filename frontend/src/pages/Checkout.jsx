@@ -327,8 +327,8 @@ const Checkout = () => {
     const packagingFee = Number(fwd.extraFeesConfig?.packagingFeeXaf || 0);
     const customsHandling = Number(fwd.extraFeesConfig?.customsHandlingFeeXaf || 0);
     const forwarderNet = Math.round(baseFreight + carrierFee + appliedCustomsFee + packagingFee + customsHandling);
-    const commPct = Number(fwd.commissionRate ?? settings?.forwarderCommissionPercentage ?? 5);
-    const platformTransitCommission = Math.round((forwarderNet * commPct) / 100);
+    // Règle plateforme : 0 commission / 0 frais facturés sur les achats (commissions uniquement sur les retraits)
+    const platformTransitCommission = 0;
     return {
       route,
       matchedGoods,
@@ -347,7 +347,7 @@ const Checkout = () => {
       customsHandling,
       forwarderNet,
       platformTransitCommission,
-      totalWithCommission: forwarderNet + platformTransitCommission
+      totalWithCommission: forwarderNet
     };
   };
 
@@ -377,8 +377,9 @@ const Checkout = () => {
   const subtotal = cartTotal;
   const discountAmount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, subtotal) : 0;
   const intlCustomsCharged = (isIntlCheckout && !activeForwarderBreakdown) ? (intlQuote?.dutyChargedAtCheckoutXaf || 0) : 0;
-  const intlCrossBorderFee = isIntlCheckout ? (intlQuote?.crossBorderFeeXaf || 0) : 0;
-  const serviceFee = (!isDigitalOnly && isIntlCheckout) ? Number(settings?.intlServiceFeeXaf || 0) : 0;
+  // Aucune commission ni frais de service / transfrontaliers facturés sur les achats
+  const intlCrossBorderFee = 0;
+  const serviceFee = 0;
   const insuranceRatePct = selectedForwarderObj ? Number(selectedForwarderObj.extraFeesConfig?.insurancePercentage || 0) : 2.5;
   const insuranceFee = (!isDigitalOnly && isIntlCheckout && insuranceSelected && insuranceRatePct > 0) ? Math.round((subtotal * insuranceRatePct) / 100) : 0;
   const total = Math.max(0, subtotal - discountAmount) + shippingCost + localDeliveryFee + intlCustomsCharged + intlCrossBorderFee + serviceFee + insuranceFee;
@@ -1815,7 +1816,6 @@ const Checkout = () => {
                                         {bd.appliedCustomsFee > 0 ? ` + ${customsMode} : ${formatPrice(bd.appliedCustomsFee)}` : ''}
                                         {bd.packagingFee > 0 ? ` + Emballage : ${formatPrice(bd.packagingFee)}` : ''}
                                         {bd.customsHandling > 0 ? ` + Dossier douane : ${formatPrice(bd.customsHandling)}` : ''}
-                                        {` + Commission plateforme : ${formatPrice(bd.platformTransitCommission)}`}
                                       </p>
                                       <div className="flex flex-wrap gap-1.5 pt-0.5">
                                         {bd.ddpEnabled && (

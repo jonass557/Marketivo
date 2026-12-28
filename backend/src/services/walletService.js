@@ -165,8 +165,9 @@ const creditOrderWallets = async (orderOrId, { digitalOnly = false } = {}) => {
     if (!digitalOnly && isDigital && order.digitalWalletCredited) continue;
 
     const gross = (item.price || 0) * (item.quantity || 1);
-    const commission = item.commissionAmount || 0;
-    const net = Math.max(0, gross - commission);
+    // Règle plateforme : 0% commission sur les achats (les commissions s'appliquent uniquement aux retraits)
+    const commission = 0;
+    const net = Math.max(0, gross);
 
     adminCommissionTotal += commission;
 
@@ -306,18 +307,11 @@ const creditInternationalOrderOnPayment = async (orderOrId) => {
         0
       ) + Number(order.internationalBreakdown?.insuranceFee || 0);
 
-      const transitCommPct = Number(
-        forwarder.commissionRate ??
-        settings?.forwarderCommissionPercentage ??
-        5
-      );
-      const explicitComm = Number(order.internationalBreakdown?.platformTransitCommission || shipment?.quote?.platformCommission || 0);
-      const platformTransitComm = explicitComm > 0
-        ? Math.round(explicitComm)
-        : Math.round((grossTransit * transitCommPct) / 100);
+      // Règle plateforme : 0% commission sur les achats / transit (uniquement sur les retraits)
+      const platformTransitComm = 0;
       const netForwarderAmt = Number(order.internationalBreakdown?.forwarderFeeNet) > 0
         ? Math.round(order.internationalBreakdown.forwarderFeeNet)
-        : Math.max(0, Math.round(grossTransit - platformTransitComm));
+        : Math.max(0, Math.round(grossTransit));
 
       if (netForwarderAmt > 0) {
         forwarder.walletBalance = (forwarder.walletBalance || 0) + netForwarderAmt;

@@ -238,26 +238,10 @@ const createOrder = asyncHandler(async (req, res) => {
           }
         }
 
-        const settingsRate = isItemDigital
-          ? (settings?.digitalCommissionPercentage ?? 10)
-          : (settings?.physicalCommissionPercentage ?? 10);
-
-        // Déterminer le taux de commission (override vendeur > paramètres globaux > plan abonnement)
-        if (vendor && vendor.commissionOverride !== null && vendor.commissionOverride !== undefined) {
-          commission = vendor.commissionOverride;
-        } else if (settings?.applySettingsCommission !== false) {
-          commission = Number(settingsRate) || 0;
-        } else {
-          const subscription = await UserSubscription.findOne({ vendor: vendorId, status: 'ACTIVE' });
-          if (subscription && subscription.planSnapshot?.commission !== undefined) {
-            commission = subscription.planSnapshot.commission || 0;
-          } else {
-            commission = Number(settingsRate) || 0;
-          }
-        }
-
-        commissionAmount = Math.round((safeUnitPrice * safeQty * (Number(commission) || 0)) / 100);
-        totalCommission += commissionAmount;
+        // Règle plateforme : aucune commission ni aucun frais facturé sur les achats (commissions uniquement sur les retraits)
+        commission = 0;
+        commissionAmount = 0;
+        totalCommission = 0;
       }
     }
 
@@ -459,23 +443,24 @@ const createOrder = asyncHandler(async (req, res) => {
     const customsHandling = Number(resolvedForwarderDoc.extraFeesConfig?.customsHandlingFeeXaf || 0);
 
     forwarderFeeNet = Math.round(freightFee + forwarderCarrierFeeXaf + forwarderCustomsFeeXaf + pkgFee + customsHandling);
-    const transitCommRate = Number(resolvedForwarderDoc.commissionRate ?? settings?.forwarderCommissionPercentage ?? 5);
-    platformTransitCommission = Math.round((forwarderFeeNet * transitCommRate) / 100);
+    // Aucune commission plateforme facturée sur les achats / transit (uniquement sur les retraits)
+    platformTransitCommission = 0;
   }
 
   const actualShippingCost = isDigitalOnly
     ? 0
     : (isIntlOrder && resolvedForwarderDoc
-        ? (forwarderFeeNet + platformTransitCommission)
+        ? forwarderFeeNet
         : (parseFloat(shippingCost) > 0 ? parseFloat(shippingCost) : intlQuote.shippingFeeXaf));
   const actualLocalDeliveryFee = isDigitalOnly ? 0 : (parseFloat(localDeliveryFee) || 0);
-  const actualServiceFee = parseFloat(serviceFee) || 0;
+  // Aucun frais de service ni frais transfrontaliers facturés sur les achats
+  const actualServiceFee = 0;
   const actualOtherFees = parseFloat(otherFees) || 0;
   // Si un transitaire partenaire est choisi, ses propres frais DDP/DAP (optionnels) sont déjà inclus dans forwarderFeeNet -> pas de double facturation douane par défaut
   const customsCharged = isDigitalOnly
     ? 0
     : (isIntlOrder && resolvedForwarderDoc ? 0 : (intlQuote.dutyChargedAtCheckoutXaf || 0));
-  const crossBorderFee = isDigitalOnly ? 0 : (intlQuote.crossBorderFeeXaf || 0);
+  const crossBorderFee = 0;
   const insuranceRatePct = resolvedForwarderDoc
     ? Number(resolvedForwarderDoc.extraFeesConfig?.insurancePercentage || 0)
     : 2.5;
